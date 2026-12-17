@@ -50,3 +50,9 @@ LMS·HSCTIS 엔드포인트와 로그인 흐름 상세는 `.Codex/skills/lms-pro
 - `tsconfig`는 `strict: false`. 린터·포매터는 없고, `.ts/.tsx`를 수정하면 hook이 `tsc --noEmit`을 자동 실행함.
 - `dist/`, `android/app/src/main/assets/public/`은 생성물이므로 직접 수정하지 말고 `src/`를 고친 뒤 다시 빌드.
 - 버전을 올릴 때는 `package.json`의 `version`과 `android/app/build.gradle`의 `versionCode`/`versionName`을 함께 수정.
+
+## 세션 인수인계 (HANDOFF.md)
+
+- 새 세션 시작 시 루트 `HANDOFF.md`를 먼저 읽고(필요 시 `docs/db-redesign.md` 확인) 현재 진행 위치와 확정 결정을 이어받는다.
+- 작업 단위 하나(단계 구현·리뷰/수정·검증·커밋·결정 변경)가 끝날 때마다 `HANDOFF.md`를 최신 상태로 갱신한다(세부 규칙 및 위임 워커 예외: `.agents/rules/handoff.md`).
+
