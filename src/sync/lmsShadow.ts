@@ -39,7 +39,38 @@ export interface LmsShadowResult {
  * 지금 파일을 지우는 중인 계정(정규화 아이디). 그동안 끝나는 그림자 쓰기는 기록하지 않는다.
  * 삭제가 끝난 뒤 늦게 도착한 쓰기는 호출하는 쪽의 isCurrent(로그인 상태 확인)가 막는다.
  */
-const deleting = new Set<string>();
+const deleting = new Map<string, number>();
+
+/**
+ * 진행 중인 목록 그림자 쓰기(계정별). 공지 상세 열기(shadowWriteNoticeDetails)가
+ * 목록 행이 아직 DB에 들어가기 전에 먼저 실행돼 WHERE EXISTS로 버려지지 않도록 기다린다.
+ */
+const inFlightListWrites = new Map<AccountScope, Set<Promise<unknown>>>();
+
+function trackListWrite<T>(account: AccountScope, p: Promise<T>): Promise<T> {
+  let set = inFlightListWrites.get(account);
+  if (!set) {
+    set = new Set();
+    inFlightListWrites.set(account, set);
+  }
+  set.add(p);
+  p.finally(() => {
+    set!.delete(p);
+    if (set!.size === 0 && inFlightListWrites.get(account) === set) inFlightListWrites.delete(account);
+  }).catch(() => undefined);
+  return p;
+}
+
+async function waitForInFlightListWrites(account: AccountScope): Promise<void> {
+  const awaited = new Set<Promise<unknown>>();
+  while (true) {
+    const set = inFlightListWrites.get(account);
+    const pending = set ? [...set].filter(p => !awaited.has(p)) : [];
+    if (pending.length === 0) return;
+    for (const p of pending) awaited.add(p);
+    await Promise.allSettled(pending);
+  }
+}
 
 function allowed(userId: string, deps: ShadowDeps): boolean {
   return !deleting.has(normalizeUserId(userId)) && (deps.isCurrent ? deps.isCurrent() : true);
@@ -64,8 +95,8 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
 
   const one = async (source: string, ok: boolean, write: Parameters<typeof runSync>[3]) => {
     if (!ok) {
+      await recordSyncFailure(db, account, source, 'fetch_failed', (deps.now ?? Date.now)(), { shouldCommit: opts.shouldCommit });
       failed.push(source);
-      await recordSyncFailure(db, account, source, 'fetch_failed', (deps.now ?? Date.now)());
       return;
     }
     await runSync(db, account, source, write, opts);
@@ -73,15 +104,19 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
   };
 
   // 세 출처는 서로 다른 행을 쓰므로 하나가 실패해도 나머지는 기록한다
-  const results = await Promise.allSettled([
-    one(LMS_SOURCES.courses, input.coursesOk, tx => writeCourses(tx, input.courses)),
-    one(LMS_SOURCES.portal, input.portalOk, tx => writeCourseNotices(tx, input.portalNotices, LMS_SCOPES.portal)),
-    one(LMS_SOURCES.todo, input.todoOk, tx => {
-      writeLmsTodo(tx, input.assignments, input.lectures);
-      writeCourseNotices(tx, input.todoNotices, LMS_SCOPES.todo);
-      writeMaterials(tx, input.materials);
-    }),
-  ]);
+  const settledPromise = trackListWrite(
+    account,
+    Promise.allSettled([
+      one(LMS_SOURCES.courses, input.coursesOk, tx => writeCourses(tx, input.courses)),
+      one(LMS_SOURCES.portal, input.portalOk, tx => writeCourseNotices(tx, input.portalNotices, LMS_SCOPES.portal)),
+      one(LMS_SOURCES.todo, input.todoOk, tx => {
+        writeLmsTodo(tx, input.assignments, input.lectures);
+        writeCourseNotices(tx, input.todoNotices, LMS_SCOPES.todo);
+        writeMaterials(tx, input.materials);
+      }),
+    ])
+  );
+  const results = await settledPromise;
   const errors = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map(r => r.reason);
   const real = errors.filter(e => !(e instanceof SyncAbortedError));
   if (real.length) throw real[0];
@@ -93,6 +128,9 @@ export async function shadowWriteNoticeDetails(userId: string | null | undefined
   if (!notices.length) return false;
   const account = await resolveAccount(userId);
   if (account === GUEST_SCOPE || !allowed(userId!, deps)) return false;
+  // 목록 그림자 쓰기가 진행 중이면 먼저 끝나길 기다린 뒤 상세를 기록한다 (첫 동기화와 겹쳐도 WHERE EXISTS 통과)
+  await waitForInFlightListWrites(account);
+  if (!allowed(userId!, deps)) return false;
   const db = deps.db ?? getLocalDb();
   try {
     await runSync(db, account, LMS_SOURCES.noticeDetail, tx => writeNoticeDetails(tx, notices), {
@@ -113,7 +151,7 @@ export async function shadowWriteNoticeDetails(userId: string | null | undefined
 export async function shadowDeleteAccountOnLogout(userId: string | null | undefined, deps: Pick<ShadowDeps, 'db'> = {}): Promise<boolean> {
   const norm = userId ? normalizeUserId(userId) : '';
   if (!norm) return false;
-  deleting.add(norm);
+  deleting.set(norm, (deleting.get(norm) ?? 0) + 1);
   try {
     const account = await resolveAccount(userId);
     if (account === GUEST_SCOPE) return false;
@@ -122,6 +160,8 @@ export async function shadowDeleteAccountOnLogout(userId: string | null | undefi
     const { deleted } = await db.deleteAccount(account);
     return deleted;
   } finally {
-    deleting.delete(norm);
+    const left = (deleting.get(norm) ?? 1) - 1;
+    if (left <= 0) deleting.delete(norm);
+    else deleting.set(norm, left);
   }
 }

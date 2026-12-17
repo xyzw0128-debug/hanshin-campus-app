@@ -158,6 +158,21 @@ export const App: React.FC = () => {
   const [config, setConfig] = useState<UserConfig | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
+  // 로그인·로그아웃·계정 전환마다 증가시켜 이전 세션의 늦은 그림자 쓰기(재렌더 전·같은 계정 재로그인 포함)를 차단
+  const authEpochRef = useRef(0);
+  const applyConfig = useCallback((next: UserConfig | null, bumpAuthEpoch = false) => {
+    if (bumpAuthEpoch) authEpochRef.current += 1;
+    configRef.current = next;
+    setConfig(next);
+  }, []);
+  const getAuthSnapshot = useCallback(
+    () => ({
+      userId: configRef.current?.userId || '',
+      loggedIn: !!(configRef.current?.userId && configRef.current?.userPw),
+      epoch: authEpochRef.current,
+    }),
+    []
+  );
   const [state, setState] = useState<AppStateData>(EMPTY_STATE);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -300,7 +315,7 @@ export const App: React.FC = () => {
     if (!base) return;
     debugLog('auth', '저장된 비밀번호 거부 → 로그인 화면으로');
     const next: UserConfig = { ...base, userPw: '', rememberId: true };
-    setConfig(next);
+    applyConfig(next, true);
     setSubpages([]);
     setSelectedAssignment(null);
     setSelectedNotice(null);
@@ -316,7 +331,7 @@ export const App: React.FC = () => {
     } catch (e) {
       console.warn('Credentials-rejected cleanup failed', e);
     }
-  }, [resetView]);
+  }, [resetView, applyConfig]);
 
   const { isSyncing, performSync } = useLmsSync(
     config,
@@ -325,7 +340,8 @@ export const App: React.FC = () => {
     setConfig,
     switchTab,
     showToast,
-    handleCredentialsRejected
+    handleCredentialsRejected,
+    getAuthSnapshot
   );
 
   // 다른 곳(PC) 로그인 의심으로 자동 동기화를 멈춘 상태
@@ -437,6 +453,13 @@ export const App: React.FC = () => {
     const n = selectedNotice;
     if (!n || (n.fullBody && n.fullBody !== n.title) || !n.boardNo || !n.boardItemNo) return;
     let gone = false;
+    const uidAtStart = configRef.current?.userId || '';
+    const epochAtStart = authEpochRef.current;
+    const isSameAuth = () =>
+      !!uidAtStart &&
+      authEpochRef.current === epochAtStart &&
+      configRef.current?.userId === uidAtStart &&
+      !!configRef.current?.userPw;
     setBodyLoading(true);
     (async () => {
       const course = stateRef.current.courses.find(c => c.course_id === n.courseId);
@@ -446,16 +469,16 @@ export const App: React.FC = () => {
       // 다른 글이나 오류 화면이 왔으면 쓰지 않음
       const key = (t: string) => t.replace(/\s+/g, '');
       if (!d.body || !d.title || !(key(d.title).includes(key(n.title)) || key(n.title).includes(key(d.title)))) return;
+      if (!isSameAuth()) return;
       const add = { fullBody: d.body, author: d.author || n.author, attachments: d.attachments.length ? d.attachments : n.attachments };
       const next = { ...stateRef.current, notices: stateRef.current.notices.map(x => (x.id === n.id ? { ...x, ...add } : x)) };
       stateRef.current = next;
       setState(next);
       await saveAppState(next);
       // SQLite 원격 캐시에도 본문·첨부 (그림자 쓰기, 기다리지 않음)
-      const uid = configRef.current?.userId;
       const updatedNotice = next.notices.find(x => x.id === n.id);
-      if (uid && updatedNotice) {
-        shadowWriteNoticeDetails(uid, [updatedNotice], { isCurrent: () => configRef.current?.userId === uid && !!configRef.current?.userPw }).catch(e =>
+      if (updatedNotice) {
+        shadowWriteNoticeDetails(uidAtStart, [updatedNotice], { isCurrent: isSameAuth }).catch(e =>
           debugLog('db', '공지 본문 그림자 쓰기 실패', { error: e?.name || 'error' })
         );
       }
@@ -496,7 +519,7 @@ export const App: React.FC = () => {
       const [loadedCfg, st] = await Promise.all([loadConfig(), loadAppState()]);
       // 배포 앱에서 숨긴 기능(디스코드·PC 보호 스위치·계정 설정)의 값을 고정 (initDebugLog 이후여야 빌드 종류를 앎)
       const cfg = applyReleasePolicy(loadedCfg);
-      setConfig(cfg);
+      applyConfig(cfg, true);
       debugLog('app', '앱 시작', {
         hasAccount: !!(cfg.userId && cfg.userPw),
         backgroundSync: isBackgroundSyncOn(cfg),
@@ -875,7 +898,7 @@ export const App: React.FC = () => {
     async (patch: Partial<UserConfig>) => {
       if (!config) return;
       const next: UserConfig = { ...config, ...patch };
-      setConfig(next);
+      applyConfig(next);
       try {
         await saveConfig(next);
       } catch (e: any) {
@@ -916,7 +939,7 @@ export const App: React.FC = () => {
         syncNotificationPrefs(next);
       }
     },
-    [config]
+    [config, applyConfig]
   );
 
   // ---------- 학교 새 글 출처 ----------
@@ -980,10 +1003,13 @@ export const App: React.FC = () => {
 
   const changeAccount = async (userId: string, userPw: string): Promise<boolean> => {
     if (!config) return false;
+    // 로그인 도중 학교 세션 쿠키가 새 계정으로 바뀌므로, 이전 계정의 진행 중인 동기화·상세 쓰기가
+    // 새 계정 쿠키로 받은 응답을 이전 계정 DB/상태에 쓰지 않도록 login 전에 세대 번호를 먼저 올린다.
+    authEpochRef.current += 1;
     try {
       await LmsAuthService.login(userId, userPw, true);
       const next = { ...config, userId, userPw };
-      setConfig(next);
+      applyConfig(next, true);
       await saveConfig(next);
       showToast('계정 정보를 확인하고 저장했습니다.');
       performSync(next);
@@ -998,11 +1024,9 @@ export const App: React.FC = () => {
     if (!config) return;
     // 아이디 저장(또는 아이디 저장을 포함하는 자동 로그인)이 켜져 있으면 다음 로그인 화면에 아이디를 남긴다
     const keepId = config.rememberId !== false || config.autoLogin !== false;
-    // 이 계정의 SQLite 파일을 지운다 (아이디를 비우기 전에 원래 아이디로). 진행 중인 그림자 쓰기를 기다린 뒤 지우며 화면은 기다리지 않음
+    // 이 계정의 SQLite 파일을 지운다 (아이디를 비우기 전에 원래 아이디로).
+    // 먼저 configRef와 authEpoch를 동기 갱신해 진행 중인 그림자 쓰기를 즉시 차단한 뒤 삭제를 시작한다.
     const logoutUserId = config.userId;
-    if (logoutUserId) {
-      shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }));
-    }
     const emptyCfg: UserConfig = {
       ...config,
       userId: keepId ? config.userId : '',
@@ -1010,7 +1034,10 @@ export const App: React.FC = () => {
       // 비밀번호가 비면 saveConfig는 rememberId만 보고 아이디 보존을 정하므로, 자동 로그인으로 보존한 경우도 맞춰 둠
       rememberId: keepId ? true : config.rememberId,
     };
-    setConfig(emptyCfg);
+    applyConfig(emptyCfg, true);
+    const deleteDbPromise = logoutUserId
+      ? shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }))
+      : Promise.resolve();
     await saveConfig(emptyCfg);
     await clearSecureStorage();
     await configureBackgroundSync(false, 30);
@@ -1032,6 +1059,7 @@ export const App: React.FC = () => {
     await LmsAuthService.logout();
     // 종합정보 모듈을 이번 실행에서 불러온 적이 없으면 세션도 없으므로 정리할 것이 없음
     await loadHsctis().then(m => m.HsctisAuthService.logout()).catch(() => undefined);
+    await deleteDbPromise;
     showToast('로그아웃되었습니다.');
   };
 
@@ -1429,7 +1457,7 @@ export const App: React.FC = () => {
             await saveConfig(updated);
             setSetupSync('run');
             if (steps.length) setSetup({ steps, at: 0 });
-            setConfig(updated);
+            applyConfig(updated, true);
             setLoginNotice(null);
 
             // 로그아웃 때 꺼 둔 백그라운드 동기화를 설정대로 다시 켬

@@ -130,6 +130,11 @@ function noticeUrl(n: NoticeItem): string | null {
   return typeof url === 'string' && url ? url : null;
 }
 
+function encodeSummaryLines(lines: unknown): string | null {
+  if (!Array.isArray(lines)) return null;
+  return lines.map(s => String(s).replace(/\r?\n/g, ' ')).join('\n');
+}
+
 export function courseNoticeRow(n: NoticeItem, scope: CourseNoticeScope, tx: CacheTx): Record<string, SqlValue> {
   return {
     notice_id: n.id,
@@ -140,7 +145,7 @@ export function courseNoticeRow(n: NoticeItem, scope: CourseNoticeScope, tx: Cac
     posted_at: postedMs(n.dateStr),
     url: noticeUrl(n),
     is_urgent: n.isUrgent ? 1 : 0,
-    summary_lines: Array.isArray(n.summaryLines) ? n.summaryLines.join('\n') : null,
+    summary_lines: encodeSummaryLines(n.summaryLines),
     raw_json: noticeListJson(n),
     scope,
     sync_gen: tx.gen,
@@ -208,7 +213,48 @@ function pruneOrphanNoticeBodies(tx: CacheTx): void {
 export function writeCourseNotices(tx: CacheTx, notices: NoticeItem[], scope: CourseNoticeScope): void {
   for (const n of notices) {
     if (!n?.id) continue;
-    tx.upsert('rc_course_notice', ['notice_id'], courseNoticeRow(n, scope, tx));
+    const row = courseNoticeRow(n, scope, tx);
+    if (hasNoticeBody(n)) {
+      // url이 비어 있으면 기존 url을 지우지 않도록 열을 생략한다 (신규 행은 테이블 기본값 NULL)
+      if (row.url === null) {
+        const { url: _skip, ...rowWithoutUrl } = row;
+        tx.upsert('rc_course_notice', ['notice_id'], rowWithoutUrl);
+      } else {
+        tx.upsert('rc_course_notice', ['notice_id'], row);
+      }
+    } else {
+      const cols = Object.keys(row);
+      tx.exec(
+        `INSERT OR IGNORE INTO rc_course_notice (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+        cols.map(c => row[c])
+      );
+      tx.exec(
+        'UPDATE rc_course_notice SET course_id = ?, course_name = ?, title = ?, ' +
+          'author = CASE WHEN EXISTS (SELECT 1 FROM rc_course_notice_body b WHERE b.notice_id = rc_course_notice.notice_id AND b.body_html IS NOT NULL) THEN COALESCE(author, ?) ELSE ? END, ' +
+          'posted_at = COALESCE(?, posted_at), ' +
+          'url = COALESCE(?, url), ' +
+          'is_urgent = CASE WHEN ? = 1 THEN 1 WHEN EXISTS (SELECT 1 FROM rc_course_notice_body b WHERE b.notice_id = rc_course_notice.notice_id AND b.body_html IS NOT NULL) THEN is_urgent ELSE 0 END, ' +
+          'summary_lines = CASE WHEN EXISTS (SELECT 1 FROM rc_course_notice_body b WHERE b.notice_id = rc_course_notice.notice_id AND b.body_html IS NOT NULL) THEN COALESCE(summary_lines, ?) ELSE ? END, ' +
+          'raw_json = ?, scope = ?, sync_gen = ?, fetched_at = ? WHERE notice_id = ?',
+        [
+          row.course_id,
+          row.course_name,
+          row.title,
+          row.author,
+          row.author,
+          row.posted_at,
+          row.url,
+          row.is_urgent,
+          row.summary_lines,
+          row.summary_lines,
+          row.raw_json,
+          row.scope,
+          row.sync_gen,
+          row.fetched_at,
+          row.notice_id,
+        ]
+      );
+    }
     const body = noticeBodyRow(n, tx.now);
     if (body) tx.upsert('rc_course_notice_body', ['notice_id'], body);
   }
@@ -230,7 +276,7 @@ export function writeNoticeDetails(tx: CacheTx, notices: NoticeItem[]): void {
         nullIfEmpty(n.author),
         postedMs(n.dateStr),
         n.isUrgent ? 1 : 0,
-        Array.isArray(n.summaryLines) ? n.summaryLines.join('\n') : null,
+        encodeSummaryLines(n.summaryLines),
         noticeListJson(n),
         tx.now,
         n.id,
@@ -277,9 +323,17 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope):
   const [courseRows, todoRows, noticeRows, materialRows] = await Promise.all([
     db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_course ORDER BY course_id'),
     db.query<{ kind: string; raw_json: string }>(account, 'SELECT kind, raw_json FROM rc_todo WHERE gone_at IS NULL ORDER BY item_id'),
-    db.query<{ raw_json: string; title: string; body_html: string | null; attachments_json: string | null }>(
+    db.query<{
+      raw_json: string;
+      title: string;
+      author: string | null;
+      is_urgent: number;
+      summary_lines: string | null;
+      body_html: string | null;
+      attachments_json: string | null;
+    }>(
       account,
-      'SELECT c.raw_json, c.title, b.body_html, b.attachments_json FROM rc_course_notice c LEFT JOIN rc_course_notice_body b ON b.notice_id = c.notice_id ORDER BY (c.posted_at IS NULL), c.posted_at DESC, c.notice_id'
+      'SELECT c.raw_json, c.title, c.author, c.is_urgent, c.summary_lines, b.body_html, b.attachments_json FROM rc_course_notice c LEFT JOIN rc_course_notice_body b ON b.notice_id = c.notice_id ORDER BY (c.posted_at IS NULL), c.posted_at DESC, c.notice_id'
     ),
     db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_material ORDER BY material_id'),
   ]);
@@ -298,6 +352,10 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope):
     if (!base) continue;
     notices.push({
       ...base,
+      title: r.title ?? base.title,
+      author: r.author ?? base.author ?? '',
+      isUrgent: Boolean(r.is_urgent),
+      summaryLines: r.summary_lines !== null ? (r.summary_lines ? r.summary_lines.split('\n') : []) : (base.summaryLines ?? []),
       fullBody: r.body_html ?? base.title ?? r.title,
       attachments: parseJson<string[]>(r.attachments_json) ?? [],
     } as NoticeItem);

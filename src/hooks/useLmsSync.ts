@@ -88,7 +88,8 @@ export function useLmsSync(
   setConfig: React.Dispatch<React.SetStateAction<UserConfig | null>>,
   setActiveTab: (tab: TabType) => void,
   showToast: (msg: string) => void,
-  onCredentialsRejected: (cfg: UserConfig) => void
+  onCredentialsRejected: (cfg: UserConfig) => void,
+  getAuthSnapshot?: () => { userId: string; loggedIn: boolean; epoch: number }
 ): {
   isSyncing: boolean;
   performSync: (userCfg?: UserConfig, curState?: AppStateData, options?: SyncOptions) => Promise<void>;
@@ -103,6 +104,8 @@ export function useLmsSync(
   configRef.current = config;
   const stateRef = useRef(state);
   stateRef.current = state;
+  const getAuthSnapshotRef = useRef(getAuthSnapshot);
+  getAuthSnapshotRef.current = getAuthSnapshot;
 
   /** 홈페이지 갱신 → 상태 저장, 학사·장학 새 글 알림, 학사일정이 바뀌면 마감 알림 다시 예약 */
   const refreshHomepage = useCallback(
@@ -160,6 +163,14 @@ export function useLmsSync(
       return;
     }
 
+    const syncUserId = activeCfg.userId;
+    const startEpoch = getAuthSnapshotRef.current?.().epoch;
+    const isCurrentAccount = () => {
+      const snap = getAuthSnapshotRef.current?.();
+      if (snap) return snap.loggedIn && snap.userId === syncUserId && snap.epoch === startEpoch;
+      return configRef.current?.userId === syncUserId && !!configRef.current?.userPw;
+    };
+
     if (silent && activeSyncsRef.current > 0) {
       debugLog('sync', '이미 동기화 중 → 자동 동기화 건너뜀');
       return;
@@ -185,7 +196,17 @@ export function useLmsSync(
       let portalNotices: NoticeItem[];
       let todoData: TodoListResult | null;
       // 포털 공지 조회 실패 여부 (화면 동작은 그대로 빈 목록, DB 그림자 쓰기는 이전 행을 지우지 않으려고 구분)
+      // 첫 시도와 재시도의 플래그를 분리해, 첫 시도의 늦은 실패가 재시도 성공을 덮어쓰지 않게 한다.
       let portalFailed = false;
+      const fetchPortal = (label: string) => {
+        const state = { failed: false };
+        const promise = LmsScraperService.getPortalNotices().catch(e => {
+          console.warn(label, e);
+          state.failed = true;
+          return [] as NoticeItem[];
+        });
+        return { promise, state };
+      };
 
       // 세션 만료는 재인증 분기로 넘기고, 그 외 할일 조회 실패는 null(이전 데이터 유지)로 처리
       const fetchTodo = () =>
@@ -196,15 +217,13 @@ export function useLmsSync(
         });
 
       try {
+        const portal1 = fetchPortal('Failed to fetch portal notices');
         [courses, portalNotices, todoData] = await Promise.all([
           LmsScraperService.getCourses(),
-          LmsScraperService.getPortalNotices().catch(e => {
-            console.warn('Failed to fetch portal notices', e);
-            portalFailed = true;
-            return [] as NoticeItem[];
-          }),
+          portal1.promise,
           fetchTodo(),
         ]);
+        portalFailed = portal1.state.failed;
       } catch (fetchErr: any) {
         if (isSessionExpiredError(fetchErr)) {
           debugLog('sync', '조회 중 세션 만료 감지 → 재인증 후 재시도');
@@ -212,16 +231,13 @@ export function useLmsSync(
           LmsAuthService.invalidateSession();
           if (!(await canRelogin(reloginGuard))) throw new SyncPausedError();
           await LmsAuthService.login(activeCfg.userId, activeCfg.userPw, true);
-          portalFailed = false;
+          const portal2 = fetchPortal('Failed to fetch portal notices retry');
           [courses, portalNotices, todoData] = await Promise.all([
             LmsScraperService.getCourses(),
-            LmsScraperService.getPortalNotices().catch(e => {
-              console.warn('Failed to fetch portal notices retry', e);
-              portalFailed = true;
-              return [] as NoticeItem[];
-            }),
+            portal2.promise,
             fetchTodo(),
           ]);
+          portalFailed = portal2.state.failed;
         } else {
           throw fetchErr;
         }
@@ -533,10 +549,8 @@ export function useLmsSync(
 
       // SQLite 원격 캐시 그림자 쓰기 (2단계). 화면은 아직 AppStateData를 읽으므로 기다리지 않고 실패해도 무시
       // 출처별로 따로: 조회에 실패한 출처는 DB의 이전 행을 지우지 않고 실패만 기록
-      const syncUserId = activeCfg.userId;
-      const isCurrentAccount = () => configRef.current?.userId === syncUserId && !!configRef.current?.userPw;
       const portalIdSet = new Set(portalNotices.map(n => n.id));
-      shadowWriteLmsSync(
+      const shadowWritePromise = shadowWriteLmsSync(
         syncUserId,
         {
           courses,
@@ -580,7 +594,7 @@ export function useLmsSync(
 
       if (unsummarizedNotices.length > 0) {
         (async () => {
-          let hasChanges = false;
+          const summarizedMap = new Map<string, NoticeItem>();
           for (const n of unsummarizedNotices) {
             if (backgroundSummaryTaskRef.current !== taskId) break;
             try {
@@ -617,32 +631,32 @@ export function useLmsSync(
               if (localSummary) updated.summaryLines = localSummary;
 
               // 원본 객체를 변이하지 않고 새 객체로 대체
+              const merged = { ...n, ...updated };
               const idx = unsummarizedNotices.indexOf(n);
               if (idx >= 0) {
-                unsummarizedNotices[idx] = { ...n, ...updated };
+                unsummarizedNotices[idx] = merged;
               }
-              hasChanges = true;
+              summarizedMap.set(n.id, merged);
             } catch (err) {
               console.warn('Background notice summary error', err);
             }
           }
 
-          if (hasChanges && backgroundSummaryTaskRef.current === taskId) {
+          if (summarizedMap.size > 0 && backgroundSummaryTaskRef.current === taskId) {
             // setState 업데이터 실행 시점에 의존하지 않도록 최신 상태에서 직접 계산 후 반영
             const base = stateRef.current;
-            const finalNotices = base.notices.map(existing => {
-              const found = unsummarizedNotices.find(u => u.id === existing.id);
-              return found || existing;
-            });
+            const finalNotices = base.notices.map(existing => summarizedMap.get(existing.id) || existing);
             const latestState = { ...base, notices: finalNotices };
             stateRef.current = latestState;
             setState(latestState);
             await saveAppState(latestState);
-            // 요약을 마친 공지만 DB에도 (목록에 있는 공지만 갱신, UI 비차단)
-            const done = finalNotices.filter(x => unsummarizedNotices.some(u => u === x));
-            shadowWriteNoticeDetails(syncUserId, done, { isCurrent: isCurrentAccount }).catch(e =>
-              debugLog('db', '공지 상세 그림자 쓰기 실패', { error: e?.name || 'error' })
-            );
+            // 요약을 마친 공지만 DB에도 (목록에 있는 공지만 갱신, 목록 그림자 쓰기 이후 실행)
+            const done = finalNotices.filter(x => summarizedMap.has(x.id));
+            shadowWritePromise.finally(() => {
+              shadowWriteNoticeDetails(syncUserId, done, { isCurrent: isCurrentAccount }).catch(e =>
+                debugLog('db', '공지 상세 그림자 쓰기 실패', { error: e?.name || 'error' })
+              );
+            });
           }
         })();
       }

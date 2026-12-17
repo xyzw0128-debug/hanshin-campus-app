@@ -3,7 +3,7 @@
 //   사용자 상태 us_*, meta, 바뀐 테이블을 알 수 없는 문장('*')은 실행 전에 예외를 낸다.
 // - runSync: 같은 (계정, 출처) 호출을 앱 안에서 줄 세워 sync_gen이 겹치지 않게 하고,
 //   성공하면 같은 batch 끝에 sync_state를 갱신한다. 실패하면 아무것도 쓰지 않고 sync_state에 실패만 남긴다.
-import { batchStatementError, extractMutatedTables } from './sqlUtils';
+import { batchStatementError, extractMutatedTables, splitStatements, tokenize } from './sqlUtils';
 import { sanitizeSqlParams, type AccountScope, type LocalDbClient, type SqlStatement, type SqlValue } from './types';
 
 /** CacheTx가 쓸 수 있는 테이블 이름 앞머리 */
@@ -20,8 +20,13 @@ function ident(name: string, what: string): string {
 export function checkCacheStatement(sql: string, params?: SqlValue[]): SqlStatement {
   const err = batchStatementError(sql);
   if (err) throw new Error(`CacheTx: ${err}`);
-  const first = sql.trim().split(/\s+/, 1)[0].toUpperCase();
+  const stmts = splitStatements(sql);
+  const tokens = tokenize(stmts[0] ?? '');
+  const first = tokens[0]?.upper ?? '';
   if (!DML.has(first)) throw new Error(`CacheTx: INSERT·UPDATE·DELETE만 쓸 수 있습니다: ${first}`);
+  if ((first === 'INSERT' || first === 'UPDATE') && tokens[1]?.upper === 'OR' && tokens[2]?.upper === 'REPLACE') {
+    throw new Error('CacheTx: OR REPLACE는 쓸 수 없습니다 (INSERT OR IGNORE + UPDATE를 사용하세요)');
+  }
   const tables = extractMutatedTables([sql]);
   if (tables.length === 0 || tables.some(t => !WRITABLE_PREFIX.test(t))) {
     throw new Error(`CacheTx: rc_·lg_·sync_ 테이블에만 쓸 수 있습니다 (받은 대상: ${tables.join(', ') || '없음'})`);
@@ -141,10 +146,25 @@ function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
 /** 지금 줄 서 있는 runSync가 모두 끝날 때까지 (계정 삭제 전에 기다림) */
 export async function waitForPendingSyncs(account: AccountScope): Promise<void> {
   const prefix = `${account}\u0000`;
-  const pending = Array.from(chains.entries())
-    .filter(([k]) => k.startsWith(prefix))
-    .map(([, p]) => p);
-  await Promise.all(pending);
+  const waited = new Set<Promise<unknown>>();
+  while (true) {
+    const pending: Promise<unknown>[] = [];
+    for (const [k, p] of chains.entries()) {
+      if (k.startsWith(prefix) && !waited.has(p)) {
+        waited.add(p);
+        pending.push(p);
+      }
+    }
+    if (pending.length === 0) break;
+    await Promise.all(pending);
+  }
+}
+
+async function writeSyncFailure(db: LocalDbClient, account: AccountScope, source: string, error: unknown, now: number): Promise<void> {
+  const tx = new CacheTx(source, 0, now);
+  tx.exec('INSERT OR IGNORE INTO sync_state (source, updated_at) VALUES (?, ?)', [source, now]);
+  tx.exec('UPDATE sync_state SET last_fail_at = ?, error_code = ?, updated_at = ? WHERE source = ?', [now, syncErrorCode(error), now, source]);
+  await db.batch(account, tx.statements);
 }
 
 /**
@@ -174,16 +194,25 @@ export function runSync<T>(
       await db.batch(account, tx.statements);
       return result;
     } catch (e) {
-      if (!(e instanceof SyncAbortedError)) await recordSyncFailure(db, account, source, e, now).catch(() => undefined);
+      if (!(e instanceof SyncAbortedError) && (!opts.shouldCommit || opts.shouldCommit())) {
+        await writeSyncFailure(db, account, source, e, now).catch(() => undefined);
+      }
       throw e;
     }
   });
 }
 
 /** sync_state에 실패 시각·오류 코드만 남긴다 (sync_gen·last_ok_at·rc_* 는 그대로) */
-export async function recordSyncFailure(db: LocalDbClient, account: AccountScope, source: string, error: unknown, now: number = Date.now()): Promise<void> {
-  const tx = new CacheTx(source, 0, now);
-  tx.exec('INSERT OR IGNORE INTO sync_state (source, updated_at) VALUES (?, ?)', [source, now]);
-  tx.exec('UPDATE sync_state SET last_fail_at = ?, error_code = ?, updated_at = ? WHERE source = ?', [now, syncErrorCode(error), now, source]);
-  await db.batch(account, tx.statements);
+export function recordSyncFailure(
+  db: LocalDbClient,
+  account: AccountScope,
+  source: string,
+  error: unknown,
+  now: number = Date.now(),
+  opts: Pick<RunSyncOptions, 'shouldCommit'> = {}
+): Promise<void> {
+  return enqueue(`${account}\u0000${source}`, async () => {
+    if (opts.shouldCommit && !opts.shouldCommit()) throw new SyncAbortedError();
+    await writeSyncFailure(db, account, source, error, now);
+  });
 }

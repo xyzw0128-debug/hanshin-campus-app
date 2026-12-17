@@ -8,10 +8,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createNodeLocalDb } from '../src/db/nodeDriver.ts';
 import { accountScopeFor, GUEST_SCOPE } from '../src/db/types.ts';
-import { CacheTx, runSync, recordSyncFailure } from '../src/db/cacheTx.ts';
+import { CacheTx, runSync, recordSyncFailure, SyncAbortedError } from '../src/db/cacheTx.ts';
 import { readLmsSnapshot, LMS_SOURCES, writeCourses } from '../src/db/repos/remoteCache.ts';
 import { shadowWriteLmsSync, shadowWriteNoticeDetails, shadowDeleteAccountOnLogout } from '../src/sync/lmsShadow.ts';
 import { LmsScraperService } from '../src/services/lmsScraper.ts';
+import { HttpClient } from '../src/services/httpClient.ts';
+import { LmsAuthService } from '../src/services/lmsAuth.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS = path.join(ROOT, 'src/db/migrations');
@@ -110,6 +112,17 @@ try {
     assert.strictEqual(tx.size, 1, '키 밖 열이 없으면 INSERT OR IGNORE만');
     tx.markSeen('todo', ['a', 'b']);
     assert.strictEqual(tx.size, 5);
+
+    // 앞쪽 SQL 주석: 허용 DML은 통과하고 SELECT·us_* 는 거부
+    const commentTx = new CacheTx('t', 1, 0);
+    commentTx.exec('-- note\nINSERT INTO rc_course (course_id) VALUES (?)', ['C1']);
+    commentTx.exec('/* c */ UPDATE rc_course SET title = ? WHERE course_id = ?', ['새 제목', 'C1']);
+    assert.strictEqual(commentTx.size, 2);
+    assert.throws(() => commentTx.exec('-- note\nSELECT 1'), /CacheTx/);
+    assert.throws(() => commentTx.exec('-- note\nCREATE TABLE rc_x (a)'), /INSERT·UPDATE·DELETE/);
+    assert.throws(() => commentTx.exec('/* c */ DELETE FROM us_read'), /rc_·lg_·sync_/);
+    assert.throws(() => commentTx.exec('INSERT OR REPLACE INTO rc_course (course_id) VALUES (?)', ['C1']), /OR REPLACE/);
+    assert.throws(() => commentTx.exec('/* c */ UPDATE OR REPLACE rc_course SET title = ? WHERE course_id = ?', ['a', 'C1']), /OR REPLACE/);
   });
 
   await test('runSync: us_* 쓰기 시도는 아무것도 기록하지 않고 실패만 남김', async () => {
@@ -383,6 +396,262 @@ try {
     // 다시 로그인하면 새 파일로 다시 쓸 수 있음
     await shadowWriteLmsSync(USER, input(), { db, now });
     assert.strictEqual((await syncState(db, ACC, LMS_SOURCES.todo)).sync_gen, 1);
+  });
+
+  // ---- 7. 2단계 리뷰 회귀 테스트 ----
+  await test('recordSyncFailure 줄 세우기·중단 가드 + runSync 중단 시 실패 기록 안 남김', async () => {
+    // 1) shouldCommit=false면 SyncAbortedError, DB 파일·행 만들지 않음
+    const db1 = freshDb();
+    await assert.rejects(
+      recordSyncFailure(db1, ACC, 'x_src', 'fetch_failed', clock, { shouldCommit: () => false }),
+      e => e instanceof SyncAbortedError
+    );
+    assert.ok(!fs.existsSync(db1.resolvePath(ACC)), '중단 시 DB 파일을 만들지 않음');
+
+    // 2) 느린 runSync 뒤에 온 recordSyncFailure는 runSync가 끝난 뒤에 실행되어 error_code가 남음
+    const db2 = freshDb();
+    let release;
+    const gate = new Promise(r => {
+      release = r;
+    });
+    const slowSync = runSync(
+      db2,
+      ACC,
+      'x_src',
+      async tx => {
+        await gate;
+        writeCourses(tx, [course('C1', '과목1')]);
+      },
+      { now }
+    );
+    const failRecord = recordSyncFailure(db2, ACC, 'x_src', { code: 'E_AFTER' }, clock + 50);
+    await new Promise(r => setTimeout(r, 15));
+    release();
+    await slowSync;
+    await failRecord;
+    const st2 = await syncState(db2, ACC, 'x_src');
+    assert.strictEqual(st2.sync_gen, 1);
+    assert.strictEqual(st2.error_code, 'E_AFTER');
+    assert.strictEqual(st2.last_fail_at, clock + 50);
+
+    // 3) runSync 실행 중 shouldCommit이 false로 바뀐 뒤 예외가 나면 last_fail_at을 남기지 않음
+    const db3 = freshDb();
+    let commitOk = true;
+    await assert.rejects(
+      runSync(
+        db3,
+        ACC,
+        'x_src',
+        () => {
+          commitOk = false;
+          throw new Error('late_fail');
+        },
+        { now, shouldCommit: () => commitOk }
+      ),
+      /late_fail/
+    );
+    assert.strictEqual(await syncState(db3, ACC, 'x_src'), undefined);
+
+    // 4) 실제 큐에 들어간 느린 작업·추가 실패 기록과 동시 2회 로그아웃(deleting refcount) 경합 검증
+    const db4 = freshDb();
+    await shadowWriteLmsSync(USER, input(), { db: db4, now });
+    const fileA = db4.resolvePath(ACC);
+    let releaseWork;
+    const workGate = new Promise(r => {
+      releaseWork = r;
+    });
+    let markWorkEntered;
+    const workEntered = new Promise(r => {
+      markWorkEntered = r;
+    });
+    let allowCommit = true;
+    const slowInQueue = runSync(
+      db4,
+      ACC,
+      LMS_SOURCES.todo,
+      async tx => {
+        markWorkEntered();
+        await workGate;
+        writeCourses(tx, [course('C_LATE', '늦은 과목')]);
+      },
+      { now, shouldCommit: () => allowCommit }
+    );
+    await workEntered;
+
+    // deleteAccount 호출 중 두 번째 로그아웃만 gate로 붙잡아 refcount=2→1 구간을 관측
+    let releaseDel2;
+    const del2Gate = new Promise(r => {
+      releaseDel2 = r;
+    });
+    let markDel2Entered;
+    const del2Entered = new Promise(r => {
+      markDel2Entered = r;
+    });
+    let delCalls = 0;
+    const origDeleteAccount = db4.deleteAccount.bind(db4);
+    const wrappedDb4 = {
+      query: db4.query.bind(db4),
+      batch: db4.batch.bind(db4),
+      async deleteAccount(acc) {
+        delCalls++;
+        if (delCalls === 2) {
+          markDel2Entered();
+          await del2Gate;
+        }
+        return origDeleteAccount(acc);
+      },
+    };
+
+    let del1Done = false;
+    const del1 = shadowDeleteAccountOnLogout(USER, { db: wrappedDb4 }).then(r => {
+      del1Done = true;
+      return r;
+    });
+    const del2 = shadowDeleteAccountOnLogout(USER, { db: wrappedDb4 });
+    // 삭제가 waitForPendingSyncs에 도달할 시간을 줌 — slowInQueue 때문에 아직 끝나면 안 됨
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(del1Done, false, '큐 안의 느린 작업이 끝나기 전에 삭제가 완료되면 안 됨');
+
+    // 삭제 대기 중 들어온 추가 recordSyncFailure·shadowWriteLmsSync도 차단되고 대기 체인에서 배출됨
+    allowCommit = false;
+    const midFail = recordSyncFailure(db4, ACC, LMS_SOURCES.todo, 'fetch_failed', clock + 10, {
+      shouldCommit: () => allowCommit,
+    });
+    const midShadow = await shadowWriteLmsSync(USER, input({ todoOk: false, portalOk: false }), { db: wrappedDb4, now });
+    assert.strictEqual(midShadow.skipped, 'not_current');
+
+    // 느린 작업 해제 → batch 직전 SyncAbortedError로 중단되고, 두 로그아웃 중 하나가 끝난 뒤 나머지가 gate에 걸림
+    releaseWork();
+    await assert.rejects(slowInQueue, e => e instanceof SyncAbortedError);
+    await assert.rejects(midFail, e => e instanceof SyncAbortedError);
+    await del2Entered;
+    await Promise.race([del1, del2]);
+
+    // 먼저 끝난 삭제가 finally에서 refcount를 2→1로 내려도, 남은 삭제가 끝날 때까지 쓰기는 여전히 차단되어야 함
+    const betweenDeletes = await shadowWriteLmsSync(USER, input(), { db: wrappedDb4, now });
+    assert.strictEqual(betweenDeletes.skipped, 'not_current');
+
+    releaseDel2();
+    const delResults = await Promise.all([del1, del2]);
+    assert.strictEqual(delResults.filter(Boolean).length, 1, '두 동시 로그아웃 중 정확히 하나가 실제 파일 삭제 수행');
+    for (const suf of ['', '-wal', '-shm', '-journal']) assert.ok(!fs.existsSync(fileA + suf), `계정 파일${suf} 남음`);
+
+    // 모든 로그아웃이 끝난 뒤 다시 로그인하면 정상 기록 가능
+    const afterRelogin = await shadowWriteLmsSync(USER, input(), { db: db4, now });
+    assert.strictEqual(afterRelogin.skipped, undefined);
+    assert.ok(fs.existsSync(fileA));
+  });
+
+  await test('공지 본문이 있을 때 목록만 재동기화해도 상세 메타(작성자·긴급·요약·본문) 유지 및 posted_at 일관성', async () => {
+    const db = freshDb();
+    await shadowWriteLmsSync(USER, input({ todoNotices: [notice('N2', '두 번째')] }), { db, now });
+    clock += 1000;
+    const detail = notice('N2', '두 번째(수정)', {
+      author: '교수',
+      dateStr: '2099.03.02 14:30',
+      fullBody: '바뀐 본문',
+      isUrgent: true,
+      summaryLines: ['휴강\n안내', '보강 예정'],
+    });
+    assert.strictEqual(await shadowWriteNoticeDetails(USER, [detail], { db, now }), true);
+
+    // 1) 목록에 dateStr이 비어 있어도 기존 posted_at과 상세 메타·본문이 유지됨
+    clock += 1000;
+    await shadowWriteLmsSync(USER, input({ todoNotices: [notice('N2', '두 번째(수정)', { dateStr: '' })] }), { db, now });
+    const rowKeepDate = (
+      await db.query(ACC, 'SELECT author, is_urgent, summary_lines, posted_at FROM rc_course_notice WHERE notice_id = ?', ['N2'])
+    )[0];
+    assert.strictEqual(rowKeepDate.author, '교수');
+    assert.strictEqual(rowKeepDate.is_urgent, 1);
+    assert.strictEqual(rowKeepDate.summary_lines, '휴강 안내\n보강 예정');
+    assert.strictEqual(rowKeepDate.posted_at, new Date(2099, 2, 2, 14, 30).getTime());
+
+    // 2) 목록이 새 dateStr을 주면 posted_at과 raw_json.dateStr이 함께 갱신되면서도 상세 메타·본문은 보존됨
+    clock += 1000;
+    await shadowWriteLmsSync(USER, input({ todoNotices: [notice('N2', '두 번째(수정)', { dateStr: '2099.03.05' })] }), { db, now });
+    const rowNewDate = (
+      await db.query(ACC, 'SELECT author, is_urgent, summary_lines, posted_at FROM rc_course_notice WHERE notice_id = ?', ['N2'])
+    )[0];
+    assert.strictEqual(rowNewDate.author, '교수');
+    assert.strictEqual(rowNewDate.is_urgent, 1);
+    assert.strictEqual(rowNewDate.summary_lines, '휴강 안내\n보강 예정');
+    assert.strictEqual(rowNewDate.posted_at, new Date(2099, 2, 5).getTime());
+
+    const bodyRow = (await db.query(ACC, 'SELECT body_html FROM rc_course_notice_body WHERE notice_id = ?', ['N2']))[0];
+    assert.strictEqual(bodyRow.body_html, '바뀐 본문');
+
+    const snap = await readLmsSnapshot(db, ACC);
+    const s2 = snap.notices.find(n => n.id === 'N2');
+    assert.ok(s2);
+    assert.strictEqual(s2.author, '교수');
+    assert.strictEqual(s2.isUrgent, true);
+    assert.deepStrictEqual(s2.summaryLines, ['휴강 안내', '보강 예정']);
+    assert.strictEqual(s2.dateStr, '2099.03.05');
+    assert.strictEqual(s2.fullBody, '바뀐 본문');
+  });
+
+  await test('첫 동기화 목록 그림자 쓰기 진행 중 공지 상세 열기가 겹쳐도 본문이 유실되지 않음', async () => {
+    const db = freshDb();
+    let releaseTodoBatch;
+    const todoGate = new Promise(r => {
+      releaseTodoBatch = r;
+    });
+    let markTodoHit;
+    const todoHit = new Promise(r => {
+      markTodoHit = r;
+    });
+    let held = false;
+    const delayedDb = {
+      query: db.query.bind(db),
+      deleteAccount: db.deleteAccount.bind(db),
+      async batch(acc, stmts) {
+        if (!held && stmts.some(s => s.sql.includes('rc_course_notice') && s.params.includes('N_FIRST'))) {
+          held = true;
+          markTodoHit();
+          await todoGate;
+        }
+        return db.batch(acc, stmts);
+      },
+    };
+
+    const listPromise = shadowWriteLmsSync(USER, input({ todoNotices: [notice('N_FIRST', '첫 동기화 공지')] }), {
+      db: delayedDb,
+      now,
+    });
+    await todoHit;
+    // 목록 행이 아직 DB에 커밋되지 않은 시점에 공지 상세 열기 호출
+    const detailPromise = shadowWriteNoticeDetails(
+      USER,
+      [notice('N_FIRST', '첫 동기화 공지', { author: '교수', fullBody: '상세 본문', attachments: ['a.pdf'] })],
+      { db: delayedDb, now }
+    );
+    await new Promise(r => setTimeout(r, 15));
+    releaseTodoBatch();
+    await listPromise;
+    assert.strictEqual(await detailPromise, true);
+
+    const snap = await readLmsSnapshot(db, ACC);
+    const saved = snap.notices.find(n => n.id === 'N_FIRST');
+    assert.ok(saved);
+    assert.strictEqual(saved.fullBody, '상세 본문');
+    assert.strictEqual(saved.author, '교수');
+    assert.deepStrictEqual(saved.attachments, ['a.pdf']);
+  });
+
+  await test('getPortalNotices: 네트워크 오류와 HTTP 5xx를 삼키지 않고 예외 전파 (오프라인 모킹)', async () => {
+    assert.strictEqual(LmsAuthService.getCachedMainViewHtml(), '');
+    const origGet = HttpClient.get;
+    try {
+      HttpClient.get = async () => {
+        throw new Error('network down');
+      };
+      await assert.rejects(LmsScraperService.getPortalNotices(), /network down/);
+
+      HttpClient.get = async () => ({ status: 500, data: 'err', headers: {}, url: '' });
+      await assert.rejects(LmsScraperService.getPortalNotices(), /HTTP 500/);
+    } finally {
+      HttpClient.get = origGet;
+    }
   });
 
   console.log(`  -> remote cache PASSED (${passed} tests)`);
