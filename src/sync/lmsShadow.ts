@@ -91,6 +91,18 @@ function allowed(userId: string, deps: ShadowDeps, genAtStart?: number): boolean
   return !deleting.has(norm) && (deps.isCurrent ? deps.isCurrent() : true);
 }
 
+/**
+ * 다른 그림자 쓰기(sync/eventShadow 등)용 쓰기 허용 확인. **호출 즉시(첫 await 전)** 삭제 세대를 잡아 두고,
+ * 돌려준 함수는 그 뒤 로그아웃 삭제가 시작·완료됐거나 isCurrent()가 false면 false.
+ * userId가 없으면(게스트) 삭제 세대와 무관하게 isCurrent만 본다.
+ */
+export function shadowWriteGuard(userId: string | null | undefined, isCurrent?: () => boolean): () => boolean {
+  const norm = userId ? normalizeUserId(userId) : '';
+  if (!norm) return () => (isCurrent ? isCurrent() : true);
+  const genAtStart = currentDeleteGen(userId);
+  return () => allowed(norm, { isCurrent }, genAtStart);
+}
+
 async function resolveAccount(userId: string | null | undefined): Promise<AccountScope> {
   return accountScopeFor(userId);
 }

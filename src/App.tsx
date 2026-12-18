@@ -4,7 +4,7 @@ import { HeaderTabs } from './components/TabHeader';
 import { UserConfig, AppStateData, AssignmentItem, NoticeItem, HomepageNotice, StudentProfile, AcademicData, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
 import { displayEnd, findNewPrograms, schedulePrograms } from './utils/nonsubject';
-import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES, upcomingForHome } from './utils/schedule';
+import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
 import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
 import { Toggle } from './components/Toggle';
 import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
@@ -52,6 +52,19 @@ import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
 import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
+import { shadowUpdateEventAlerts, shadowWriteEvents } from './sync/eventShadow';
+import { getLiveStore, useLive } from './db/useLive';
+import {
+  AGENDA_EVENTS_SQL,
+  AGENDA_TABLES,
+  alertOnScheduleIds,
+  SCHEDULE_EVENTS_SQL,
+  SCHEDULE_EVENTS_TABLES,
+  scheduleItemsFromEventRows,
+  todaySchoolLists,
+  type AgendaDbRow,
+  type ScheduleEventDbRow,
+} from './db/repos/events';
 import {
   diffReadState,
   loadUserState,
@@ -64,7 +77,7 @@ import {
   type UserStateTarget,
 } from './services/userStateStore';
 import type { UserStateSnapshot } from './db/repos/userState';
-import { GUEST_SCOPE, normalizeUserId } from './db/types';
+import { accountScopeFor, GUEST_SCOPE, normalizeUserId, type AccountScope } from './db/types';
 
 import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { TodayView, HomeHeader } from './components/TodayView';
@@ -1137,6 +1150,7 @@ export const App: React.FC = () => {
       // applyConfig와 새 계정 상태 초기화를 같은 동기 틱에서 먼저 끝내 DB/상태 대상 불일치 틈을 없앤다
       applyConfig(next, true);
       if (switchingUser) {
+        setEventsDbReadyKey(null);
         nextState = { ...EMPTY_STATE, homepage: cur.homepage, schoolReads: cur.schoolReads, schoolReadFrom: cur.schoolReadFrom };
         stateRef.current = nextState;
         setState(nextState);
@@ -1190,6 +1204,7 @@ export const App: React.FC = () => {
       schoolReadFrom: stateRef.current.schoolReadFrom,
     };
     applyConfig(emptyCfg, true);
+    setEventsDbReadyKey(null);
     stateRef.current = cleared;
     setState(cleared);
     setSubpages([]);
@@ -1200,7 +1215,9 @@ export const App: React.FC = () => {
 
     const run = (async () => {
       const deleteDbPromise = logoutUserId
-        ? shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }))
+        ? shadowDeleteAccountOnLogout(logoutUserId)
+            .then(() => accountScopeFor(logoutUserId).then(acc => getLiveStore().clearAccount(acc)))
+            .catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }))
         : Promise.resolve();
       // 공개 상태(학교 공지 읽음·기준일·일정 알림)를 게스트 DB에 맞춰 둠 (계정 DB는 위에서 지움)
       const guestSyncPromise = (() => {
@@ -1236,10 +1253,93 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state.academicData?.nonsubject, state.academicData?.studentRecord, state.profile?.dept, nowMs]
   );
-  const scheduleItems = useMemo(
-    () => buildScheduleItems(state.homepage, state.academicData?.applicationPeriods, myPrograms),
-    [state.homepage, state.academicData?.applicationPeriods, myPrograms]
+  // ---------- 학교 일정 DB (rc_event·v_agenda, 4단계) ----------
+  // 학사일정·신청 기간·비교과·알림 카테고리가 바뀌면 rc_event에 다시 물질화(로그인: 계정 DB, 아니면 게스트 DB).
+  // 화면은 useLive로 rc_event·v_agenda를 구독하고, 이번 실행에서 물질화가 한 번 성공하기 전이나 DB를 쓸 수 없으면(배포 웹)
+  // 지금까지처럼 메모리 계산(buildScheduleItems 등)을 쓴다.
+  const eventsScopeKey = !config ? '' : config.userId && config.userPw ? `u:${normalizeUserId(config.userId)}` : GUEST_SCOPE;
+  const [eventsScope, setEventsScope] = useState<{ key: string; scope: AccountScope } | null>(null);
+  useEffect(() => {
+    if (!eventsScopeKey) return;
+    let alive = true;
+    // 키에 정규화한 아이디가 들어 있으므로 그 값으로 해시 (configRef가 그새 바뀌어도 키와 대상이 어긋나지 않게)
+    (eventsScopeKey === GUEST_SCOPE ? Promise.resolve(GUEST_SCOPE) : accountScopeFor(eventsScopeKey.slice(2)))
+      .then(scope => {
+        if (alive) setEventsScope({ key: eventsScopeKey, scope });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [eventsScopeKey]);
+  // 계정 해시를 다시 구하는 동안(계정 전환 직후)은 이전 대상 DB를 읽지 않는다
+  const eventsAccount = eventsScope && eventsScope.key === eventsScopeKey ? eventsScope.scope : null;
+  // 이번 실행에서 이 대상에 물질화가 성공했는지 (그 전에는 이전 실행이 남긴 낡은 행일 수 있어 메모리 계산을 씀)
+  const [eventsDbReadyKey, setEventsDbReadyKey] = useState<string | null>(null);
+  const eventsWriteUser = () => {
+    const cfg = configRef.current;
+    return cfg?.userId && cfg?.userPw ? cfg.userId : null;
+  };
+  const eventsWriteGuard = () => {
+    const epoch = authEpochRef.current;
+    const key = eventsScopeKey;
+    return () => authEpochRef.current === epoch && currentEventsScopeKey() === key;
+  };
+  const currentEventsScopeKey = () => {
+    const cfg = configRef.current;
+    return !cfg ? '' : cfg.userId && cfg.userPw ? `u:${normalizeUserId(cfg.userId)}` : GUEST_SCOPE;
+  };
+  useEffect(() => {
+    if (!eventsScopeKey) return;
+    const st = stateRef.current;
+    const rec = st.academicData?.studentRecord;
+    const key = eventsScopeKey;
+    const isGuest = key === GUEST_SCOPE;
+    // 게스트 DB에는 공개 학사일정(homepage)만 기록한다 (비밀번호 거부 등으로 화면에 남은 개인 학사·비교과 유출 방지)
+    shadowWriteEvents(
+      eventsWriteUser(),
+      {
+        homepage: st.homepage,
+        periods: isGuest ? undefined : st.academicData?.applicationPeriods,
+        programs: isGuest ? undefined : st.academicData?.nonsubject?.programs,
+        myNames: isGuest ? undefined : [rec?.dept, rec?.major, st.profile?.dept],
+        scheduleAlertCategories: configRef.current?.scheduleAlertCategories,
+      },
+      { isCurrent: eventsWriteGuard() }
+    )
+      .then(r => {
+        if (r.skipped !== 'not_current' && currentEventsScopeKey() === key) setEventsDbReadyKey(key);
+      })
+      .catch(e => {
+        if (currentEventsScopeKey() === key) setEventsDbReadyKey(null);
+        debugLog('db', '학교 일정 DB 기록 실패', { error: e?.name || 'error' });
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventsScopeKey, state.homepage?.schedules, state.academicData?.applicationPeriods, state.academicData?.nonsubject, state.academicData?.studentRecord, state.profile?.dept]);
+  // 알림 카테고리만 바뀌면 rc_event.alert_on만 다시 계산 (물질화와 같은 줄에 서서 순서가 보장됨)
+  const alertCategoriesKey = (config?.scheduleAlertCategories || []).join('|');
+  useEffect(() => {
+    if (!eventsScopeKey) return;
+    shadowUpdateEventAlerts(eventsWriteUser(), configRef.current?.scheduleAlertCategories, { isCurrent: eventsWriteGuard() }).catch(e =>
+      debugLog('db', '학교 일정 알림 설정 DB 반영 실패', { error: e?.name || 'error' })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventsScopeKey, alertCategoriesKey]);
+  const eventsLive = useLive<ScheduleEventDbRow>(eventsAccount, 'events:schedule', SCHEDULE_EVENTS_SQL, [], SCHEDULE_EVENTS_TABLES);
+  const agendaLive = useLive<AgendaDbRow>(eventsAccount, 'agenda:events', AGENDA_EVENTS_SQL, [], AGENDA_TABLES);
+  // DB를 쓸지: 이번 실행에서 물질화 성공 + 두 읽기 모두 성공 + 일정이 하나 이상
+  const useEventsDb =
+    !!eventsAccount &&
+    eventsDbReadyKey === eventsScopeKey &&
+    eventsLive.status === 'ok' &&
+    agendaLive.status === 'ok' &&
+    (eventsLive.rows?.length ?? 0) > 0;
+  const memScheduleItems = useMemo(
+    () => (useEventsDb ? null : buildScheduleItems(state.homepage, state.academicData?.applicationPeriods, myPrograms)),
+    [useEventsDb, state.homepage, state.academicData?.applicationPeriods, myPrograms]
   );
+  const dbScheduleItems = useMemo(() => (useEventsDb ? scheduleItemsFromEventRows(eventsLive.rows, nowMs) : null), [useEventsDb, eventsLive.rows, nowMs]);
+  const scheduleItems: ScheduleItem[] = dbScheduleItems ?? memScheduleItems ?? [];
   const scheduleGroups = useMemo(() => groupSchedule(scheduleItems, nowMs), [scheduleItems, nowMs]);
   // 카테고리를 켜면 알림이 가는 일정 (일정 상세의 '이 일정 알림' 토글이 실제 예약과 같게)
   const scheduleCandidates = useMemo(
@@ -1307,16 +1407,17 @@ export const App: React.FC = () => {
     setWidgetColors(map);
   }, [colors, subjectTheme, state.assignments, state.lectures, state.courses, config?.userId, config?.userPw]);
   // 홈 마감 임박에 섞을 학교 일정: 알림을 켠 것만 (결정 1). id는 화면 항목과 같음
-  const schoolDeadlines = useMemo(() => {
-    if (!config || config.pushNotificationsEnabled === false) return [];
-    const on = new Set(buildScheduleAlertReminders(state.homepage, state.academicData?.applicationPeriods, config, nowMs, myPrograms).map(r => r.id));
-    return scheduleItems.filter(i => on.has(i.id));
-  }, [state.homepage, state.academicData?.applicationPeriods, config?.pushNotificationsEnabled, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, scheduleItems, nowMs, myPrograms]);
-  // 마감 임박에 이미 섞인 일정은 빼고 (결정 1: 나머지만 다가오는 학교 일정에)
-  const homeUpcomingSchedule = useMemo(() => {
-    const mixed = new Set(schoolDeadlines.map(i => i.id));
-    return upcomingForHome(scheduleItems.filter(i => !mixed.has(i.id)), nowMs);
-  }, [scheduleItems, schoolDeadlines, nowMs]);
+  // 알림이 켜진 일정 id: DB면 v_agenda(카테고리 기본값 + 일정별 설정 us_alert_override), 아니면 메모리 계산
+  const scheduleAlertOnIds = useMemo(() => {
+    if (!config || config.pushNotificationsEnabled === false) return null;
+    if (useEventsDb) return alertOnScheduleIds(agendaLive.rows, nowMs);
+    return new Set(buildScheduleAlertReminders(state.homepage, state.academicData?.applicationPeriods, config, nowMs, myPrograms).map(r => r.id));
+  }, [useEventsDb, agendaLive.rows, state.homepage, state.academicData?.applicationPeriods, config?.pushNotificationsEnabled, config?.scheduleAlertCategories, config?.scheduleAlertOverrides, nowMs, myPrograms]);
+  // 마감 임박에 섞는 학교 일정(알림 켠 것)과, 이미 섞인 것은 뺀 다가오는 학교 일정 (결정 1)
+  const { schoolDeadlines, upcomingSchedule: homeUpcomingSchedule } = useMemo(
+    () => todaySchoolLists(scheduleItems, scheduleAlertOnIds, nowMs),
+    [scheduleItems, scheduleAlertOnIds, nowMs]
+  );
 
   const profile: StudentProfile = {
     name: state.profile?.name || LmsAuthService.getUserName() || state.academicData?.gradeSummary?.student?.name || '',
