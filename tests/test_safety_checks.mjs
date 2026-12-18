@@ -127,6 +127,8 @@ console.log('Safety 2: import boundary checker...');
     { rel: 'sync/deep/k2web.ts', text: "import * as us from '../../db/repos/userState/index';" },
     { rel: 'sources/lms/todo.ts', text: "export { x } from '../../db/repos/userState.ts';" },
     { rel: 'sources/k2web.ts', text: "const m = await import('../db/repos/userState');" },
+    { rel: 'sync/lms.ts', text: "import { loadUserState } from '../services/userStateStore';" },
+    { rel: 'sources/lms.ts', text: "import { persistReadChanges } from '../services/userStateStore.ts';" },
     { rel: 'features/today/TodayView.tsx', text: "import { parseTodo } from '../../sources/lms/todo';" },
     { rel: 'features/news.tsx', text: "import type { Notice } from '../sources';" },
     { rel: 'features/x.ts', text: "import 'src/sources/k2web';" },

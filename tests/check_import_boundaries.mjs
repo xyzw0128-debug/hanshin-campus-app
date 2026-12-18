@@ -8,9 +8,11 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 
 /** [이름, 이 폴더 안의 파일이(src 기준), 이 대상을 import하면 위반(src 기준, 확장자·index 없이)] */
+const isUserStateTarget = target => /^db\/repos\/userState(?:\/|$)/.test(target) || /^services\/userStateStore(?:\/|$)/.test(target);
+
 export const BOUNDARY_RULES = [
-  ['sync는 userState repo 금지', /^sync\//, target => /^db\/repos\/userState(?:\/|$)/.test(target)],
-  ['sources는 userState repo 금지', /^sources\//, target => /^db\/repos\/userState(?:\/|$)/.test(target)],
+  ['sync는 userState repo/store 금지', /^sync\//, isUserStateTarget],
+  ['sources는 userState repo/store 금지', /^sources\//, isUserStateTarget],
   ['features는 sources 직접 import 금지', /^features\//, target => /^sources(?:\/|$)/.test(target)],
 ];
 

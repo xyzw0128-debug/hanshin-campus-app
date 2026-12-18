@@ -52,6 +52,19 @@ import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
 import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
+import {
+  diffReadState,
+  loadUserState,
+  persistPublicUserState,
+  persistReadChanges,
+  persistScheduleAlertOverride,
+  sameBoolMap,
+  userStateScopeFor,
+  type LoadUserStateOptions,
+  type UserStateTarget,
+} from './services/userStateStore';
+import type { UserStateSnapshot } from './db/repos/userState';
+import { GUEST_SCOPE, normalizeUserId } from './db/types';
 
 import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { TodayView, HomeHeader } from './components/TodayView';
@@ -123,6 +136,7 @@ const EMPTY_STATE: AppStateData = {
   assignments: [],
   lectures: [],
   notices: [],
+  readNoticeIds: [],
   seenItemKeys: [],
   sentReminders: {},
 };
@@ -160,6 +174,8 @@ export const App: React.FC = () => {
   configRef.current = config;
   // 로그인·로그아웃·계정 전환마다 증가시켜 이전 세션의 늦은 그림자 쓰기(재렌더 전·같은 계정 재로그인 포함)를 차단
   const authEpochRef = useRef(0);
+  // 진행 중인 로그아웃 정리 작업: 직후 onLogin·openGuestNews가 쿠키/DB 삭제와 겹치지 않게 기다린다
+  const logoutPromiseRef = useRef<Promise<void> | null>(null);
   const applyConfig = useCallback((next: UserConfig | null, bumpAuthEpoch = false) => {
     if (bumpAuthEpoch) authEpochRef.current += 1;
     configRef.current = next;
@@ -176,6 +192,22 @@ export const App: React.FC = () => {
   const [state, setState] = useState<AppStateData>(EMPTY_STATE);
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  // ---------- 사용자 상태 DB (us_*, 3단계) ----------
+  // 읽음·일정 알림은 DB가 기준이고, 화면 상태(hs_lms_state·UserConfig)에도 함께 저장한다(8단계 전까지 하위 호환).
+  // 대상 DB는 로그인 세대(authEpoch)마다 한 번 정한다: 로그인 상태면 계정 DB, 아니면 게스트 DB.
+  // 세대가 바뀌면(로그아웃·계정 전환) 이전 대상으로 가는 읽기·쓰기는 isCurrent()에서 멈춘다.
+  const userStateTargetRef = useRef<{ epoch: number; target: UserStateTarget } | null>(null);
+  // 사용자가 읽음·알림을 바꿀 때마다 올림: DB에서 읽어 오는 사이 바뀌었으면 그 결과를 버리고 다시 읽음
+  const userStateRevRef = useRef(0);
+  const userStateTarget = useCallback((): UserStateTarget => {
+    const epoch = authEpochRef.current;
+    const cur = userStateTargetRef.current;
+    if (cur && cur.epoch === epoch) return cur.target;
+    const target: UserStateTarget = { scope: userStateScopeFor(configRef.current), isCurrent: () => authEpochRef.current === epoch };
+    userStateTargetRef.current = { epoch, target };
+    return target;
+  }, []);
   // 비밀번호 오류로 로그인 화면에 돌아왔을 때 보여 줄 안내
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
@@ -316,6 +348,15 @@ export const App: React.FC = () => {
     debugLog('auth', '저장된 비밀번호 거부 → 로그인 화면으로');
     const next: UserConfig = { ...base, userPw: '', rememberId: true };
     applyConfig(next, true);
+    // 로그인 화면(게스트)에서 학교 소식을 볼 때 읽음·일정 알림이 이어지도록 공개 상태를 게스트 DB에 맞춰 둔다
+    {
+      const cur = stateRef.current;
+      persistPublicUserState(userStateTarget(), {
+        schoolReads: cur.schoolReads,
+        schoolReadFrom: cur.schoolReadFrom,
+        scheduleAlertOverrides: next.scheduleAlertOverrides,
+      });
+    }
     setSubpages([]);
     setSelectedAssignment(null);
     setSelectedNotice(null);
@@ -417,22 +458,92 @@ export const App: React.FC = () => {
     [state.notices, state.homepage, state.schoolReads, state.schoolReadFrom, readNoticeIdSet, nowMs]
   );
 
-  /** 과목 공지·학교 공지 읽음을 바꾸고, 되돌리기를 띄움 */
+  /** 과목 공지·학교 공지 읽음을 바꾸고, 되돌리기를 띄움. 화면 상태와 사용자 상태 DB(us_read)에 함께 기록 */
   const setRead = (rows: { notices: NoticeItem[]; school: HomepageNotice[] }, read: boolean, message?: string) => {
-    const before = { readNoticeIds: stateRef.current.readNoticeIds, schoolReads: stateRef.current.schoolReads };
-    const commit = (patch: Partial<AppStateData>) => {
+    const target = userStateTarget();
+    const beforeNoticeSet = new Set(stateRef.current.readNoticeIds || []);
+    const beforeSchool = { ...(stateRef.current.schoolReads || {}) };
+    const touched = { notices: rows.notices.map(n => n.id), school: rows.school.map(schoolKey) };
+    const commit = (patch: Pick<AppStateData, 'readNoticeIds' | 'schoolReads'>) => {
+      if (!target.isCurrent()) return;
       const next = { ...stateRef.current, ...patch };
       stateRef.current = next;
       setState(next);
       saveAppState(next);
+      userStateRevRef.current += 1;
+      persistReadChanges(target, diffReadState(patch, touched));
     };
-    const ids = new Set(before.readNoticeIds || []);
+    const ids = new Set(beforeNoticeSet);
     for (const n of rows.notices) read ? ids.add(n.id) : ids.delete(n.id);
     const all = Object.values(stateRef.current.homepage?.notices || {}).flat();
-    const schoolReads = { ...pruneSchoolReads(before.schoolReads || {}, all) };
+    const schoolReads = { ...pruneSchoolReads(beforeSchool, all) };
     for (const n of rows.school) schoolReads[schoolKey(n)] = read;
     commit({ readNoticeIds: [...ids], schoolReads });
-    if (message) showToast(message, () => commit(before));
+    if (message) {
+      // 되돌리기는 실행 시점의 최신 상태에서 이번에 바꾼(touched) 항목만 원래 값으로 복원한다
+      // (토스트 5초 사이 다른 공지를 열었어도 화면과 DB가 어긋나지 않게)
+      showToast(message, () => {
+        const curIds = new Set(stateRef.current.readNoticeIds || []);
+        for (const id of touched.notices) {
+          if (beforeNoticeSet.has(id)) curIds.add(id);
+          else curIds.delete(id);
+        }
+        const curSchool = { ...(stateRef.current.schoolReads || {}) };
+        for (const k of touched.school) {
+          if (Object.prototype.hasOwnProperty.call(beforeSchool, k)) curSchool[k] = beforeSchool[k];
+          else delete curSchool[k];
+        }
+        commit({ readNoticeIds: [...curIds], schoolReads: curSchool });
+      });
+    }
+  };
+
+  /** DB에서 읽은 사용자 상태를 화면 상태·설정에 반영 (다를 때만 저장) */
+  const applyUserStateSnapshot = (snap: UserStateSnapshot, isGuest: boolean) => {
+    const cur = stateRef.current;
+    const patch: Partial<AppStateData> = {};
+    // 게스트 DB에는 LMS 공지 읽음이 없다: 비밀번호 거부로 로그인 화면에 온 경우 등 화면에 남은 계정 값을 지우지 않음
+    if (!isGuest) {
+      const have = new Set(cur.readNoticeIds || []);
+      if (have.size !== snap.lmsReadIds.length || snap.lmsReadIds.some(id => !have.has(id))) patch.readNoticeIds = snap.lmsReadIds;
+    }
+    if (!sameBoolMap(cur.schoolReads, snap.schoolReads)) patch.schoolReads = snap.schoolReads;
+    if (snap.schoolReadFrom && snap.schoolReadFrom !== cur.schoolReadFrom) patch.schoolReadFrom = snap.schoolReadFrom;
+    if (Object.keys(patch).length) {
+      const next = { ...cur, ...patch };
+      stateRef.current = next;
+      setState(next);
+      saveAppState(next);
+    }
+    const cfg = configRef.current;
+    if (cfg && !sameBoolMap(cfg.scheduleAlertOverrides, snap.scheduleAlertOverrides)) {
+      const nextCfg: UserConfig = { ...cfg, scheduleAlertOverrides: snap.scheduleAlertOverrides };
+      applyConfig(nextCfg);
+      saveConfig(nextCfg).catch(e => console.warn('Config save failed', e));
+      if (!isGuest && nextCfg.userId && nextCfg.userPw) {
+        const st = stateRef.current;
+        syncDeadlineReminders(st.assignments, st.lectures, nextCfg, undefined, st.homepage, st.academicData?.applicationPeriods, schedulePrograms(st)).catch(e =>
+          console.warn('Reminder sync failed', e)
+        );
+      }
+    }
+  };
+
+  /**
+   * 지금 대상 DB(계정 또는 게스트)에 옛 상태 1회 import·공개 상태 넘겨받기를 한 뒤 읽어 화면에 반영.
+   * DB를 못 쓰면(배포 웹 등) 아무것도 바꾸지 않아 기존 상태로 동작. 읽는 사이 사용자가 바꾸면 다시 읽는다.
+   */
+  const hydrateUserState = async (opts: LoadUserStateOptions): Promise<boolean> => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const t = userStateTarget();
+      const rev = userStateRevRef.current;
+      const [snap, scope] = await Promise.all([loadUserState(t, attempt === 0 ? opts : {}), t.scope]);
+      if (!snap || !t.isCurrent()) return false;
+      if (rev !== userStateRevRef.current) continue;
+      applyUserStateSnapshot(snap, scope === GUEST_SCOPE);
+      return true;
+    }
+    return false;
   };
 
   // 먼저 볼 것은 열어 본 것만으로 읽음이 되지 않음: 창의 '확인했어요'나 목록의 '확인'을 눌러야 함
@@ -532,7 +643,13 @@ export const App: React.FC = () => {
       }
       // 학교 공지 읽음을 세기 시작하는 날 (그 전 글은 읽은 것으로 봄)
       if (!st.schoolReadFrom) st.schoolReadFrom = initialSchoolReadFrom(Date.now());
+      stateRef.current = st;
       setState(st);
+      // 사용자 상태 DB: 옛 저장 위치(hs_lms_state·설정)를 1회 import한 뒤 DB 값으로 맞춤 (기다리지 않음)
+      hydrateUserState({
+        legacy: { readNoticeIds: st.readNoticeIds, schoolReads: st.schoolReads, schoolReadFrom: st.schoolReadFrom, scheduleAlertOverrides: cfg.scheduleAlertOverrides },
+        initialSchoolReadFrom: st.schoolReadFrom,
+      });
 
       const hasAccount = !!(cfg.userId && cfg.userPw);
       // 저장된 목록으로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로)
@@ -620,6 +737,7 @@ export const App: React.FC = () => {
   // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 하루 1번, 공지 2시간에 1번).
   // 새 글 기준만 잡고 알림은 보내지 않음
   const openGuestNews = async (force = false) => {
+    if (logoutPromiseRef.current) await logoutPromiseRef.current;
     setGuestNews(true);
     setGuestLoading(true);
     try {
@@ -1002,65 +1120,112 @@ export const App: React.FC = () => {
   }, [followKey, hasConfig, lastSeenKey]);
 
   const changeAccount = async (userId: string, userPw: string): Promise<boolean> => {
-    if (!config) return false;
+    if (!configRef.current) return false;
     // 로그인 도중 학교 세션 쿠키가 새 계정으로 바뀌므로, 이전 계정의 진행 중인 동기화·상세 쓰기가
     // 새 계정 쿠키로 받은 응답을 이전 계정 DB/상태에 쓰지 않도록 login 전에 세대 번호를 먼저 올린다.
     authEpochRef.current += 1;
+    const loginEpoch = authEpochRef.current;
     try {
       await LmsAuthService.login(userId, userPw, true);
-      const next = { ...config, userId, userPw };
+      // 로그인 대기 중 로그아웃·비밀번호 거부 등으로 세대가 바뀌었으면 결과를 버린다
+      const curCfg = configRef.current;
+      if (authEpochRef.current !== loginEpoch || !curCfg?.userId || !curCfg?.userPw) return false;
+      const switchingUser = normalizeUserId(curCfg.userId) !== normalizeUserId(userId);
+      const cur = stateRef.current;
+      const next = { ...curCfg, userId, userPw };
+      let nextState: AppStateData | undefined;
+      // applyConfig와 새 계정 상태 초기화를 같은 동기 틱에서 먼저 끝내 DB/상태 대상 불일치 틈을 없앤다
       applyConfig(next, true);
+      if (switchingUser) {
+        nextState = { ...EMPTY_STATE, homepage: cur.homepage, schoolReads: cur.schoolReads, schoolReadFrom: cur.schoolReadFrom };
+        stateRef.current = nextState;
+        setState(nextState);
+      }
+      // 새 계정 DB의 읽음 기록으로 바꿈. 학교 공지 읽음·일정 알림(공개 상태)은 지금 화면 값을 넘겨받음.
+      // 화면에 남은 LMS 공지 읽음은 다른 계정 전환 시 새 계정 DB에 넣지 않는다
+      {
+        const st = stateRef.current;
+        const pub = { schoolReads: st.schoolReads, schoolReadFrom: st.schoolReadFrom, scheduleAlertOverrides: next.scheduleAlertOverrides };
+        hydrateUserState({
+          legacy: switchingUser ? pub : { ...pub, readNoticeIds: st.readNoticeIds },
+          carry: pub,
+          initialSchoolReadFrom: st.schoolReadFrom,
+        });
+      }
+      if (nextState) await saveAppState(nextState);
       await saveConfig(next);
       showToast('계정 정보를 확인하고 저장했습니다.');
-      performSync(next);
+      performSync(next, nextState);
       return true;
     } catch (e: any) {
+      // 로그인 실패 시 선제 epoch 증가로 중단됐을 수 있는 기존 계정 사용자 상태 수화를 복구
+      if (authEpochRef.current === loginEpoch && configRef.current?.userId && configRef.current?.userPw) {
+        hydrateUserState({});
+      }
       showToast('변경 실패: ' + (e.message || '아이디 또는 비밀번호가 올바르지 않습니다.'));
       return false;
     }
   };
 
   const handleLogout = async () => {
-    if (!config) return;
+    const curCfg = configRef.current;
+    if (!curCfg) return;
     // 아이디 저장(또는 아이디 저장을 포함하는 자동 로그인)이 켜져 있으면 다음 로그인 화면에 아이디를 남긴다
-    const keepId = config.rememberId !== false || config.autoLogin !== false;
+    const keepId = curCfg.rememberId !== false || curCfg.autoLogin !== false;
     // 이 계정의 SQLite 파일을 지운다 (아이디를 비우기 전에 원래 아이디로).
-    // 먼저 configRef와 authEpoch를 동기 갱신해 진행 중인 그림자 쓰기를 즉시 차단한 뒤 삭제를 시작한다.
-    const logoutUserId = config.userId;
+    // 첫 await 전에 configRef·authEpoch·화면 상태(cleared)를 모두 동기 갱신해 진행 중인 그림자 쓰기와
+    // 직후 게스트 보기/재로그인 간 상태 틈을 없앤다.
+    const logoutUserId = curCfg.userId;
     const emptyCfg: UserConfig = {
-      ...config,
-      userId: keepId ? config.userId : '',
+      ...curCfg,
+      userId: keepId ? curCfg.userId : '',
       userPw: '',
       // 비밀번호가 비면 saveConfig는 rememberId만 보고 아이디 보존을 정하므로, 자동 로그인으로 보존한 경우도 맞춰 둠
-      rememberId: keepId ? true : config.rememberId,
+      rememberId: keepId ? true : curCfg.rememberId,
+    };
+    const cleared: AppStateData = {
+      ...EMPTY_STATE,
+      homepage: stateRef.current.homepage,
+      schoolReads: stateRef.current.schoolReads,
+      schoolReadFrom: stateRef.current.schoolReadFrom,
     };
     applyConfig(emptyCfg, true);
-    const deleteDbPromise = logoutUserId
-      ? shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }))
-      : Promise.resolve();
-    await saveConfig(emptyCfg);
-    await clearSecureStorage();
-    await configureBackgroundSync(false, 30);
-    await clearLmsSession();
-    resumeSync(); // 다른 곳 로그인 의심으로 멈춘 상태가 다음 로그인으로 넘어가지 않게
-
-    // 학교 공지·학사일정은 공개 정보라 남김: 로그인 전 보기에서 바로 보이고 다음 로그인 때 새 글 기준도 이어짐
-    const cleared: AppStateData = { ...EMPTY_STATE, homepage: stateRef.current.homepage, schoolReads: stateRef.current.schoolReads, schoolReadFrom: stateRef.current.schoolReadFrom };
     stateRef.current = cleared;
     setState(cleared);
-    await saveAppState(cleared);
-
     setSubpages([]);
     closeSheet();
     setSearchOpen(false);
     // 다음 로그인(다른 계정일 수 있음)이 이전 화면 상태·학사 동기화 실패 기록을 물려받지 않게
     resetView();
 
-    await LmsAuthService.logout();
-    // 종합정보 모듈을 이번 실행에서 불러온 적이 없으면 세션도 없으므로 정리할 것이 없음
-    await loadHsctis().then(m => m.HsctisAuthService.logout()).catch(() => undefined);
-    await deleteDbPromise;
-    showToast('로그아웃되었습니다.');
+    const run = (async () => {
+      const deleteDbPromise = logoutUserId
+        ? shadowDeleteAccountOnLogout(logoutUserId).catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }))
+        : Promise.resolve();
+      // 공개 상태(학교 공지 읽음·기준일·일정 알림)를 게스트 DB에 맞춰 둠 (계정 DB는 위에서 지움)
+      const guestSyncPromise = (() => {
+        const pub = { schoolReads: cleared.schoolReads, schoolReadFrom: cleared.schoolReadFrom, scheduleAlertOverrides: emptyCfg.scheduleAlertOverrides };
+        return hydrateUserState({ legacy: pub, carry: pub, initialSchoolReadFrom: cleared.schoolReadFrom }).catch(() => false);
+      })();
+      await saveConfig(emptyCfg);
+      await clearSecureStorage();
+      await configureBackgroundSync(false, 30);
+      await clearLmsSession();
+      resumeSync(); // 다른 곳 로그인 의심으로 멈춘 상태가 다음 로그인으로 넘어가지 않게
+      await saveAppState(cleared);
+
+      await LmsAuthService.logout();
+      // 종합정보 모듈을 이번 실행에서 불러온 적이 없으면 세션도 없으므로 정리할 것이 없음
+      await loadHsctis().then(m => m.HsctisAuthService.logout()).catch(() => undefined);
+      await Promise.all([deleteDbPromise, guestSyncPromise]);
+      showToast('로그아웃되었습니다.');
+    })();
+    logoutPromiseRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (logoutPromiseRef.current === run) logoutPromiseRef.current = null;
+    }
   };
 
   // ---------- 탭 이동 ----------
@@ -1393,7 +1558,7 @@ export const App: React.FC = () => {
         onRefresh={() => openGuestNews(true)}
         onLogin={closeGuestNews}
         onOpenSchedule={setSelectedSchedule}
-        onOpenNotice={setSelectedSchool}
+        onOpenNotice={openSchoolNotice}
         onOpenRules={() => openSubpage('rules')}
         onOpenAppInfo={() => openSubpage('appInfo')}
         themeMode={config.themeMode || 'system'}
@@ -1430,11 +1595,17 @@ export const App: React.FC = () => {
           notice={loginNotice}
           onBrowseNews={() => openGuestNews()}
           onLogin={async (id, pw, options) => {
+            // 직전 로그아웃의 세션 쿠키·DB 삭제 정리가 진행 중이면 먼저 끝나길 기다린다
+            if (logoutPromiseRef.current) await logoutPromiseRef.current;
+
             // 1. LMS 서버에 먼저 실제 로그인을 시도하여 검증 (실패 시 에러 발생 -> OnboardingView 에러 표시)
             await LmsAuthService.login(id, pw, true);
 
-            // 다른 계정으로 로그인하면 이전 계정의 화면 데이터·본 항목 기록을 비움
-            const switchingUser = !!config.userId && config.userId !== id;
+            // 직전 아이디가 같음이 확실한 경우에만 기존 화면 데이터·읽음 기록을 유지한다
+            // (rememberId=false로 아이디가 비어 있거나 다른 계정이면 반드시 초기화해 교차 유출 차단)
+            const prevCfg = configRef.current || config;
+            const samePrevUser = !!prevCfg.userId && normalizeUserId(prevCfg.userId) === normalizeUserId(id);
+            const switchingUser = !samePrevUser;
             // 학교 공지·학사일정은 공개 정보라 남김 (로그인 전 보기에서 받은 것)
             const fresh: AppStateData = { ...EMPTY_STATE, homepage: stateRef.current.homepage, schoolReads: stateRef.current.schoolReads, schoolReadFrom: stateRef.current.schoolReadFrom };
             if (switchingUser) {
@@ -1447,18 +1618,28 @@ export const App: React.FC = () => {
 
             // 2. 검증 성공 시에만 config 저장 및 상태 반영
             const updated: UserConfig = applyReleasePolicy({
-              ...config,
+              ...prevCfg,
               userId: id,
               userPw: pw,
               rememberId: options?.rememberId ?? true,
               autoLogin: options?.autoLogin ?? true,
             });
-            const steps = config.setupDone ? [] : setupSteps(await getSystemStatus(), true, !switchingUser && !!stateRef.current.academicData);
+            const steps = prevCfg.setupDone ? [] : setupSteps(await getSystemStatus(), true, !switchingUser && !!stateRef.current.academicData);
             await saveConfig(updated);
             setSetupSync('run');
             if (steps.length) setSetup({ steps, at: 0 });
             applyConfig(updated, true);
             setLoginNotice(null);
+            // 계정 DB로: 로그인 전(게스트) 학교 공지 읽음·일정 알림을 넘겨받고, 그 계정의 읽음 기록을 불러옴
+            {
+              const cur = stateRef.current;
+              const pub = { schoolReads: cur.schoolReads, schoolReadFrom: cur.schoolReadFrom, scheduleAlertOverrides: updated.scheduleAlertOverrides };
+              hydrateUserState({
+                legacy: { ...pub, readNoticeIds: switchingUser ? [] : cur.readNoticeIds },
+                carry: pub,
+                initialSchoolReadFrom: cur.schoolReadFrom,
+              });
+            }
 
             // 로그아웃 때 꺼 둔 백그라운드 동기화를 설정대로 다시 켬
             await configureBackgroundSync(isBackgroundSyncOn(updated), updated.syncIntervalMinutes ?? 30);
@@ -1890,7 +2071,11 @@ export const App: React.FC = () => {
               label="이 일정 알림"
               checked={isScheduleAlertOn(selectedSchedule, config, scheduleCandidates.has(selectedSchedule.id))}
               disabled={config.pushNotificationsEnabled === false}
-              onChange={v => updateConfig({ scheduleAlertOverrides: { ...(config.scheduleAlertOverrides || {}), [selectedSchedule.id]: v } })}
+              onChange={v => {
+                userStateRevRef.current += 1;
+                persistScheduleAlertOverride(userStateTarget(), selectedSchedule.id, v);
+                updateConfig({ scheduleAlertOverrides: { ...(configRef.current?.scheduleAlertOverrides || {}), [selectedSchedule.id]: v } });
+              }}
             />
           </div>
         )}

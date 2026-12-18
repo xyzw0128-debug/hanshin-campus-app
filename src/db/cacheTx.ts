@@ -143,6 +143,15 @@ function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * 계정별 작업 줄에 다른 일(사용자 상태 읽기·쓰기 등)을 세운다. lane은 runSync 출처 이름과 겹치지 않게 '#'로 시작한다.
+ * 같은 계정 접두사를 쓰므로 로그아웃 삭제(waitForPendingSyncs)가 이 작업들도 기다린다.
+ */
+export function enqueueAccountTask<T>(account: AccountScope, lane: string, task: () => Promise<T>): Promise<T> {
+  if (!lane.startsWith('#')) throw new Error('lane은 #으로 시작해야 합니다');
+  return enqueue(`${account}\u0000${lane}`, task);
+}
+
 /** 지금 줄 서 있는 runSync가 모두 끝날 때까지 (계정 삭제 전에 기다림) */
 export async function waitForPendingSyncs(account: AccountScope): Promise<void> {
   const prefix = `${account}\u0000`;
@@ -178,6 +187,7 @@ export function runSync<T>(
   fn: (tx: CacheTx) => T | Promise<T>,
   opts: RunSyncOptions = {}
 ): Promise<T> {
+  if (source.startsWith('#')) throw new Error('source는 #으로 시작할 수 없습니다');
   const clock = opts.now ?? Date.now;
   return enqueue(`${account}\u0000${source}`, async () => {
     // 읽기만 해도 DB 파일이 열리므로(없으면 새로 만듦) 로그아웃으로 지우는 중인 계정이면 시작 전에 멈춘다
@@ -211,6 +221,7 @@ export function recordSyncFailure(
   now: number = Date.now(),
   opts: Pick<RunSyncOptions, 'shouldCommit'> = {}
 ): Promise<void> {
+  if (source.startsWith('#')) throw new Error('source는 #으로 시작할 수 없습니다');
   return enqueue(`${account}\u0000${source}`, async () => {
     if (opts.shouldCommit && !opts.shouldCommit()) throw new SyncAbortedError();
     await writeSyncFailure(db, account, source, error, now);

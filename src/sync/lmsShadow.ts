@@ -42,6 +42,19 @@ export interface LmsShadowResult {
 const deleting = new Map<string, number>();
 
 /**
+ * 계정별 로그아웃 삭제 세대 번호(정규화 아이디 기준, 동기 증가).
+ * shadowWrite* 진입 직후(await resolveAccount 이전)에 이 번호를 캡처해 두면,
+ * WebCrypto 해시 완료 순서가 역전되어 삭제가 먼저 끝난 뒤 쓰기가 뒤늦게 진행돼도
+ * 삭제된 계정 DB 파일을 다시 만들지 않는다.
+ */
+const deleteGen = new Map<string, number>();
+
+function currentDeleteGen(userId: string | null | undefined): number {
+  const norm = userId ? normalizeUserId(userId) : '';
+  return norm ? (deleteGen.get(norm) ?? 0) : 0;
+}
+
+/**
  * 진행 중인 목록 그림자 쓰기(계정별). 공지 상세 열기(shadowWriteNoticeDetails)가
  * 목록 행이 아직 DB에 들어가기 전에 먼저 실행돼 WHERE EXISTS로 버려지지 않도록 기다린다.
  */
@@ -72,8 +85,10 @@ async function waitForInFlightListWrites(account: AccountScope): Promise<void> {
   }
 }
 
-function allowed(userId: string, deps: ShadowDeps): boolean {
-  return !deleting.has(normalizeUserId(userId)) && (deps.isCurrent ? deps.isCurrent() : true);
+function allowed(userId: string, deps: ShadowDeps, genAtStart?: number): boolean {
+  const norm = normalizeUserId(userId);
+  if (genAtStart !== undefined && (deleteGen.get(norm) ?? 0) !== genAtStart) return false;
+  return !deleting.has(norm) && (deps.isCurrent ? deps.isCurrent() : true);
 }
 
 async function resolveAccount(userId: string | null | undefined): Promise<AccountScope> {
@@ -85,11 +100,12 @@ async function resolveAccount(userId: string | null | undefined): Promise<Accoun
  * 게스트(로그인 안 함)는 건너뛴다: LMS는 개인 데이터.
  */
 export async function shadowWriteLmsSync(userId: string | null | undefined, input: LmsShadowInput, deps: ShadowDeps = {}): Promise<LmsShadowResult> {
+  const genAtStart = currentDeleteGen(userId);
   const account = await resolveAccount(userId);
   if (account === GUEST_SCOPE) return { written: [], failed: [], skipped: 'guest' };
-  if (!allowed(userId!, deps)) return { written: [], failed: [], skipped: 'not_current' };
+  if (!allowed(userId!, deps, genAtStart)) return { written: [], failed: [], skipped: 'not_current' };
   const db = deps.db ?? getLocalDb();
-  const opts = { now: deps.now, shouldCommit: () => allowed(userId!, deps) };
+  const opts = { now: deps.now, shouldCommit: () => allowed(userId!, deps, genAtStart) };
   const written: string[] = [];
   const failed: string[] = [];
 
@@ -126,16 +142,17 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
 /** 공지 본문을 받았거나(상세 열기) 기기 안 요약을 마쳤을 때. 목록에 있는 공지만 갱신 */
 export async function shadowWriteNoticeDetails(userId: string | null | undefined, notices: NoticeItem[], deps: ShadowDeps = {}): Promise<boolean> {
   if (!notices.length) return false;
+  const genAtStart = currentDeleteGen(userId);
   const account = await resolveAccount(userId);
-  if (account === GUEST_SCOPE || !allowed(userId!, deps)) return false;
+  if (account === GUEST_SCOPE || !allowed(userId!, deps, genAtStart)) return false;
   // 목록 그림자 쓰기가 진행 중이면 먼저 끝나길 기다린 뒤 상세를 기록한다 (첫 동기화와 겹쳐도 WHERE EXISTS 통과)
   await waitForInFlightListWrites(account);
-  if (!allowed(userId!, deps)) return false;
+  if (!allowed(userId!, deps, genAtStart)) return false;
   const db = deps.db ?? getLocalDb();
   try {
     await runSync(db, account, LMS_SOURCES.noticeDetail, tx => writeNoticeDetails(tx, notices), {
       now: deps.now,
-      shouldCommit: () => allowed(userId!, deps),
+      shouldCommit: () => allowed(userId!, deps, genAtStart),
     });
   } catch (e) {
     if (e instanceof SyncAbortedError) return false;
@@ -151,6 +168,7 @@ export async function shadowWriteNoticeDetails(userId: string | null | undefined
 export async function shadowDeleteAccountOnLogout(userId: string | null | undefined, deps: Pick<ShadowDeps, 'db'> = {}): Promise<boolean> {
   const norm = userId ? normalizeUserId(userId) : '';
   if (!norm) return false;
+  deleteGen.set(norm, (deleteGen.get(norm) ?? 0) + 1);
   deleting.set(norm, (deleting.get(norm) ?? 0) + 1);
   try {
     const account = await resolveAccount(userId);

@@ -212,7 +212,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className={sectionClass}>
         <NavRow icon={Info} title="앱 정보" description="버전, 문의, 개인정보 안내" onClick={onOpenAppInfo} />
         {!release && <NavRow title="디자인 실험 (개발용)" onClick={onOpenDesignLab} />}
-        <button onClick={() => setAskLogout(true)} className="w-full min-h-[56px] px-4 text-left text-body-l font-semibold text-urgent">
+        <button
+          disabled={accountBusy}
+          onClick={() => setAskLogout(true)}
+          className="w-full min-h-[56px] px-4 text-left text-body-l font-semibold text-urgent disabled:opacity-40"
+        >
           로그아웃
         </button>
       </div>
