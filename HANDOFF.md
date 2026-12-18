@@ -11,7 +11,7 @@
 
 ## 1. 현재 위치 (스냅샷)
 
-- **현재 브랜치**: `feature/db-redesign` (원격 `origin/feature/db-redesign` 동기화됨 · 베이스: `origin/claude/progress-md-9c-c33787` `00022b6`)
+- **현재 브랜치**: `feature/db-redesign` (원격 `origin/feature/db-redesign`은 `4f7e78d`에 위치 · 로컬 전용 커밋 `af3ed44`~`6239898`, 푸시는 사용자 요청 시 · 베이스: `origin/claude/progress-md-9c-c33787` `00022b6`)
 - **주요 커밋**:
   - `3387aa7`: DB 재설계 0단계 (안전망 테스트, `minSdk 26`, 백업 차단, Gemini AI 제거)
   - `66e3553`: DB 재설계 1단계 (`LocalDb` 뼈대, `001_init.sql` 동결, 계정별 DB 파일, 테스트, Carbon·Opus 리뷰 및 B안 보완 완료)
@@ -19,15 +19,18 @@
   - `af3ed44`: **DB 재설계 2단계 마무리** (Neon 1차 리뷰 + Claude Opus 2차 리뷰 수정, 회귀 테스트 15건, `docs/db-redesign.md` 5절 반영)
   - `bdd30c2`: 세션 인수인계(`HANDOFF.md`) 문서·규칙 추가 및 2단계 완료 기록
   - `a27426a`: **DB 재설계 3단계** (`us_read`·`us_read_from`·`us_alert_override`·`us_course_link`, 1회 멱등 import, `userStateStore`, Neon 1차 + Carbon 교차 리뷰 보완, `test_user_state` 16건)
-- **현재 워킹트리 상태**: 3단계 커밋 완료 후 **4단계(일정 물질화 `rc_event` + `v_agenda` + `useLive`)** 착수
+  - `e1dc142`: `HANDOFF.md`: 3단계 완료 기록 및 4단계 착수
+  - `6239898`: **DB 재설계 4단계** (`rc_event` 물질화·`v_agenda`·`useLive` 64 LRU·오늘/일정 화면 DB 전환, 게스트 DB 개인정보 격리·`LiveStore.clearAccount` 보완, `test_events_agenda` 9건 + `test_use_live` 10건, `docs/db-redesign.md` 7절)
+- **워킹트리 상태**: 깨끗함 (4단계 커밋 완료)
 
-### 지금 바로 이어갈 작업 (4단계: 일정 물질화 + `v_agenda` + `useLive`)
+### 지금 바로 이어갈 작업 (5단계 착수)
 
-1. **3단계 완료**: Opus 구현 + Neon 1차 리뷰 + Gemini 4 Carbon 독립 교차 리뷰·수정·직접 검증 완료 후 커밋(`a27426a`)까지 마쳤다.
-   - 검증 통과: `npm run build`(`dist/` 내 `node:sqlite`·`DatabaseSync`·`/api/localdb` 0건, 메인 번들 `462.42 kB`), `npm test`(8개 스크립트 전체 통과, `test_user_state` 16/16), `test_remote_cache` 5회 연속 통과, `./gradlew testDebugUnitTest --rerun`(18/18).
-2. **다음 절차 (4단계)**:
-   1. **4단계(일정 물질화 `rc_event` + 로직 없는 `v_agenda` + `useLive` 64 LRU, 오늘·일정 화면 연동)** 설계·구현을 Claude Code Opus(`delegate_task`)에 위임.
-   2. 구현 완료 후 Neon 코드 리뷰·필요 시 Carbon 교차 리뷰·직접 검증 → `docs/db-redesign.md` & `HANDOFF.md` 갱신 → 사용자 확인 후 4단계 커밋.
+1. **5단계(학교·학사 데이터 + 게스트 → 로그인 계정 import)** 설계·구현을 **Claude Code Opus**(`claudeAgent`, `claude-opus-5-5`)에 위임한다.
+   - 대상 테이블(`001_init.sql` 동결 준수): `rc_school_notice`, `rc_academic`, `rc_profile` (`rc_event`는 4단계 완료).
+   - 게스트 DB(`hs_app_guest.db`)에 로그인 전 학교 공지·일정을 저장하고, 로그인 시 게스트 DB의 학교 공지 캐시·읽음/기준선을 계정 DB로 자연스럽게 import/승계한다(3단계 `carryPublicUserState` 및 4단계 게스트 DB 개인정보 격리 정책과 정합 유지).
+   - 필수 검증: K2Web fixture 일치 테스트(글 번호·제목·새 글 판별), 로그인 전 탐색 → 로그인 후 읽음 기준선 유지 테스트, SQLite 3.8.x 방언 및 import 경계 검사 통과.
+   - 위임 워커는 `HANDOFF.md`를 직접 수정하지 않도록 브리프에 명시한다.
+2. **구현 완료 후**: Neon 1차 코드 리뷰 → 소규모 수정 직접 반영 → 전체 오프라인 검증(`npm run build` + `dist/` 격리 확인 + `npm test` + `./gradlew testDebugUnitTest --rerun`) → `docs/db-redesign.md` & `HANDOFF.md` 갱신 → 사용자 확인 후 5단계 커밋.
 
 ---
 
@@ -38,7 +41,7 @@
 - **필요 시 교차 독립 리뷰**: **Gemini 4 Carbon** (`providerInstanceId: "antigravity_2"`, `model: "gemini-4-carbon"`)
 - **운영 원칙**:
   - 작은 리뷰 수정은 지휘자(Neon)가 직접 처리하고, 새 델리게이트는 띄우지 않는다.
-  - 매 단계마다 **구현(Opus) → 코드 리뷰(Neon / 필요 시 Carbon) → 수정 및 전체 검증 → `docs/db-redesign.md` & `HANDOFF.md` 갱신 → 사용자 승인 후 단계별 커밋**(푸시는 별도 요청 시) 순서를 지킨다.
+  - 기본 흐름은 **구현(Opus) → 코드 리뷰(Neon) + 즉시 수정·검증 → `docs/db-redesign.md` & `HANDOFF.md` 갱신 → 사용자 승인 후 단계별 커밋**(푸시는 별도 요청 시) 순서를 지킨다. 고위험 단계(6·7·8단계)나 사용자가 요청할 때 교차 리뷰(Carbon 등)를 1회 추가한다.
 
 ---
 
@@ -66,8 +69,8 @@
 | **1** LocalDb 뼈대 | `[x]` | Java `LocalDbPlugin`/`LocalDbHelper`/`LocalDbSql`, `001_init.sql`(20테이블+`v_agenda`), TS/Node/웹 드라이버, 계정별 파일·삭제 | `66e3553` | API 34(`45ms`)·API 36(`11ms`) 핫 프리페치 150ms 기준 통과. *(미검증: API 26 기기, 실제 `adb backup`/이전 제외)* |
 | **2** 원격 캐시 1차 (LMS) | `[x]` | `CacheTx`, `rc_course`·`rc_todo`·`rc_course_notice`·`rc_course_notice_body`·`rc_material` 그림자 쓰기 (`hs_lms_state` 병행 유지) | `4f7e78d`, `af3ed44` | Opus 구현 + Neon 1차 리뷰 + Opus 2차 리뷰·수정·직접 검증·커밋 완료(`build`·`test` 15건·`testDebugUnitTest` 18/18 통과). *(미검증: 에뮬레이터 실동기화 확인)* |
 | **3** 사용자 상태 이전 | `[x]` | `us_read`·`us_read_from`·`us_alert_override`·`us_course_link`, 기존 상태 1회 멱등 import, 읽음/오버라이드 DB 읽기·쓰기 | `a27426a` | Opus 구현 + Neon 1차 리뷰 + Carbon 독립 교차 리뷰·수정·직접 검증·커밋 완료(`build`·`test` 8스크립트/`test_user_state` 16건·`test_remote_cache` 5회 연속·`testDebugUnitTest` 18/18 통과). *(미검증: 에뮬레이터 실흐름 확인)* |
-| **4** 일정 물질화 | `[-]` | `rc_event` 물질화(`categorizeSchedule`·`dedup_key`·`eligible`·`alert_on`) + `v_agenda`, `useLive`(64 LRU)로 오늘·일정 화면 전환 | — | **진행 중(Opus 위임)**. 기존 `parseLectureDeadline`·`schedule.ts`·Java `parseDeadlineMs`와 패리티 테스트. **`rc_event`의 `(src_kind, src_id)`는 반드시 `scheduleAlertKey(ScheduleItem.id)` 사용** |
-| **5** 학교·학사 데이터 | `[ ]` | `rc_school_notice`·`rc_academic`·`rc_event`, 게스트 DB(`hs_app_guest.db`), 로그인 시 게스트 → 계정 import | — | K2Web fixture 일치 테스트, 로그인 전 읽기 → 로그인 후 기준 유지 |
+| **4** 일정 물질화 | `[x]` | `rc_event` 물질화(`categorizeSchedule`·`dedup_key`·`eligible`·`alert_on`) + `v_agenda`, `useLive`(64 LRU)로 오늘·일정 화면 전환 | `6239898` | Opus 구현 + Neon 코드 리뷰·수정·직접 검증·커밋 완료(`build` `473.17 kB`·`test` 10스크립트/`test_events_agenda` 9 + `test_use_live` 10·`testDebugUnitTest` 18/18 통과). *(미검증: 에뮬레이터 실화면 확인)* |
+| **5** 학교·학사 데이터 | `[ ]` | `rc_school_notice`·`rc_academic`·`rc_profile`, 게스트 DB(`hs_app_guest.db`), 로그인 시 게스트 → 계정 import | — | **다음 착수 대상**: K2Web fixture 일치 테스트, 로그인 전 읽기 → 로그인 후 기준 유지 (`rc_event`는 4단계 완료) |
 | **6** 공용 장부 | `[ ]` | `lg_seen`·`lg_sent_reminder`·`lg_school_baseline`·`lg_notification_log`, Java 워커/알람/위젯 직접 DB 읽기·쓰기, `syncNativeReminders` 제거 | — | **주의**: 6단계 전 `AccountOpenHelper`에 `.corrupt` 백업 핸들러 적용, `CursorWindow` 2MB 한도 준수, Java 워커 `rc_todo` 동시 쓰기 시 `sync_gen` 잠금/조건부 갱신 |
 | **7** 백그라운드 학교 새 글 | `[ ]` | D3 적용(`lib/academic` 제외, 나머지 비-K2Web 6개 유지), `SchoolNoticeChecker`를 DB 장부로 이전 | — | **주의**: 워커 기준 번호 `MAX(last_seen_no, worker_notified_no)`, 첫 기준 설정 시 `worker_notified_no`에만 기록 |
 | **8** 정리 · 릴리스 | `[ ]` | `hs_lms_state` 제거(1회 이전 뒤 삭제), 미사용 코드·`Build.VERSION_CODES.M`/`O` 분기 정리, 크기·속도 측정 | — | 구버전 앱 위 업데이트 설치 시 읽음·알림 이력 유지 및 중복 알림 0건 확인 |
@@ -80,7 +83,7 @@
 - **SQLite 3.8.x 방언 강제**: UPSERT(`ON CONFLICT DO UPDATE`), `INSERT OR REPLACE`/`REPLACE INTO`, `RETURNING`, `STRICT`, `GENERATED ALWAYS`, `json_*`/`->`/`->>`, 윈도 함수(`OVER`), `FILTER`, `IIF()`, `format()`, `RENAME/DROP COLUMN` 금지.
   - Upsert는 반드시 한 `batch` 안의 **`INSERT OR IGNORE` + `UPDATE`** 2문장으로 작성한다.
   - 검사기 `tests/check_sql_dialect.mjs`가 `src/**`(`.sql`·`.ts`·`.tsx`)와 `android/app/src/main/java/kr/ac/hs/lmsnotifier/**`(`.java`) 전체를 검증한다.
-- **import 경계**: `src/sync/**`·`src/sources/**` → `src/db/repos/userState` 금지, `src/features/**` → `src/sources/**` 직접 import 금지 (`tests/check_import_boundaries.mjs`).
+- **import 경계**: `src/sync/**`·`src/sources/**` → `src/db/repos/userState`·`src/services/userStateStore` 금지, `src/features/**` → `src/sources/**` 직접 import 금지 (`tests/check_import_boundaries.mjs`). 순수 알림 키 헬퍼는 `src/utils/alertKey.ts`에 둠.
 - **Java 단일 진입점**: WAL·`PRAGMA busy_timeout = 5000`은 연결마다 걸리므로, Java(플러그인·워커·알람·위젯)는 반드시 프로세스 싱글턴 `LocalDbHelper.get(ctx)`를 거친다.
 - **계정 해시**: DB 파일명·`account` 키는 `userId.trim().toLowerCase()`의 SHA-256 64자리(`DebugLog.sessionTag` 사용 금지).
 - **`us_read` 판정**: '안 읽음으로 되돌리기'는 `is_read = 0`으로 저장하므로 `COALESCE(r.is_read, 0) = 1`로 판정한다.
@@ -103,6 +106,7 @@
   - 실제 `adb backup` 및 D2D 기기 이전 제외 동작 검증
   - 에뮬레이터 실제 동기화 이후 2단계 SQLite DB 행 확인
   - 에뮬레이터 업데이트 설치 → 3단계 첫 실행 1회 import → 읽음·알림 유지 및 로그아웃·재로그인·계정 전환 실제 흐름 확인
+  - 에뮬레이터 실제 동기화 이후 4단계 오늘·일정 화면(`useLive` DB 경로) 동작 확인
 
 ---
 
@@ -124,4 +128,6 @@
 | 2026-12-17 22:07 | **2단계 Neon 코드 리뷰·수정·직접 검증 완료** (`getPortalNotices` 오류 전파, `CacheTx`/`recordSyncFailure`/`lmsShadow` 동시성·중단 가드, 목록 재동기화 시 공지 상세 메타 보존, `App`/`useLmsSync` `authEpoch` 경합 차단, 회귀 테스트 추가) | *(워킹트리, 커밋 대기)* | `npm run build`(`451.32 kB`, `dist/` 격리 확인) · `npm test`(7개 스크립트, `test_remote_cache` 14/14) · `testDebugUnitTest --rerun`(18/18) 통과 | **`4f7e78d` 정리/마무리 커밋 승인 → 3단계(Opus)** |
 | 2026-12-18 08:50 | **2단계 완료**: Claude Opus 2차 심층 리뷰·수정·직접 검증 후 2단계 마무리 커밋 + `HANDOFF.md` 인수인계 규칙 커밋 정리 | `af3ed44`, `bdd30c2` | `npm run build`(`451.97 kB`, `dist/` 격리 확인) · `npm test`(7개 스크립트, `test_remote_cache` 15/15) · `testDebugUnitTest --rerun`(18/18) 통과 | **3단계(사용자 상태 이전) Opus 위임 착수** |
 | 2026-12-18 09:08 | **3단계 Opus 구현 + Neon 1차 리뷰·수정·직접 검증 완료** (`userState.ts`, `userStateStore.ts`, `enqueueAccountTask`, `App.tsx`/`useLmsSync.ts` 연동, `test_user_state.mjs` 15건, `docs/db-redesign.md` 6절) | *(워킹트리, 커밋 대기)* | `npm run build`(`461.05 kB`, `dist/` 격리 확인) · `npm test`(8개 스크립트, `test_user_state` 15/15) · `testDebugUnitTest --rerun`(18/18) 통과 | Carbon 독립 교차 리뷰 |
-| 2026-12-18 09:26 | **3단계 완료**: Gemini 4 Carbon 독립 교차 리뷰·수정·직접 검증 및 커밋 (Critical 0 · High 1 · Medium 5 · Low 2 · Nit 3 전부 반영) | `a27426a` | `npm run build`(`462.42 kB`, `dist/` 격리 확인) · `npm test`(8개 스크립트, `test_user_state` 16/16) · `test_remote_cache` 5연속 · `testDebugUnitTest --rerun`(18/18) 통과 | **4단계(일정 물질화 + `useLive`) Opus 위임 착수** |
+| 2026-12-18 09:26 | **3단계 완료**: Gemini 4 Carbon 독립 교차 리뷰·수정·직접 검증 및 커밋 (Critical 0 · High 1 · Medium 5 · Low 2 · Nit 3 전부 반영) | `a27426a`, `e1dc142` | `npm run build`(`462.42 kB`, `dist/` 격리 확인) · `npm test`(8개 스크립트, `test_user_state` 16/16) · `test_remote_cache` 5연속 · `testDebugUnitTest --rerun`(18/18) 통과 | **4단계(일정 물질화 + `useLive`) Opus 위임 착수** |
+| 2026-12-18 10:28 | **4단계 Opus 구현 + Neon 코드 리뷰·수정·직접 검증 완료** (`alertKey.ts`, `events.ts`, `eventShadow.ts`, `liveStore.ts`/`useLive.ts`, `App.tsx` 오늘·일정 화면 연동, 게스트 DB 개인데이터 격리·`clearAccount` 보강, `test_events_agenda` 9 + `test_use_live` 10, `docs/db-redesign.md` 7절) | *(워킹트리, 커밋 대기)* | `npm run build`(`473.17 kB`, `dist/` 격리 확인) · `npm test`(10개 스크립트: `test_events_agenda` 9/9, `test_use_live` 10/10) · `testDebugUnitTest --rerun`(18/18) 통과 | **교차 리뷰 여부 또는 4단계 커밋 승인 → 5단계(Opus)** |
+| 2026-12-18 10:46 | **4단계 커밋 완료 및 5단계 인수인계 정리** | `6239898` | 위 검증 결과 기준 커밋 완료, 워킹트리 정리 | **새 세션에서 5단계(학교·학사 데이터 + 게스트 import) Opus 위임 착수** |
