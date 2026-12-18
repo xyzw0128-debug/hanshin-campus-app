@@ -70,7 +70,7 @@ Java `LocalDbPlugin`(android.database.sqlite, 기기 내장 SQLite)은 SQL을 �
 - 파일 고르기: `hs_app_<tag>.db`, `_2`, `_3` … (최대 16)을 차례로 보며 `meta.account_hash`가 같은 파일을 쓴다. 없으면 재사용할 수 있는 첫 자리에 새로 만든다. 재사용 가능한 자리는 **없는 파일, 0바이트 파일, 테이블이 하나도 없고 `user_version = 0`인 빈 SQLite 파일뿐**이다. 테이블은 있는데 주인 기록이 없는 파일(인수하지 않음), 테이블 없이 `user_version`만 오른 파일(열어도 마이그레이션이 돌지 않아 영구 실패), 손상·비-SQLite 파일은 건드리지 않고 다음 자리로 넘어간다. 주인 기록(`meta.account_hash`)은 새 파일을 만드는 마이그레이션 트랜잭션 안에서만 쓰고, 열 때(`onOpen`) 덧붙이지 않는다. 다른 계정 파일을 살펴볼 때는 읽기 전용으로 열고, `-shm`이 없어 실패하면 `ENABLE_WRITE_AHEAD_LOGGING`을 붙인 읽기/쓰기로 한 번 더 열어 그 파일의 WAL 모드를 풀지 않는다. 두 경우 모두 파일을 지우지 않는 no-op `DatabaseErrorHandler`를 넘겨 Android 기본 처리기(`SQLITE_CORRUPT`·`NOTADB`에서 파일 삭제)를 막는다. 앞 자리 파일이 지워져 빈칸이 생겨도 뒤 자리 계정은 자기 파일을 계속 찾는다.
 - 계정 전환은 파일만 바꾼다. 이전 계정 데이터를 지우는 코드가 필요 없고, 다른 계정 데이터를 볼 수 없다.
 - 로그아웃하면 그 계정 파일(`-wal`·`-shm` 포함)을 지운다. 지금 "로그아웃하면 저장한 비밀번호와 화면 데이터를 지워요" 안내와 같다. 게스트 파일은 남긴다.
-- 로그인할 때 게스트 DB의 공개 데이터(학교 공지 읽음 기준 등)를 새 계정 DB로 옮기는 일은 `import` 한 번으로 한다. 지금 `App.tsx`가 `homepage`·`schoolReads`를 이어 받는 동작과 같다.
+- 로그인할 때 게스트 DB의 공개 데이터를 새 계정 DB로 넘긴다. 지금 `App.tsx`가 `homepage`·`schoolReads`를 이어 받는 동작과 같다. 읽음·기준일·일정 알림(`us_*`)은 대상 DB가 바뀔 때마다 화면 값을 덮어써 맞추고(3단계 `carryPublicUserState`), 학교 공지 캐시·기준 번호(`rc_school_notice`·`lg_school_baseline`)는 로그인 직후 한 번 멱등 import한 뒤 화면 값으로 다시 쓴다(5단계 `importGuestSchoolData`, 8절).
 
 ### 1.4 SQL 방언 규칙 (SQLite 3.8.x 기준)
 
@@ -172,7 +172,7 @@ await runSync('lms_todo', async tx => {          // tx: CacheTx
 ### 1.8 `useLive`: 키 하나에 LRU 캐시 하나
 
 ```ts
-const rows = useLive('agenda:week', 'SELECT * FROM v_agenda WHERE due_at BETWEEN ? AND ?', [from, to], ['rc_todo', 'rc_event', 'us_item_flag', 'us_alert_override']);
+const rows = useLive(account, 'agenda:week', 'SELECT * FROM v_agenda WHERE due_at BETWEEN ? AND ?', [from, to], ['rc_todo', 'rc_event', 'us_item_flag', 'us_alert_override']);
 ```
 
 - 앱 전체에 캐시가 하나 있다. 키는 `key + JSON(params)`이고 최대 64개 LRU다. 같은 키를 쓰는 화면들은 결과를 공유하고, 화면을 다시 열면 캐시 값을 먼저 보여 준 뒤 새로 읽는다.
@@ -192,7 +192,7 @@ const rows = useLive('agenda:week', 'SELECT * FROM v_agenda WHERE due_at BETWEEN
 | **2** 원격 캐시 1차 (LMS) | `CacheTx`, `rc_course`·`rc_todo`·`rc_course_notice`·`rc_material`. 기존 `AppStateData` 저장은 유지하고 DB에 함께 쓴다(그림자 쓰기) | 같은 동기화 결과로 DB 행과 `AppStateData`가 같음(fixture 기반 비교 테스트). ID가 Java `TodoListParser`와 같음(fixture). 부분 실패 시 이전 행 유지 |
 | **3** 사용자 상태 이전 | `us_read`·`us_read_from`·`us_alert_override`·`us_course_link`, 기존 `readNoticeIds`·`schoolReads`·`scheduleAlertOverrides` 1회 import(멱등), 읽음 표시를 DB에서 읽고 쓰기 | import 두 번 해도 같은 결과. 동기화 뒤에도 읽음 유지(동기화 코드가 `us_*`를 못 씀: 경계 검사 + CacheTx 거부 테스트) |
 | **4** 일정 물질화 | `rc_event` 물질화(학교 일정·신청 기간·비교과) + 로직 없는 `v_agenda` 뷰(`rc_todo` + `rc_event`), 오늘·일정 화면을 `useLive`로 | 변환 함수 단위 테스트(마감 계산·카테고리 분류·중복 제거가 지금 `parseLectureDeadline`·`schedule.ts`·Java `parseDeadlineMs`와 같음). 화면 결과가 이전 구현과 같음(오프라인 미리보기) |
-| **5** 학교·학사 데이터 | `rc_school_notice`·`rc_academic`·`rc_event`, 게스트 DB, 로그인 때 게스트 → 계정 import | K2Web fixture로 번호·제목·새 글 판단이 같음. 로그인 전 소식 보기 → 로그인 뒤 읽음 기준 유지 |
+| **5** 학교·학사 데이터 | `rc_school_notice`·`rc_academic`·`rc_profile`(+ 앱 쪽 `lg_school_baseline`), 게스트 DB, 로그인 때 게스트 → 계정 import | K2Web fixture로 번호·제목·새 글 판단이 같음. 로그인 전 소식 보기 → 로그인 뒤 읽음 기준 유지 |
 | **6** 공용 장부 | `lg_seen`·`lg_sent_reminder`·`lg_school_baseline`·`lg_notification_log`, Java 워커·알람·위젯이 같은 DB(`rc_todo`·`v_agenda`·장부)를 직접 읽고 씀(WAL), `syncNativeReminders` 제거 | 앱과 워커가 `lg_notification_log`(`INSERT OR IGNORE`)로 같은 항목을 두 번 알리지 않음(에뮬레이터: 앱 종료 → 워커 실행 → 앱 실행). 구버전 DB에서 화면을 열기 전에 워커가 먼저 실행돼도 `LocalDbHelper`가 스키마를 올려 정상 동작 |
 | **7** 백그라운드 학교 새 글 | 사용자 결정(비-K2Web 7개 출처를 백그라운드에서 계속 확인할지)에 따라 `SchoolNoticeChecker`를 DB 장부로 옮기거나 범위 조정 | fixture로 TS/Java 일치. 결정한 출처만 워커가 요청함 |
 | **8** 정리 | `hs_lms_state` 덩어리 저장 제거(1회 이전 뒤 삭제), 쓰지 않는 코드·필드 삭제, 크기·속도 측정, 릴리스 | 이전 버전 설치본 위에 업데이트 설치 → 읽음·알림 기록 유지, 중복 알림 없음. 시작 시간·DB 크기 기록 |
@@ -361,3 +361,48 @@ LMS 원격 캐시 1차, **그림자 쓰기**: 화면은 여전히 `AppStateData`
 - 에뮬레이터에서 실제 동기화 뒤 오늘·일정 화면이 DB 경로로 같은 결과를 보이는지(이번엔 Node 패리티 테스트와 `tsc`·빌드만)
 - 알림 예약·위젯·`DeadlineReminders`(Java `parseDeadlineMs`)는 아직 `syncNativeReminders` 목록을 쓴다. `v_agenda` 직접 읽기는 6단계
 - 할 일(`rc_todo`) 화면 전환은 아직 아님(4단계 범위는 학교 일정)
+
+## 8. 5단계에서 만든 것
+
+학교 공지(홈페이지 게시판)·학사·학생 정보 **그림자 쓰기**와 로그인할 때 게스트 → 계정 import. 화면은 8단계 전까지 계속 `AppStateData`(`homepage`·`academicData`·`profile`)를 읽는다(학교 공지 화면의 DB 전환은 이번 범위가 아님, 사용자 결정 12-18). DB를 쓸 수 없으면 실패를 삼키고(`debugLog('db', …)`에 오류 이름만) 기존 동작 그대로다.
+
+- `src/db/repos/school.ts`
+  - `schoolWriteInput(homepage)`: `homepage.notices` → `rc_school_notice` 행(`no`·`no_num`(숫자 글 번호만, 아니면 NULL)·`title`·`author`·`posted_on`=`dateStr`·`seen_on`=`seenDate`·`pinned`·`url`·`raw_json`=`{ord, extUrl?, period?}`), `lastSeenArtclNo`·`readBaseline` → `lg_school_baseline`. 같은 출처에 같은 글 번호가 두 번 오면(고정 공지가 일반 목록에도) 처음 것만. **공지 목록이 하나도 없으면 null → 쓰지 않음**(받기 전에 이전 행을 쓸어내지 않게)
+  - `writeSchoolNotices`: 공지는 upsert 뒤 `sweepScope('school_notices')`(화면 목록이 기준). 기준 번호는 `baseline_no` = 화면 값(화면에서 빠진 출처는 NULL: 출처를 끄면 기준을 지우는 `dropUnfollowed`와 같음), `last_seen_no` = `CASE`로 **MAX로만** 올림(high-water mark). `worker_notified_no`는 쓰지 않는다(6~7단계 워커 전용)
+  - 읽기: `readSchoolSnapshot`(`ord`로 목록 순서 복원), `newSchoolNotices`(`no_num > last_seen_no`, `last_seen_no > 0`일 때만 = `findNewNotices`), `SCHOOL_TABLES`
+  - `writeGuestImport`: 게스트 행을 `INSERT OR IGNORE`(계정 DB 행 우선, `sync_gen 0`이라 뒤이은 화면 값 쓰기에서 화면에 없는 글은 쓸려 나감), `baseline_no = COALESCE(계정, 게스트)`, `last_seen_no` = 큰 값. 멱등
+- `src/db/repos/academic.ts`: `AcademicData` 키 하나 = `rc_academic` 한 행(`dataset` = 키 이름, 값 JSON). **값이 `undefined`인 키는 쓰지 않아** 조회에 실패한 하위 항목은 이전 값이 남는다(화면 저장 규칙과 같음). `rc_profile`(id 1)은 `profile`이 있을 때만. `readAcademicSnapshot`
+- `src/sync/schoolShadow.ts`
+  - `shadowWriteSchoolNotices(userId, homepage, {importFromGuest})`: 로그인(아이디+비밀번호)이면 계정 DB, 아니면 게스트 DB(공개 정보). `importFromGuest`면 `(계정, 'school_notices')` 줄의 **같은 `runSync` 콜백 안에서** 게스트 DB를 읽어 import한 뒤 화면 값을 쓴다(같은 batch: import 행은 `sync_gen 0`이라 화면에 없는 게스트 글은 바로 쓸려 나감). 게스트 읽기를 줄 밖에서 하면 먼저 부른 import가 뒤에 부른 최신 화면 값 쓰기를 늦게 덮어쓸 수 있어서다
+  - `shadowWriteAcademic`: **계정 DB에만**, 게스트면 `skipped: 'guest'`(비밀번호 거부 등으로 화면에 남은 개인 학사가 `hs_app_guest.db`로 가지 않게)
+  - `importGuestSchoolData`: 위와 같은 줄·콜백 안에서 게스트 DB 읽기 → import(비었으면 batch 없이 끝). 가드는 호출 즉시(첫 `await` 전) 잡은 `shadowWriteGuard`를 끝까지 쓴다(게스트 DB를 읽는 사이 끝난 로그아웃 삭제를 놓치지 않게)
+  - eventShadow와 같은 memo: `(계정, 출처)`별로 마지막에 쓴 입력과 `sync_gen`이 같으면 batch를 보내지 않음
+- `src/App.tsx`: `homepage.notices`·`lastSeenArtclNo`·`readBaseline`이 바뀌면 학교 공지 쓰기, `academicData`·`profile`이 바뀌면 학사 쓰기(게스트 대상이면 부르지 않음). 대상·세대 가드는 4단계 `eventsWriteUser`/`eventsWriteGuard`를 같이 쓴다. `onLogin`이 `guestImportKeyRef`에 새 계정 키를 남기면 그 계정의 첫 학교 공지 쓰기가 `importFromGuest`로 실행되고 비운다. 계정 전환(`changeAccount`)은 게스트에서 오는 것이 아니라 import하지 않는다(화면 `homepage`를 그대로 넘겨받아 쓰므로 결과는 같음)
+- `sync_state.source`: `school_notices`(공지·import), `academic`(학사·프로필)
+- 읽음(`us_read`·`us_read_from`)은 3단계 `carryPublicUserState`가 넘긴다. 이 단계 코드는 `us_*`를 쓰지 않는다(경계 검사 + `CacheTx` 거부)
+
+### 테스트
+
+`tests/test_school_academic.mjs`(`npm test`, 10개): K2Web fixture를 DB에 쓴 뒤 번호·제목·새 글이 `expected.json`·`findNewNotices`와 같음(카드형·처음 받는 출처 포함), 스냅샷 패리티(순서·`seenDate`·`extUrl`·`period`·고정·중복 번호, `isSchoolRead` 판정 일치), 다시 쓰기(쓸어내기·`last_seen_no` MAX·끈 출처 `baseline_no` NULL·`worker_notified_no` 보존·빈 목록 쓰지 않음), **로그인 전 소식 보기 → import → 로그인 뒤 읽음 판정 유지**(계정 값 우선·큰 `last_seen_no`·두 번 같음·게스트 DB 유지), memo, 학사 계정 전용·부분 실패 이전 값 유지·다른 계정에 없음, `us_*` 거부, 세대 가드·로그아웃 삭제 뒤(게스트 읽기 도중 삭제 시작 포함: 삭제가 그 줄을 기다리고 쓰기는 batch 직전에 멈춤) 파일 재생성 없음, Neon 리뷰 보완(import 순서 역전 없음·import만 해도 `written`·계정 행 우선·`worker_notified_no` 보존·NULL `last_seen` 보존·번호 없는 목록), DB 없음
+
+### 1~4단계 독립 재검증 반영 (12-18, Claude Opus 위임 워커: Critical 0 · High 1 · Medium 1 · Low 3 · Nit 3)
+
+- **H1/M1/L1 반영** `App.tsx`: `captureAuth()`(아이디·비밀번호·`authEpoch`를 잡아 두고 확인) 추가. `handleSyncAcademic`은 `syncAcademic` 응답 뒤와 `catch`에서, `refreshClassAttendance`·`refreshNonsubject`는 결과를 얹기 전에 확인해 다르면 버린다. 계정 전환 중 늦게 끝난 A의 학사 결과가 B의 화면·`rc_event`·(5단계) `rc_academic`에 섞이거나, 로그아웃 뒤 화면·`hs_lms_state`에 남거나, 이전 계정의 늦은 비밀번호 오류가 지금 계정을 로그아웃시키던 경로를 막음. 아이디만 비교하던 가드는 아이디 저장 로그아웃에서 통과하던 문제도 해결
+- **N2·N3 반영**: 1.8 `useLive` 예시 시그니처, 2절 5단계 대상(`rc_event` → `rc_profile`), 1.3 게스트 → 계정 넘기기 서술
+- **미반영(기록만, 6단계 전 검토)**
+  - L2: 네이티브 `query`가 없는 계정 파일을 만들 수 있어 `deleteAccount` 뒤 남은 구독이 다시 읽으면 파일이 재생성될 수 있음(지금은 `eventsAccount = null`로 구독이 먼저 풀려 실제로는 안 생김). `LiveStore`가 삭제 중 계정을 다시 읽지 않게 하거나 네이티브 `query`가 파일을 만들지 않게
+  - L3: `src/sync/**`가 `db.batch`로 `us_*`에 직접 쓰는 것을 막는 정적 규칙이 없음(지금 위반 없음). 경계 검사에 `src/sync/**`의 `.batch(`·`us_` 금지 규칙 추가
+  - N1: `LiveStore.clearAccount`가 구독 중 항목도 지움(지금 App은 구독이 풀린 뒤에만 부름). 구독 중 항목은 무효화만
+
+### 5단계 Neon 코드 리뷰 보완 (12-18, Gemini 4 Neon: Critical 0 · High 0 · Medium 1 · Low 5 · Nit 3 전부 반영)
+
+- M1·L2 `schoolShadow.ts`: import의 게스트 DB 읽기를 학교 공지 줄의 `runSync` 콜백 안으로 옮기고 import + 화면 값 쓰기를 한 batch로(`writeSchoolLane`). import만 한 경우도 `written: true`
+- L1 `school.ts`: 목록은 있는데 쓸 글이 없으면(번호가 모두 빈 비정상 목록) `null` → 쓸어내지 않음
+- L3 `App.tsx`: `guestImportKeyRef`는 계정 대상 첫 실행에서 일치 여부와 관계없이 비움(남은 값이 나중의 비-게스트 로그인에서 소비되지 않게)
+- L4 `App.tsx`: `handleSyncAcademic`(`syncAcademic` 직전)·`refreshClassAttendance`·`refreshNonsubject`(요청 직전)에서도 `captureAuth` 확인 → 전환 뒤 이전 계정 비밀번호로 SSO 로그인하지 않음
+- L5 테스트 1건 추가, N1 `noticeNoNum` 주석 정정, N2 `academicSyncCountRef`로 버려진 이전 동기화가 새 동기화 진행 표시를 끄지 않게, N3 `academic.ts` JSON 방어(직렬화 불가 값·배열 프로필)
+
+### 남은 확인
+
+- 에뮬레이터에서 로그인 전 소식 보기 → 로그인 → DB 행·읽음 표시 확인(이번엔 Node 테스트와 `tsc`·빌드만)
+- 학교 공지·학사 화면을 DB에서 읽는 전환은 8단계(또는 화면 전환 단계)에서. `lg_school_baseline`의 워커 쪽(`worker_notified_no`, `SchoolNoticeChecker`)은 6~7단계

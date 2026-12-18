@@ -53,6 +53,7 @@ import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
 import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
 import { shadowUpdateEventAlerts, shadowWriteEvents } from './sync/eventShadow';
+import { shadowWriteAcademic, shadowWriteSchoolNotices } from './sync/schoolShadow';
 import { getLiveStore, useLive } from './db/useLive';
 import {
   AGENDA_EVENTS_SQL,
@@ -187,12 +188,25 @@ export const App: React.FC = () => {
   configRef.current = config;
   // 로그인·로그아웃·계정 전환마다 증가시켜 이전 세션의 늦은 그림자 쓰기(재렌더 전·같은 계정 재로그인 포함)를 차단
   const authEpochRef = useRef(0);
+  // 로그인 직후 게스트 DB의 학교 공지 캐시·기준 번호를 옮겨 받을 대상 키 (`u:<정규화 아이디>`, 5단계). 한 번 쓰면 비움
+  const guestImportKeyRef = useRef<string | null>(null);
   // 진행 중인 로그아웃 정리 작업: 직후 onLogin·openGuestNews가 쿠키/DB 삭제와 겹치지 않게 기다린다
   const logoutPromiseRef = useRef<Promise<void> | null>(null);
   const applyConfig = useCallback((next: UserConfig | null, bumpAuthEpoch = false) => {
     if (bumpAuthEpoch) authEpochRef.current += 1;
     configRef.current = next;
     setConfig(next);
+  }, []);
+  /**
+   * 지금 로그인 세대(아이디·비밀번호·authEpoch)를 잡아 두고, 그 뒤 로그아웃·계정 전환·비밀번호 거부가 없었는지 확인하는 함수.
+   * 늦게 끝난 학사·전자출결·비교과 조회가 다른 계정(또는 로그아웃한 화면)의 상태·DB에 섞이지 않게 쓴다.
+   * 아이디 저장으로 로그아웃 뒤에도 아이디가 남으므로 아이디만 비교하면 안 된다
+   */
+  const captureAuth = useCallback(() => {
+    const cfg = configRef.current;
+    const uid = cfg?.userId && cfg?.userPw ? cfg.userId : '';
+    const epoch = authEpochRef.current;
+    return () => !!uid && authEpochRef.current === epoch && configRef.current?.userId === uid && !!configRef.current?.userPw;
   }, []);
   const getAuthSnapshot = useCallback(
     () => ({
@@ -241,6 +255,8 @@ export const App: React.FC = () => {
   const [courseId, setCourseId] = useState<string | null>(null);
   const [subpages, setSubpages] = useState<Subpage[]>([]);
   const [isAcademicSyncing, setIsAcademicSyncing] = useState(false);
+  // 진행 중인 학사 동기화 수: 계정 전환으로 버려진 이전 동기화가 늦게 끝나도 새 동기화의 진행 표시를 끄지 않게
+  const academicSyncCountRef = useRef(0);
 
   const [selectedAssignment, setSelectedAssignment] = useState<AssignmentItem | null>(null);
   const [selectedNotice, setSelectedNotice] = useState<NoticeItem | null>(null);
@@ -853,14 +869,14 @@ export const App: React.FC = () => {
   /** 전자출결 과목별·주차별 출석 (9b-2). 이 계정 상태에 붙이므로 받는 사이 로그아웃·계정 전환이면 버림 */
   const classAttendanceBusyRef = useRef(false);
   const refreshClassAttendance = (): Promise<void> => {
-    const userAtStart = configRef.current?.userId;
-    if (!userAtStart || classAttendanceBusyRef.current) return Promise.resolve();
+    const isSameAuth = captureAuth();
+    if (!isSameAuth() || classAttendanceBusyRef.current) return Promise.resolve();
     classAttendanceBusyRef.current = true;
     return Promise.all([loadUcheck(), loadHsctis()])
-      .then(([m, h]) => m.fetchClassAttendance(h.HsctisAuthService.getStudentNo()))
+      .then(([m, h]) => (isSameAuth() ? m.fetchClassAttendance(h.HsctisAuthService.getStudentNo()) : null))
       .then(courses => {
         const cur = stateRef.current;
-        if (!cur.academicData || configRef.current?.userId !== userAtStart) return;
+        if (!courses || !cur.academicData || !isSameAuth()) return;
         const prev = cur.academicData.classAttendance?.courses || [];
         // 빈 목록은 덮어쓰지 않음(학기 전환·서버 이상), 주차별만 실패한 과목은 이전 주차 기록 유지
         if (!courses.length && prev.length) return;
@@ -882,14 +898,14 @@ export const App: React.FC = () => {
    */
   const nonsubjectBusyRef = useRef(false);
   const refreshNonsubject = () => {
-    const userAtStart = configRef.current?.userId;
-    if (!userAtStart || nonsubjectBusyRef.current) return;
+    const isSameAuth = captureAuth();
+    if (!isSameAuth() || nonsubjectBusyRef.current) return;
     nonsubjectBusyRef.current = true;
     loadEroom()
-      .then(m => m.fetchOpenPrograms())
+      .then(m => (isSameAuth() ? m.fetchOpenPrograms() : null))
       .then(programs => {
         const cur = stateRef.current;
-        if (!cur.academicData || configRef.current?.userId !== userAtStart) return;
+        if (!programs || !cur.academicData || !isSameAuth()) return;
         const withPrograms: AppStateData = { ...cur, academicData: { ...cur.academicData, nonsubject: { fetchedAt: Date.now(), programs } } };
         const mine = schedulePrograms(withPrograms);
         const { fresh, seen } = findNewPrograms(mine, cur.seenProgramIds);
@@ -931,6 +947,9 @@ export const App: React.FC = () => {
       showToast('로그인을 위해 아이디와 비밀번호를 먼저 입력해주세요.');
       return;
     }
+    // 받는 사이 로그아웃·계정 전환·비밀번호 거부가 있으면 결과를 버림 (다른 계정 상태·계정 DB에 섞이지 않게)
+    const isSameAuth = captureAuth();
+    academicSyncCountRef.current += 1;
     setIsAcademicSyncing(true);
     try {
       showToast('종합정보시스템에서 시간표·성적을 불러오는 중...');
@@ -940,8 +959,14 @@ export const App: React.FC = () => {
         await LmsAuthService.checkSession();
       }
       const { HsctisScraperService } = await loadHsctis();
+      // 기다리는 사이 로그아웃·계정 전환이면 이전 계정 비밀번호로 SSO 로그인하지 않음 (새 계정 세션 쿠키·PC 세션 보호)
+      if (!isSameAuth()) return;
       // 앱이 켜져 있는 동안은 종합정보 세션을 재사용하고, 만료가 확인될 때만 SSO로 다시 로그인
       const fetched = await HsctisScraperService.syncAcademic(config.userId, config.userPw);
+      if (!isSameAuth()) {
+        debugLog('academic', '학사 동기화 결과 버림 (로그아웃·계정 전환)');
+        return;
+      }
       // 학적 요약은 새로 로그인했을 때만 오므로, 세션을 재사용해 비어 있으면 이전 값을 유지
       // 부가 정보(학적 변동·등록금 등)도 조회에 실패해 비어 있으면 이전 값을 유지
       const prev = stateRef.current.academicData;
@@ -999,6 +1024,8 @@ export const App: React.FC = () => {
       showToast('학사 정보를 갱신했습니다.');
     } catch (e: any) {
       console.warn('Academic sync error', e);
+      // 이전 계정의 늦은 실패가 지금 계정을 로그아웃시키거나(비밀번호 거부 처리) 실패 기록을 남기지 않게
+      if (!isSameAuth()) return;
       academicSyncFailedRef.current = true;
       if (isCredentialsError(e)) {
         handleCredentialsRejected();
@@ -1006,7 +1033,8 @@ export const App: React.FC = () => {
       }
       showToast('종합정보 연결 실패: ' + (e.message || '인증 정보를 확인해주세요.'));
     } finally {
-      setIsAcademicSyncing(false);
+      academicSyncCountRef.current = Math.max(0, academicSyncCountRef.current - 1);
+      if (academicSyncCountRef.current === 0) setIsAcademicSyncing(false);
     }
   };
 
@@ -1316,6 +1344,29 @@ export const App: React.FC = () => {
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventsScopeKey, state.homepage?.schedules, state.academicData?.applicationPeriods, state.academicData?.nonsubject, state.academicData?.studentRecord, state.profile?.dept]);
+  // 학교 공지(공개): 공지 목록·새 글 기준·읽음 기준 번호가 바뀌면 대상 DB(계정 또는 게스트)에 함께 씀 (5단계 그림자 쓰기)
+  // 로그인 직후 첫 기록이면 게스트 DB 값을 먼저 옮겨 받는다
+  useEffect(() => {
+    if (!eventsScopeKey) return;
+    const key = eventsScopeKey;
+    // 계정 대상의 첫 실행에서 일치 여부와 관계없이 비운다: 로그인 직후 효과가 돌기 전에 로그아웃·전환되면
+    // 남은 값이 나중에 게스트에서 오지 않은 로그인(계정 전환으로 복귀 등)에서 소비되지 않게
+    const importFromGuest = key !== GUEST_SCOPE && guestImportKeyRef.current === key;
+    if (key !== GUEST_SCOPE) guestImportKeyRef.current = null;
+    shadowWriteSchoolNotices(eventsWriteUser(), stateRef.current.homepage, { isCurrent: eventsWriteGuard(), importFromGuest }).catch(e =>
+      debugLog('db', '학교 공지 DB 기록 실패', { error: e?.name || 'error' })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventsScopeKey, state.homepage?.notices, state.homepage?.lastSeenArtclNo, state.homepage?.readBaseline]);
+  // 학사·학생 정보(개인): 로그인한 계정 DB에만 씀. 게스트면 shadowWriteAcademic이 건너뜀
+  useEffect(() => {
+    if (!eventsScopeKey || eventsScopeKey === GUEST_SCOPE) return;
+    const st = stateRef.current;
+    shadowWriteAcademic(eventsWriteUser(), st.academicData, st.profile, { isCurrent: eventsWriteGuard() }).catch(e =>
+      debugLog('db', '학사 DB 기록 실패', { error: e?.name || 'error' })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventsScopeKey, state.academicData, state.profile]);
   // 알림 카테고리만 바뀌면 rc_event.alert_on만 다시 계산 (물질화와 같은 줄에 서서 순서가 보장됨)
   const alertCategoriesKey = (config?.scheduleAlertCategories || []).join('|');
   useEffect(() => {
@@ -1729,6 +1780,7 @@ export const App: React.FC = () => {
             await saveConfig(updated);
             setSetupSync('run');
             if (steps.length) setSetup({ steps, at: 0 });
+            guestImportKeyRef.current = `u:${normalizeUserId(id)}`;
             applyConfig(updated, true);
             setLoginNotice(null);
             // 계정 DB로: 로그인 전(게스트) 학교 공지 읽음·일정 알림을 넘겨받고, 그 계정의 읽음 기록을 불러옴
