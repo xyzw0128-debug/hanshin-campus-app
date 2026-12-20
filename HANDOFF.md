@@ -22,7 +22,9 @@
   - `e1dc142`: `HANDOFF.md`: 3단계 완료 기록 및 4단계 착수
   - `8247e09`: **DB 재설계 5단계** (`rc_school_notice`·`lg_school_baseline` 앱 쪽 열·`rc_academic`·`rc_profile` 그림자 쓰기, 게스트 → 계정 import, 1~4단계 재검증 H1 수정, Neon 리뷰 반영, `test_school_academic` 10건, `docs/db-redesign.md` 8절)
   - `6239898`: **DB 재설계 4단계** (`rc_event` 물질화·`v_agenda`·`useLive` 64 LRU·오늘/일정 화면 DB 전환, 게스트 DB 개인정보 격리·`LiveStore.clearAccount` 보완, `test_events_agenda` 9건 + `test_use_live` 10건, `docs/db-redesign.md` 7절)
-- **워킹트리 상태**: 깨끗함 (5단계 커밋 완료)
+  - `cc002a8`: `HANDOFF.md: 원격 푸시 상태 갱신` (현재 HEAD)
+- **워킹트리 상태**: Windows 세팅 후속 수정 3건 완료·검증 통과, 커밋 대기 (`.claude/hooks/protect-files.sh`, `.claude/hooks/typecheck.sh`, `tests/test_hsctis_nexacro.mjs`, `package-lock.json`, `HANDOFF.md`).
+- **6단계 결정(2026-12-20 확정)**: 추천안(A) 채택 — 6단계에서는 `lg_school_baseline.worker_notified_no` DB 접근 헬퍼만 준비하고, `SchoolNoticeChecker.java` 전환은 7단계(D3)에서 일괄 처리.
 
 ### 지금 바로 이어갈 작업 (6단계 착수)
 
@@ -91,7 +93,9 @@
 - **네이티브 `HttpURLConnection` Cookie 주의**: 앱 프로세스가 떠 있을 때 `Cookie` 헤더를 직접 넣지 않는다(Capacitor `CookieHandler` 중복 → LMS HTTP 500).
 
 ### 실행 환경 및 표준 검증 명령
-- **도구 버전**: Node `v26.8.1`(`node:sqlite` 내장), Java 17 (`/usr/lib/jvm/java-17-openjdk-amd64`), Android SDK (`/home/lael/Android/Sdk`), AVD `lmsTest`(API 34)·`lmsTest36`(API 36).
+- **도구 버전**:
+  - Linux: Node `v26.8.1`(`node:sqlite` 내장), Java 17 (`/usr/lib/jvm/java-17-openjdk-amd64`), Android SDK (`/home/lael/Android/Sdk`), AVD `lmsTest`(API 34)·`lmsTest36`(API 36).
+  - Windows: Node `v26.14.0`, Temurin Java 17 (`17.0.21.1`), Android SDK (`android/local.properties` → `C:/Users/xyzw0/AppData/Local/Android/Sdk`), Git Bash (`C:\Program Files\Git\bin\bash.exe`). PowerShell 기본 ExecutionPolicy에서는 `npm.cmd`/`npx.cmd`/`android\gradlew.bat` 사용.
 - **표준 오프라인 검증**:
   ```bash
   npm run build
@@ -137,3 +141,4 @@
 | 2026-12-18 | **1~4단계 독립 재검증(Claude Opus 위임 워커) 반영**: H1(계정 전환 중 늦은 학사 동기화가 A 데이터를 B 화면·`rc_event`·`rc_academic`에 섞음)·M1(로그아웃 뒤 학사 잔류)·L1(아이디만 비교) → `App.tsx` `captureAuth`로 수정, N2·N3 문서 정정, L2·L3·N1 기록 | *(워킹트리, 커밋 대기)* | 워커: `build`·`test`·`testDebugUnitTest` 18/18·경합 테스트 3종 3회씩 통과 / 수정 뒤 `npm run build`(`479.36 kB`, `dist/` 격리) · `npm test`(11개 스크립트) 통과. H1 수정은 `tsc`·빌드만(App 단위 테스트 없음, 에뮬레이터 미확인) | 사용자 승인 후 5단계 커밋 → 6단계 |
 | 2026-12-18 | **5단계 Neon(Gemini 4 Neon) 코드 리뷰·수정·직접 검증 완료** (Critical 0 · High 0 · Medium 1 · Low 5 · Nit 3 전부 반영: import 게스트 읽기를 `runSync` 안으로·한 batch, 빈 번호 목록 쓸어내기 방지, `guestImportKeyRef` 항상 소비, 요청 직전 `captureAuth`, 학사 진행 표시 카운터, 테스트 1건 추가) | *(워킹트리, 커밋 대기)* | `npm run build`(`479.60 kB`, `dist/` 격리) · `npm test`(11개 스크립트, `test_school_academic` 10/10 3연속) · `testDebugUnitTest --rerun`(18/18) 통과. App 쪽 수정은 `tsc`·빌드만 | **사용자 승인 후 5단계 커밋** → 6단계 |
 | 2026-12-18 | **5단계 커밋 완료** | `8247e09` | 위 검증 결과 기준 커밋, 워킹트리 정리 | **6단계(공용 장부) 계획 수립 → 사용자 승인 후 착수** |
+| 2026-12-20 | **Windows 세팅 후속 수정 3건 완료** (`.claude/hooks/protect-files.sh`·`typecheck.sh` Windows `\`/대문자/`..` 차단·`node` 폴백·파싱 실패/도구 부재 시 `exit 2`, `tests/test_hsctis_nexacro.mjs` `fileURLToPath`·Test 38 UTF-8 `System.out.write`·CRLF 분리, `npm audit fix` 비강제 5건 해결 / `@capacitor/cli` 6→9 계열 보류) | *(워킹트리, 커밋 대기)* | hook 24건 전수 통과 · `npx tsc --noEmit` · `npm test`(11개 스크립트, Test 38·59 포함) · `npm run build`(`479.60 kB`) · `npx cap sync android` · `gradlew.bat :app:testDebugUnitTest --rerun`(18/18) · `npm audit --omit=dev`(0건) 통과 | **사용자 확인 후 커밋·푸시 → 6단계(공용 장부) 계획 승인 후 착수** |
