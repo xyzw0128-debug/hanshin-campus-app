@@ -7,7 +7,7 @@ import type { NexacroResult } from '../services/nexacroClient';
  *
  * 조회는 학사 새로 고침에 연결됨(화면 개편 4단계, 소식 > 일정에 표시). 알림은 학생마다 해당 일정
  * (생활관·복수전공·장학 등)이 달라서 어떤 일정을 누구에게 알릴지 정한 뒤 연결한다. 연결할 때는
- *   - 마감 알림: buildPeriodReminderItems() → syncDeadlineReminders 목록에 합치기
+ *   - 마감 알림: buildPeriodReminderItems() → rc_event.alert_on 물질화(db/repos/events.ts)에 쓰임
  *   - 시작 알림: findNewlyOpenedPeriods() → 알린 id를 저장
  *
  * 2026-11-26 실제 응답 388건 기준 특징:

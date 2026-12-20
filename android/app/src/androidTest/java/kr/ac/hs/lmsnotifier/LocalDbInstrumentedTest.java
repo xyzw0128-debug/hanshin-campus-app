@@ -371,4 +371,134 @@ public class LocalDbInstrumentedTest {
             db.deleteAccount(X);
         }
     }
+
+    // ---- 6단계: 공용 장부·손상 백업·파일 되살리기 방지 ----
+
+    private File fileOfA() {
+        return ctx.getDatabasePath(LocalDbSql.accountFileName(A, 1));
+    }
+
+    /** 로그아웃으로 지운 파일을 워커·알람·위젯이 되살리지 않는다 */
+    @Test
+    public void ifExistsNeverCreatesFile() throws Exception {
+        assertFalse(db.exists(A));
+        assertEquals(0, db.queryIfExists(A, "SELECT item_id FROM rc_todo", new JSONArray()).length());
+        assertTrue(db.batchIfExists(A, list(stmt("INSERT INTO lg_seen(kind, item_key) VALUES (?, ?)", "lms_todo", "x"))) == null);
+        LedgerDb.Store s = LedgerDb.store(ctx, A);
+        assertFalse(LedgerDb.claimNotification(s, "k", "lms_todo", "ch", 1L, LedgerDb.SENT_BY_WORKER));
+        LedgerDb.importLegacyWorkerSeenOnce(ctx, A);
+        assertFalse("파일을 만들면 안 됨", fileOfA().exists());
+
+        db.batch(A, list(stmt("INSERT INTO lg_seen(kind, item_key) VALUES (?, ?)", "lms_todo", "x")));
+        assertTrue(db.exists(A));
+        assertEquals(1, db.queryIfExists(A, "SELECT item_key FROM lg_seen", new JSONArray()).length());
+        assertTrue(db.deleteAccount(A));
+        assertFalse(db.exists(A));
+        assertEquals(0, db.queryIfExists(A, "SELECT item_key FROM lg_seen", new JSONArray()).length());
+        assertFalse(fileOfA().exists());
+    }
+
+    /** 손상되면 지우지 않고 옮겨 두며, 다음 열기에서 빈 DB로 다시 시작한다 */
+    @Test
+    public void corruptionKeepsBackupAndReopensEmpty() throws Exception {
+        db.batch(A, list(stmt("INSERT INTO us_read(kind, item_key) VALUES (?, ?)", "n", "keep-me")));
+        File file = new File(db.resolvePath(A));
+        LocalDbHelper.BACKUP_ON_CORRUPTION.onCorruption(db.open(A));
+        assertFalse(file.exists());
+        assertEquals(1, CorruptDbBackup.stamps(file).size());
+
+        assertEquals(0, q(A, "SELECT item_key FROM us_read").length());
+        assertEquals(A, q(A, "SELECT value FROM meta WHERE key = 'account_hash'").getJSONObject(0).getString("value"));
+        assertEquals(1L, q(A, "PRAGMA user_version").getJSONObject(0).getLong("user_version"));
+
+        // 백업에서 사용자 상태를 꺼낼 수 있다
+        File copy = null;
+        for (File f : CorruptDbBackup.backups(file)) if (f.getName().startsWith(file.getName() + ".corrupt.")) copy = f;
+        assertTrue(copy != null);
+        try (android.database.sqlite.SQLiteDatabase raw = LocalDbHelper.openForProbe(copy, false);
+             android.database.Cursor c = raw.rawQuery("SELECT item_key FROM us_read", null)) {
+            assertTrue(c.moveToFirst());
+            assertEquals("keep-me", c.getString(0));
+        }
+        // 로그아웃하면 백업도 남지 않는다
+        db.deleteAccount(A);
+        assertEquals(0, CorruptDbBackup.backups(file).size());
+    }
+
+    /** 실제 SQLite에서 장부 선점·본 항목·워커 할 일 갱신·마감 목록 조회 */
+    @Test
+    public void ledgerAndWorkerTodo() throws Exception {
+        db.batch(A, list(stmt("INSERT INTO sync_state(source, sync_gen, last_ok_at) VALUES (?, ?, ?)", "lms_todo", 4L, 1000L)));
+        LedgerDb.Store s = LedgerDb.store(ctx, A);
+        long now = System.currentTimeMillis();
+        assertTrue(LedgerDb.claimNotification(s, "k", "lms_todo", "ch", now, LedgerDb.SENT_BY_WORKER));
+        assertFalse(LedgerDb.claimNotification(s, "k", "lms_todo", "ch", now, LedgerDb.SENT_BY_WORKER));
+        LedgerDb.markSeen(s, LedgerDb.KIND_TODO, Arrays.asList("a", "b"), now);
+        assertEquals(2, LedgerDb.getSeenKeys(s, LedgerDb.KIND_TODO).size());
+        assertTrue(LedgerDb.isSeeded(s, LedgerDb.KIND_TODO));
+        assertEquals(1000L, LedgerDb.lastTodoSyncAt(s));
+        LedgerDb.writeWorkerSchoolNotified(s, "s1", 10, now);
+        LedgerDb.writeWorkerSchoolNotified(s, "s1", 7, now);
+        assertEquals(10, LedgerDb.readWorkerSchoolNotified(s).getLong("s1"));
+
+        TodoListParser.TodoItem t = new TodoListParser.TodoItem("C1_assignment_1", "tab5", "C1", "과목", "보고서", "2099.10.20 23:59", true);
+        s.batch(WorkerTodoSql.statements(java.util.Collections.singletonList(t), now, null, 0));
+        JSONObject r = q(A, "SELECT sync_gen, submitted, due_at, raw_json FROM rc_todo").getJSONObject(0);
+        assertEquals(4L, r.getLong("sync_gen"));
+        assertTrue(r.isNull("raw_json"));
+        java.util.List<DeadlineReminders.Item> items = DeadlineReminders.fromRows(s.query(DeadlineReminders.SQL_AGENDA, LedgerDb.params(now)));
+        assertEquals(1, items.size());
+        assertEquals(TodoListParser.parseDeadlineMs("2099.10.20 23:59"), items.get(0).deadlineMs);
+        assertTrue(DeadlineReminders.claim(s, items.get(0), DeadlineReminders.SLOT_D1, now));
+        assertFalse(DeadlineReminders.claim(s, items.get(0), DeadlineReminders.SLOT_D1, now));
+        s.batch(WorkerTodoSql.statements(new java.util.ArrayList<>(), now, java.util.Collections.singletonList(t), now));
+        assertEquals("완료되면 알람 목록에서 빠짐", 0, s.query(DeadlineReminders.SQL_AGENDA, LedgerDb.params(now)).length());
+    }
+
+    /** 업데이트 뒤 워커가 먼저 깨어나도 옛 기록이 한 번만 옮겨지고, 다른 계정에는 옮겨지지 않는다 */
+    @Test
+    public void workerFirstLegacyImport() throws Exception {
+        android.content.SharedPreferences p = ctx.getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        String ownerKey = "legacy_seen_owner_hash";
+        String oldActive = p.getString(LedgerDb.PREF_ACTIVE_ACCOUNT, null);
+        String oldOwner = p.getString(ownerKey, null);
+        java.util.Set<String> oldIds = p.getStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, null);
+        boolean hadSeeded = p.contains(BackgroundSyncWorker.PREF_HAS_SEEDED);
+        boolean oldSeeded = p.getBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false);
+        try {
+            p.edit().remove(ownerKey).putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, true)
+                    .putStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new java.util.HashSet<>(Arrays.asList("C1_assignment_1", "C1_notice_2"))).commit();
+            assertTrue(LedgerDb.setActiveAccount(ctx, A));
+            assertEquals(A, LedgerDb.activeAccount(ctx));
+            db.open(A);
+            db.open(B);
+            LedgerDb.importLegacyWorkerSeenOnce(ctx, A);
+            LedgerDb.importLegacyWorkerSeenOnce(ctx, B);
+            LedgerDb.Store s = LedgerDb.store(ctx, A);
+            assertTrue(LedgerDb.isSeen(s, LedgerDb.KIND_TODO, "C1_assignment_1"));
+            assertTrue(LedgerDb.isSeen(s, LedgerDb.KIND_NOTICE, "C1_notice_2"));
+            assertTrue(LedgerDb.isSeeded(s, LedgerDb.KIND_TODO));
+            assertTrue(LedgerDb.getSeenKeys(LedgerDb.store(ctx, B), LedgerDb.KIND_TODO).isEmpty());
+
+            p.edit().putStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new java.util.HashSet<>(Arrays.asList("C1_quiz_9"))).commit();
+            LedgerDb.importLegacyWorkerSeenOnce(ctx, A);
+            assertFalse(LedgerDb.isSeen(s, LedgerDb.KIND_TODO, "C1_quiz_9"));
+
+            assertTrue(LedgerDb.setActiveAccount(ctx, null));
+            assertTrue(LedgerDb.activeAccount(ctx) == null);
+            try {
+                LedgerDb.setActiveAccount(ctx, "guest");
+                fail("게스트는 활성 계정이 될 수 없음");
+            } catch (IllegalArgumentException expected) {
+                // 64자리 해시만
+            }
+        } finally {
+            android.content.SharedPreferences.Editor e = p.edit();
+            if (oldActive == null) e.remove(LedgerDb.PREF_ACTIVE_ACCOUNT); else e.putString(LedgerDb.PREF_ACTIVE_ACCOUNT, oldActive);
+            if (oldOwner == null) e.remove(ownerKey); else e.putString(ownerKey, oldOwner);
+            if (oldIds == null) e.remove(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS); else e.putStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, oldIds);
+            if (hadSeeded) e.putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, oldSeeded); else e.remove(BackgroundSyncWorker.PREF_HAS_SEEDED);
+            e.commit();
+        }
+    }
 }

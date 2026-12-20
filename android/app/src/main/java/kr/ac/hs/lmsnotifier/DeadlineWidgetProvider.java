@@ -19,7 +19,7 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 /**
- * 홈 화면 위젯 "다가오는 마감": 마감 알림 목록(DeadlineReminders)에서 가장 가까운 3건. 줄을 누르면 그 항목 상세, 나머지는 과제 목록.
+ * 홈 화면 위젯 "다가오는 마감": 로그인한 계정 DB의 v_agenda(DeadlineReminders.upcoming)에서 가장 가까운 3건. 줄을 누르면 그 항목 상세, 나머지는 과제 목록.
  * 다시 그리는 때: 목록이 바뀔 때(앱 동기화·백그라운드 확인), 가장 가까운 마감이 지나거나 자정에 날짜가 바뀔 때(ACTION_TICK 알람),
  * 그리고 알람이 사라졌을 때(강제 종료 등)를 대비한 30분 주기(updatePeriodMillis).
  */
@@ -146,7 +146,7 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
         long checkedAt = DeadlineReminders.checkedAt(context);
         views.setViewVisibility(R.id.widget_empty, items.isEmpty() ? View.VISIBLE : View.GONE);
         views.setTextViewText(R.id.widget_empty, context.getString(
-                isSignedIn(context, checkedAt) ? R.string.widget_deadlines_empty : R.string.widget_deadlines_signed_out));
+                isSignedIn(context) ? R.string.widget_deadlines_empty : R.string.widget_deadlines_signed_out));
         views.setTextViewText(R.id.widget_meta, meta(items.size() - Math.min(rows, items.size()), checkedAt, stoppedAfter(context, checkedAt), now));
 
         PendingIntent open = PendingIntent.getActivity(context, REQ_OPEN,
@@ -156,14 +156,11 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    /**
-     * 로그인한 적이 있는지: 목록을 학교 서버와 맞춘 적이 있거나(로그아웃하면 지워짐) 워커용 세션 쿠키 사본이 있음.
-     * 쿠키도 함께 보는 이유: 확인 시각을 기록하기 전 버전에서 업데이트한 직후에는 확인 시각이 아직 없음
-     */
-    private static boolean isSignedIn(Context context, long checkedAt) {
-        if (checkedAt > 0) return true;
-        return context.getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(BackgroundSyncWorker.PREF_SESSION_COOKIE, null) != null;
+    /** 로그인 상태인지: 활성 계정이 있고 그 계정 DB 파일이 있음, 또는 v1.x 업데이트 직후 첫 실행 전 레거시 목록 존재 */
+    private static boolean isSignedIn(Context context) {
+        if (DeadlineReminders.isLegacyPending(context)) return true;
+        String account = LedgerDb.activeAccount(context);
+        return account != null && LocalDbHelper.get(context).exists(account);
     }
 
     /** 마지막으로 목록을 맞춘 뒤에 확인이 멈췄는지 (다른 곳에서 로그인했거나 로그인이 풀림) */

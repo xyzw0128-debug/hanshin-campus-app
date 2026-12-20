@@ -18,11 +18,12 @@ import org.json.JSONObject;
 public class LocalDbPlugin extends Plugin {
     static final String CHANGE_EVENT = "localDbChange";
 
-    private final LocalDbHelper.ChangeListener changeListener = (seq, tables, account) -> {
+    private final LocalDbHelper.ChangeListener changeListener = (seq, tables, account, deleted) -> {
         JSObject e = new JSObject();
         e.put("seq", seq);
         e.put("tables", new JSONArray(tables));
         e.put("account", account);
+        if (deleted) e.put("deleted", true);
         notifyListeners(CHANGE_EVENT, e);
     };
 

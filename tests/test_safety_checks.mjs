@@ -150,5 +150,38 @@ console.log('Safety 2: import boundary checker...');
     { rel: 'features/settings/x.ts', text: "import { s } from '../../data/schoolSources';" },
   ];
   assert.deepStrictEqual(v(good), [], '정상 import가 걸림');
+
+  // L3: sync·sources에서 db.batch나 us_* SQL로 사용자 상태에 우회해 쓰는 코드
+  const badCode = [
+    { rel: 'sync/lms.ts', text: "await db.batch(account, [{ sql: 'DELETE FROM rc_todo' }]);" },
+    { rel: 'sync/lms.ts', text: 'await getLocalDb()\n  .batch(account, stmts);' },
+    { rel: 'sources/a/b.ts', text: "await db?.['batch'](account, stmts);" },
+    { rel: 'sync/lms.ts', text: "tx.exec('INSERT OR IGNORE INTO us_read (kind, item_key) VALUES (?, ?)');" },
+    { rel: 'sync/lms.ts', text: "tx.exec('insert into us_read_from (source) values (?)');" },
+    { rel: 'sync/lms.ts', text: 'const q = `UPDATE\n  us_item_flag SET flag = ?`;' },
+    { rel: 'sources/lms.ts', text: "const q = 'DELETE FROM us_alert_override WHERE src_id = ?';" },
+    { rel: 'sources/lms.ts', text: "const q = 'REPLACE INTO us_course_link (a) VALUES (?)';" },
+    { rel: 'sync/lms.ts', text: "const q = 'INSERT OR REPLACE INTO \"us_read\" (a) VALUES (?)';" },
+    { rel: 'sync/lms.ts', text: 'const { batch } = db; batch(account, stmts);' },
+    { rel: 'sync/lms.ts', text: 'const { batch: runBatch } = getLocalDb();' },
+    { rel: 'sync/lms.ts', text: 'const m = await import(`../db/repos/userState`);' },
+    { rel: 'sources/lms.ts', text: "const q = 'DROP TABLE IF EXISTS us_read';" },
+    { rel: 'sources/lms.ts', text: "const q = 'ALTER TABLE us_item_flag ADD COLUMN x TEXT';" },
+    { rel: 'sync/lms.ts', text: 'const re = /^\\/\\/.*/; await db.batch(account, stmts);' },
+  ];
+  for (const f of badCode) assert.strictEqual(v([f]).length, 1, `L3 위반을 잡아야 함: ${f.text}`);
+  const goodCode = [
+    { rel: 'sync/lms.ts', text: "// db.batch(account, stmts) 는 쓰지 않는다\n/* DELETE FROM us_read */\nawait runSync(db, account, 'x', tx => tx.exec('UPDATE rc_todo SET submitted = 1'));" },
+    // 읽기는 괜찮음
+    { rel: 'sync/lms.ts', text: "await db.query(account, 'SELECT item_key FROM us_read');" },
+    // 문자열 안 '/*' 는 블록 주석으로 오인하지 않음 (L4)
+    { rel: 'sources/lms.ts', text: "const s = 'http://a/*b'; const ok = true;" },
+    // 이름만 비슷한 것
+    { rel: 'sync/lms.ts', text: "batchStatements(x); const batch = (a) => a; batch(1); tx.exec('UPDATE us_reader SET a = 1');" },
+    // 다른 폴더는 규칙 대상 아님
+    { rel: 'db/repos/userState.ts', text: "await db.batch(account, [{ sql: 'DELETE FROM us_read' }]);" },
+    { rel: 'services/userStateStore.ts', text: 'db.batch(account, stmts);' },
+  ];
+  assert.deepStrictEqual(v(goodCode), [], 'L3 정상 코드가 걸림');
   console.log('  -> import boundary checker self-test PASSED');
 }

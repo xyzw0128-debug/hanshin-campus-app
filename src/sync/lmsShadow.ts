@@ -27,6 +27,8 @@ export interface LmsShadowInput {
   todoNotices: NoticeItem[];
   materials: MaterialItem[];
   todoOk: boolean;
+  /** doTodoList 요청을 보낸 시각(ms). 워커 부분 갱신과 fetched_at 비교 기준을 맞추기 위해 사용 */
+  todoFetchedAt?: number;
 }
 
 export interface LmsShadowResult {
@@ -121,27 +123,34 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
   const written: string[] = [];
   const failed: string[] = [];
 
-  const one = async (source: string, ok: boolean, write: Parameters<typeof runSync>[3]) => {
+  const one = async (source: string, ok: boolean, write: Parameters<typeof runSync>[3], customNow?: () => number) => {
+    const runOpts = customNow ? { ...opts, now: customNow } : opts;
     if (!ok) {
-      await recordSyncFailure(db, account, source, 'fetch_failed', (deps.now ?? Date.now)(), { shouldCommit: opts.shouldCommit });
+      await recordSyncFailure(db, account, source, 'fetch_failed', (runOpts.now ?? Date.now)(), { shouldCommit: opts.shouldCommit });
       failed.push(source);
       return;
     }
-    await runSync(db, account, source, write, opts);
+    await runSync(db, account, source, write, runOpts);
     written.push(source);
   };
 
   // 세 출처는 서로 다른 행을 쓰므로 하나가 실패해도 나머지는 기록한다
+  const todoClock = input.todoFetchedAt !== undefined ? () => input.todoFetchedAt! : undefined;
   const settledPromise = trackListWrite(
     account,
     Promise.allSettled([
       one(LMS_SOURCES.courses, input.coursesOk, tx => writeCourses(tx, input.courses)),
       one(LMS_SOURCES.portal, input.portalOk, tx => writeCourseNotices(tx, input.portalNotices, LMS_SCOPES.portal)),
-      one(LMS_SOURCES.todo, input.todoOk, tx => {
-        writeLmsTodo(tx, input.assignments, input.lectures);
-        writeCourseNotices(tx, input.todoNotices, LMS_SCOPES.todo);
-        writeMaterials(tx, input.materials);
-      }),
+      one(
+        LMS_SOURCES.todo,
+        input.todoOk,
+        tx => {
+          writeLmsTodo(tx, input.assignments, input.lectures);
+          writeCourseNotices(tx, input.todoNotices, LMS_SCOPES.todo);
+          writeMaterials(tx, input.materials);
+        },
+        todoClock
+      ),
     ])
   );
   const results = await settledPromise;
@@ -149,6 +158,42 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
   const real = errors.filter(e => !(e instanceof SyncAbortedError));
   if (real.length) throw real[0];
   return errors.length ? { written, failed, skipped: 'not_current' } : { written, failed };
+}
+
+/**
+ * 할 일을 한 번도 기록한 적 없는 계정 DB에 저장해 둔 목록(hs_lms_state)을 넣는다.
+ * DB가 없던 버전에서 업데이트한 직후 다음 동기화가 끝날 때까지(오프라인·동기화 멈춤이면 더 오래) 마감 알람·위젯이 비지 않게.
+ * fetched_at·last_ok_at은 그 목록을 받은 시각(fetchedAt)으로 남긴다. 이미 동기화한 DB면 아무것도 하지 않고 false.
+ */
+export async function seedLmsTodoFromState(
+  userId: string | null | undefined,
+  state: { assignments: AssignmentItem[]; lectures: LectureItem[]; fetchedAt: number },
+  deps: ShadowDeps = {}
+): Promise<boolean> {
+  if (!(state.fetchedAt > 0) || (!state.assignments.length && !state.lectures.length)) return false;
+  const genAtStart = currentDeleteGen(userId);
+  const account = await resolveAccount(userId);
+  if (account === GUEST_SCOPE || !allowed(userId!, deps, genAtStart)) return false;
+  const db = deps.db ?? getLocalDb();
+  try {
+    await runSync(
+      db,
+      account,
+      LMS_SOURCES.todo,
+      async tx => {
+        if (tx.gen !== 1) throw new SyncAbortedError();
+        // 워커가 이미 최신 rc_todo를 채웠으면(sync_gen 0 상태) 옛 hs_lms_state로 덮어쓰지 않음
+        const existing = await db.query(account, 'SELECT 1 AS hit FROM rc_todo LIMIT 1');
+        if (existing.length > 0) throw new SyncAbortedError();
+        writeLmsTodo(tx, state.assignments, state.lectures);
+      },
+      { now: () => state.fetchedAt, shouldCommit: () => allowed(userId!, deps, genAtStart) }
+    );
+    return true;
+  } catch (e) {
+    if (e instanceof SyncAbortedError) return false;
+    throw e;
+  }
 }
 
 /** 공지 본문을 받았거나(상세 열기) 기기 안 요약을 마쳤을 때. 목록에 있는 공지만 갱신 */
@@ -176,8 +221,12 @@ export async function shadowWriteNoticeDetails(userId: string | null | undefined
 /**
  * 로그아웃: 그 계정 DB 파일을 지운다. 진행 중인 그림자 쓰기를 먼저 막고 기다린 뒤 지운다
  * (늦게 끝난 동기화가 파일을 다시 만들지 않게). 아이디가 비었으면 아무것도 안 함. 게스트 파일은 남긴다.
+ * beforeDelete: 파일을 지우기 직전에 기다릴 일 (네이티브 활성 계정 해제·알람 취소). 실패해도 삭제는 한다
  */
-export async function shadowDeleteAccountOnLogout(userId: string | null | undefined, deps: Pick<ShadowDeps, 'db'> = {}): Promise<boolean> {
+export async function shadowDeleteAccountOnLogout(
+  userId: string | null | undefined,
+  deps: Pick<ShadowDeps, 'db'> & { beforeDelete?: () => Promise<unknown> } = {}
+): Promise<boolean> {
   const norm = userId ? normalizeUserId(userId) : '';
   if (!norm) return false;
   deleteGen.set(norm, (deleteGen.get(norm) ?? 0) + 1);
@@ -186,6 +235,7 @@ export async function shadowDeleteAccountOnLogout(userId: string | null | undefi
     const account = await resolveAccount(userId);
     if (account === GUEST_SCOPE) return false;
     await waitForPendingSyncs(account);
+    if (deps.beforeDelete) await deps.beforeDelete().catch(() => undefined);
     const db = deps.db ?? getLocalDb();
     const { deleted } = await db.deleteAccount(account);
     return deleted;

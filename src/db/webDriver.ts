@@ -48,12 +48,12 @@ export function createWebLocalDb(): LocalDbClient {
       return call<ChangesResult>('changes', { since });
     },
     async deleteAccount(account: AccountScope) {
-      const r = await call<{ deleted: boolean }>('deleteAccount', { account });
+      const r = await call<{ deleted: boolean; seq?: number }>('deleteAccount', { account });
       if (r.deleted) {
-        const c = await call<ChangesResult>('changes', { since: 0 });
-        emit({ seq: c.seq, tables: ['*'], account });
+        const seq = typeof r.seq === 'number' ? r.seq : (await call<ChangesResult>('changes', { since: 0 })).seq;
+        emit({ seq, tables: ['*'], account, deleted: true });
       }
-      return r;
+      return { deleted: r.deleted };
     },
     onChange(listener) {
       listeners.add(listener);

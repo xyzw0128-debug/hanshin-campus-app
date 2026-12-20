@@ -259,7 +259,7 @@ public final class TodoListParser {
                 int h = m.group(4) != null ? Integer.parseInt(m.group(4)) : 23;
                 int min = m.group(5) != null ? Integer.parseInt(m.group(5)) : 59;
                 // 앱(lmsScraper.ts parseLectureDeadline)과 같은 규칙: 시:분만 있으면 0초, 날짜만 있으면 23:59:59.
-                // 다르면 워커가 앱이 넘긴 마감과 몇십 초 차이를 "마감 변경"으로 보고 매번 고침 (DeadlineReminders.merge)
+                // 다르면 워커가 앱이 넘긴 마감과 몇십 초 차이를 "마감 변경"으로 저장해(WorkerTodoSql) 마감 알림이 다시 감
                 int sec = m.group(6) != null ? Integer.parseInt(m.group(6)) : (m.group(4) != null ? 0 : 59);
                 Calendar cal = Calendar.getInstance();
                 cal.set(y, mon, d, h, min, sec);

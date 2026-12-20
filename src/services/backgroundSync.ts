@@ -34,14 +34,10 @@ export interface BackgroundSyncPluginInterface {
   setNotificationPrefs(options: { push: boolean; newItems: boolean; newNotices: boolean }): Promise<void>;
   setSchoolAlerts(options: { sources: NativeSchoolSource[]; lastSeen: Record<string, number> }): Promise<void>;
   getSchoolSeen(): Promise<{ seen: Record<string, number> }>;
-  syncReminders(options: {
-    items: ReminderItem[];
-    enabled: boolean;
-    dayBefore: boolean;
-    threeHours: boolean;
-    /** 방금 학교 서버에서 받아 온 목록이면 그 시각(ms): 위젯의 "14:30 확인" 표시 */
-    checkedAt?: number;
-  }): Promise<{ count: number }>;
+  /** 로그인한 계정 해시(64자리) 또는 null(로그아웃). 워커·마감 알람·위젯이 이 계정 DB를 직접 읽는다 */
+  setActiveAccount(options: { account: string | null }): Promise<void>;
+  /** 마감 알림 설정 저장 + 계정 DB(v_agenda)대로 다시 예약. count: 예약한 알람 수 */
+  refreshReminders(options: ReminderSettings): Promise<{ count: number }>;
 }
 
 /** 워커가 받아 볼 학교 새 글 출처 (data/schoolSources.ts SchoolSource 중 워커가 쓰는 칸) */
@@ -54,7 +50,15 @@ export interface NativeSchoolSource {
   page?: string;
 }
 
-/** 마감 알림 대상 (네이티브 DeadlineReminders.Item과 같은 모양) */
+export interface ReminderSettings {
+  enabled: boolean;
+  dayBefore: boolean;
+  threeHours: boolean;
+  /** 방금 학교 서버에서 받아 온 목록이면 그 시각(ms): 위젯의 "14:30 확인" 표시 */
+  checkedAt?: number;
+}
+
+/** 마감 알림 대상 (화면 계산용. 네이티브는 이 목록을 받지 않고 계정 DB의 v_agenda를 직접 읽는다) */
 export interface ReminderItem {
   id: string;
   kind: 'assignment' | 'quiz' | 'lecture' | 'schedule'; // schedule: 홈페이지 학사일정 (신청·등록·납부 기간 마감)
@@ -132,8 +136,9 @@ const BackgroundSyncPlugin = registerPlugin<BackgroundSyncPluginInterface>('Back
     async getSchoolSeen() {
       return { seen: {} };
     },
-    async syncReminders(options) {
-      return { count: options.items.length };
+    async setActiveAccount() {},
+    async refreshReminders() {
+      return { count: 0 };
     },
   },
 });
@@ -286,13 +291,20 @@ export async function getBackgroundSchoolSeen(): Promise<Record<string, number>>
 }
 
 /**
- * 마감 알림 목록을 네이티브에 넘겨 예약 (화면이 꺼져 있어도 울리는 알람, 백그라운드 확인이 이어서 갱신)
+ * 워커·마감 알람·위젯이 볼 계정을 바꿈. null이면 해제하고 알람을 모두 취소.
+ * 로그아웃은 계정 DB를 지우기 전에 null로 부를 것 (그새 깨어난 알람·위젯이 지운 파일을 찾지 않게)
  */
-export async function syncNativeReminders(
-  items: ReminderItem[],
-  options: { enabled: boolean; dayBefore: boolean; threeHours: boolean; checkedAt?: number }
-): Promise<void> {
-  await BackgroundSyncPlugin.syncReminders({ items, ...options });
+export async function setActiveAccount(account: string | null): Promise<void> {
+  try {
+    await BackgroundSyncPlugin.setActiveAccount({ account });
+  } catch (e) {
+    console.warn('Failed to set active account', e);
+  }
+}
+
+/** 계정 DB의 마감 목록대로 알람·위젯을 다시 맞춤. DB에 쓴 뒤에 부를 것 */
+export async function refreshReminders(settings: ReminderSettings): Promise<void> {
+  await BackgroundSyncPlugin.refreshReminders(settings);
 }
 
 export { BackgroundSyncPlugin };

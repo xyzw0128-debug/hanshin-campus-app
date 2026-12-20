@@ -25,7 +25,7 @@ npm run pack:zip       # 상위 폴더에 소스 zip 생성
   - `httpClient.ts` — 네이티브에선 `CapacitorHttp`, 웹(dev)에선 `/api/proxy` 경유
   - `gemini.ts` — 공지 요약 (사용자가 입력한 Gemini API 키 사용, 실패 시 `localFallbackSummary`)
   - `storage.ts` — 비밀번호 등은 `@aparajita/capacitor-secure-storage`, 나머지는 Preferences
-  - `backgroundSync.ts` — Java `BackgroundSync` 플러그인 브리지 (마감 알림 목록 `syncNativeReminders`, 알림 설정 전달 포함)
+  - `backgroundSync.ts` — Java `BackgroundSync` 플러그인 브리지 (활성 계정 해시 `setActiveAccount`, 마감 알림 다시 예약 `refreshReminders` 포함. 목록은 넘기지 않고 Java가 계정 DB를 읽음)
   - `appShell.ts` — Java `AppShell` 플러그인 브리지: 뒤로가기 상태, 알림·위젯으로 연 화면, 배터리·알림 권한 설정, 캘린더 추가
   - `backNav.ts` — 안드로이드 뒤로가기: 열린 창(`useBackHandler`) → 이전 화면(`utils/navHistory.ts`) → 홈 → 두 번 눌러 종료. WebView history는 쓰지 않음
   - `updateCheck.ts` — GitHub Releases 최신 버전 확인 (Play 스토어가 아니라 자동 업데이트가 없음)

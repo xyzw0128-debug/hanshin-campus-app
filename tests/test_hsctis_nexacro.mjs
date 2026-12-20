@@ -2356,7 +2356,7 @@ public class Main { public static void main(String[] a) throws Exception {
     for (const id of expectedSyntheticIds) {
       assert.ok(javaIds.has(`00.html\t${id}`), `Java가 DOM 기준 ID를 내야 함: ${id}`);
     }
-    // 마감 시각도 같아야 함: 다르면 워커가 앱이 넘긴 마감을 "마감 변경"으로 보고 매번 고침 (DeadlineReminders.merge)
+    // 마감 시각도 같아야 함: 다르면 워커가 rc_todo.due_at을 매번 바꿔 같은 마감 알림이 두 번 감 (reminder_key에 마감이 들어감)
     const deadlineKey = v => (v === null || v === undefined || v === Infinity || v === '9223372036854775807' ? 'none' : String(v));
     const deadlineDiffs = [...tsDeadlines]
       .filter(([key, ms]) => deadlineKey(ms) !== deadlineKey(javaDeadlines.get(key)))

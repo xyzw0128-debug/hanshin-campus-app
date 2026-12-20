@@ -6,6 +6,7 @@ import { parseLectureDeadline } from '../../services/lmsScraper';
 import { isQuizItem } from '../../utils/lmsItems';
 import { parseNoticeDate } from '../../utils/date';
 import type { CacheTx } from '../cacheTx';
+import { guardHtmlCell, jsonCellFits, MAX_ATTACHMENTS_BYTES } from '../sizeGuard';
 import type { AccountScope, LocalDbClient, SqlValue } from '../types';
 
 /** sync_state.source 이름 */
@@ -156,8 +157,11 @@ export function courseNoticeRow(n: NoticeItem, scope: CourseNoticeScope, tx: Cac
 /** 본문·첨부 중 있는 열만 (없는 쪽은 이전에 받아 둔 값을 덮어쓰지 않음) */
 function noticeBodyRow(n: NoticeItem, now: number): Record<string, SqlValue> | null {
   const row: Record<string, SqlValue> = { notice_id: n.id };
-  if (hasNoticeBody(n)) row.body_html = n.fullBody;
-  if (hasAttachments(n)) row.attachments_json = JSON.stringify(n.attachments);
+  if (hasNoticeBody(n)) row.body_html = guardHtmlCell(n.fullBody, 'rc_course_notice_body.body_html');
+  if (hasAttachments(n)) {
+    const json = JSON.stringify(n.attachments);
+    if (jsonCellFits(json, 'rc_course_notice_body.attachments_json', MAX_ATTACHMENTS_BYTES)) row.attachments_json = json;
+  }
   if (Object.keys(row).length === 1) return null;
   row.fetched_at = now;
   return row;
@@ -189,12 +193,44 @@ export function writeCourses(tx: CacheTx, courses: Course[]): void {
 }
 
 /**
+ * rc_todo 행 upsert: 더 최신 시각(워커 갱신 등)의 행을 오래된 응답으로 덮어쓰지 않고(fetched_at <= tx.now),
+ * 이미 확인된 제출 완료(submitted = 1)는 complete 조회 부분 실패로 0으로 되돌아가지 않게 보존한다.
+ */
+function upsertTodoRow(tx: CacheTx, row: Record<string, SqlValue>): void {
+  const cols = Object.keys(row);
+  tx.exec(
+    `INSERT OR IGNORE INTO rc_todo (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+    cols.map(c => row[c])
+  );
+  tx.exec(
+    'UPDATE rc_todo SET course_id = ?, course_name = ?, kind = ?, title = ?, due_at = ?, ' +
+      'submitted = CASE WHEN submitted = 1 THEN 1 ELSE ? END, progress = ?, gone_at = NULL, ' +
+      'raw_json = ?, scope = ?, sync_gen = ?, fetched_at = ? WHERE item_id = ? AND fetched_at <= ?',
+    [
+      row.course_id,
+      row.course_name,
+      row.kind,
+      row.title,
+      row.due_at,
+      row.submitted,
+      row.progress,
+      row.raw_json,
+      row.scope,
+      row.sync_gen,
+      row.fetched_at,
+      row.item_id,
+      tx.now,
+    ]
+  );
+}
+
+/**
  * 과제·퀴즈·강의. 다시 보인 항목은 gone_at을 지우고(복구), 이번 목록에 없는 항목은 gone_at을 남긴다.
  * 오래된 표시(TODO_TOMBSTONE_TTL_MS)는 지운다.
  */
 export function writeLmsTodo(tx: CacheTx, assignments: AssignmentItem[], lectures: LectureItem[]): void {
-  for (const a of assignments) if (a?.id) tx.upsert('rc_todo', ['item_id'], assignmentTodoRow(a, tx));
-  for (const l of lectures) if (l?.id) tx.upsert('rc_todo', ['item_id'], lectureTodoRow(l, tx));
+  for (const a of assignments) if (a?.id) upsertTodoRow(tx, assignmentTodoRow(a, tx));
+  for (const l of lectures) if (l?.id) upsertTodoRow(tx, lectureTodoRow(l, tx));
   tx.markGoneOutsideScope('rc_todo', LMS_SCOPES.todo);
   tx.exec('DELETE FROM rc_todo WHERE scope = ? AND gone_at IS NOT NULL AND gone_at < ?', [LMS_SCOPES.todo, tx.now - TODO_TOMBSTONE_TTL_MS]);
 }
@@ -318,25 +354,31 @@ function parseJson<T>(text: unknown): T | null {
   }
 }
 
+/** 공지 목록 SQL. 큰 열(rc_course_notice_body.body_html)은 넣지 않는다: 한 행이 커져 CursorWindow(2MB)를 넘지 않게 */
+export const COURSE_NOTICE_LIST_SQL =
+  'SELECT notice_id, raw_json, title, author, is_urgent, summary_lines FROM rc_course_notice ORDER BY (posted_at IS NULL), posted_at DESC, notice_id';
+const NOTICE_BODY_SQL = 'SELECT notice_id, body_html FROM rc_course_notice_body';
+const NOTICE_ATTACHMENT_SQL = 'SELECT notice_id, attachments_json FROM rc_course_notice_body WHERE attachments_json IS NOT NULL';
+
 /** DB에서 LMS 화면 데이터를 되살린다 (사라진 할 일 제외). 순서는 id·게시일 기준이라 AppStateData 정렬과 다를 수 있다 */
 export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope): Promise<LmsSnapshot> {
-  const [courseRows, todoRows, noticeRows, materialRows] = await Promise.all([
+  const [courseRows, todoRows, noticeRows, materialRows, bodyRows, attachmentRows] = await Promise.all([
     db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_course ORDER BY course_id'),
     db.query<{ kind: string; raw_json: string }>(account, 'SELECT kind, raw_json FROM rc_todo WHERE gone_at IS NULL ORDER BY item_id'),
     db.query<{
+      notice_id: string;
       raw_json: string;
       title: string;
       author: string | null;
       is_urgent: number;
       summary_lines: string | null;
-      body_html: string | null;
-      attachments_json: string | null;
-    }>(
-      account,
-      'SELECT c.raw_json, c.title, c.author, c.is_urgent, c.summary_lines, b.body_html, b.attachments_json FROM rc_course_notice c LEFT JOIN rc_course_notice_body b ON b.notice_id = c.notice_id ORDER BY (c.posted_at IS NULL), c.posted_at DESC, c.notice_id'
-    ),
+    }>(account, COURSE_NOTICE_LIST_SQL),
     db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_material ORDER BY material_id'),
+    db.query<{ notice_id: string; body_html: string | null }>(account, NOTICE_BODY_SQL),
+    db.query<{ notice_id: string; attachments_json: string | null }>(account, NOTICE_ATTACHMENT_SQL),
   ]);
+  const bodyById = new Map(bodyRows.map(r => [r.notice_id, r.body_html]));
+  const attachmentsById = new Map(attachmentRows.map(r => [r.notice_id, r.attachments_json]));
   const courses = courseRows.map(r => parseJson<Course>(r.raw_json)).filter(Boolean) as Course[];
   const assignments: AssignmentItem[] = [];
   const lectures: LectureItem[] = [];
@@ -356,8 +398,8 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope):
       author: r.author ?? base.author ?? '',
       isUrgent: Boolean(r.is_urgent),
       summaryLines: r.summary_lines !== null ? (r.summary_lines ? r.summary_lines.split('\n') : []) : (base.summaryLines ?? []),
-      fullBody: r.body_html ?? base.title ?? r.title,
-      attachments: parseJson<string[]>(r.attachments_json) ?? [],
+      fullBody: bodyById.get(r.notice_id) ?? base.title ?? r.title,
+      attachments: parseJson<string[]>(attachmentsById.get(r.notice_id)) ?? [],
     } as NoticeItem);
   }
   const materials = materialRows.map(r => parseJson<MaterialItem>(r.raw_json)).filter(Boolean) as MaterialItem[];

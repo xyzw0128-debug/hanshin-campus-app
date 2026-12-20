@@ -4,6 +4,7 @@
 // - localDbChange 이벤트(계정 일치) 또는 앱 복귀 때 changes(lastSeq)(모든 계정)의 tables와 겹치는 항목만 다시 읽는다. '*'면 모두
 // - seq 역순 도착: 이벤트의 tables는 seq가 이미 본 값보다 작아도 항상 무효화에 쓰고, lastSeq는 Math.max로만 올린다
 // - 다시 읽은 결과가 이전과 같으면(행마다 값 비교) 스냅샷을 바꾸지 않아 리렌더하지 않는다
+// - 계정 파일을 지운 이벤트(deleted)는 다시 읽지 않는다: query가 지운 파일을 빈 파일로 되살리기 때문
 // - DB를 쓸 수 없으면(배포 웹 등) 오류를 삼키고 status 'error' → 호출하는 쪽이 fallback 값을 쓴다
 import type { AccountScope, LocalDbChangeEvent, LocalDbClient, SqlValue } from './types';
 
@@ -68,6 +69,8 @@ export class LiveStore {
   /** Map 삽입 순서 = LRU 순서 (앞이 가장 오래 안 쓴 것) */
   private readonly entries = new Map<string, Entry>();
   private seqSeen = 0;
+  /** 파일을 지운 계정. 그 계정에 새로 쓴 이벤트가 오거나 화면이 새로 구독하기 전에는 다시 읽지 않는다 */
+  private readonly deletedAccounts = new Set<AccountScope>();
   private detach: (() => void) | null = null;
 
   constructor(
@@ -154,7 +157,9 @@ export class LiveStore {
   subscribe(spec: LiveSpec, listener: () => void): () => void {
     const entry = this.ensure(spec);
     entry.listeners.add(listener);
-    if (entry.listeners.size === 1 || entry.stale) this.refresh(entry);
+    // 새로 여는 화면은 의도한 읽기(다시 로그인 등)이므로 지운 계정 표시를 푼다
+    if (entry.listeners.size === 1) this.deletedAccounts.delete(spec.account);
+    if (entry.listeners.size === 1 || (entry.stale && !this.deletedAccounts.has(spec.account))) this.refresh(entry);
     return () => {
       entry.listeners.delete(listener);
     };
@@ -211,14 +216,23 @@ export class LiveStore {
    * 변경 알림. account가 있으면 그 계정 항목만, 없으면(changes() 결과) 모든 계정.
    * seq가 이미 본 값보다 작아도(역순 도착) 무효화는 항상 한다. lastSeq는 Math.max로만.
    */
-  handleChange(e: { seq: number; tables: string[]; account?: AccountScope }): void {
+  handleChange(e: { seq: number; tables: string[]; account?: AccountScope; deleted?: boolean }): void {
     const seq = Number(e?.seq);
     if (Number.isFinite(seq)) this.seqSeen = Math.max(this.seqSeen, seq);
+    if (e?.deleted === true) {
+      if (e.account !== undefined) {
+        this.deletedAccounts.add(e.account);
+        this.clearAccount(e.account);
+      }
+      return;
+    }
+    if (e?.account !== undefined) this.deletedAccounts.delete(e.account);
     const tables = Array.isArray(e?.tables) ? e.tables : ['*'];
     if (tables.length === 0) return;
     const all = tables.includes('*');
     for (const entry of Array.from(this.entries.values())) {
       if (e.account !== undefined && entry.spec.account !== e.account) continue;
+      if (this.deletedAccounts.has(entry.spec.account)) continue; // resync(계정 없음)가 지운 파일을 되살리지 않게
       if (all || tables.some(t => entry.tables.has(t))) this.invalidate(entry);
     }
   }
@@ -233,12 +247,21 @@ export class LiveStore {
     }
   }
 
-  /** 특정 계정의 캐시만 비움 (로그아웃으로 계정 DB 파일을 지울 때 낡은 스냅샷 잔류 방지) */
+  /**
+   * 특정 계정의 캐시만 비움 (로그아웃으로 계정 DB 파일을 지울 때 낡은 스냅샷 잔류 방지).
+   * 구독 중인 항목은 맵에 남겨 'loading'으로 되돌리고 알린다: 지우면 화면이 이후 변경 이벤트를 못 받는다
+   */
   clearAccount(account: AccountScope): void {
     for (const [k, e] of Array.from(this.entries.entries())) {
       if (e.spec.account !== account) continue;
-      e.token++;
-      this.entries.delete(k);
+      e.token++; // 진행 중인 읽기 결과도 버림
+      if (e.listeners.size === 0) {
+        this.entries.delete(k);
+        continue;
+      }
+      e.stale = true;
+      e.snapshot = LOADING;
+      this.notify(e);
     }
   }
 
@@ -246,6 +269,7 @@ export class LiveStore {
   clear(): void {
     for (const e of this.entries.values()) e.token++;
     this.entries.clear();
+    this.deletedAccounts.clear();
   }
 }
 

@@ -72,6 +72,8 @@ export interface LocalDbChangeEvent {
   seq: number;
   tables: string[];
   account: AccountScope;
+  /** 계정 파일을 지운 뒤의 알림(deleteAccount). 듣는 쪽은 다시 읽지 말 것: query가 빈 파일을 새로 만든다 */
+  deleted?: boolean;
 }
 
 export interface LocalDbClient {

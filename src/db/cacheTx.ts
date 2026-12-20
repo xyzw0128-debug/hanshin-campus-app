@@ -84,11 +84,11 @@ export class CacheTx {
     return this.exec(`DELETE FROM ${ident(table, '테이블')} WHERE scope = ? AND sync_gen <> ?`, [scope, this.gen]);
   }
 
-  /** 이번 동기화에서 다시 쓰지 않은 행에 사라진 시각(gone_at)을 남긴다. 이미 남긴 행은 처음 시각을 유지 */
+  /** 이번 동기화에서 다시 쓰지 않은 행에 사라진 시각(gone_at)을 남긴다. 이미 남긴 행은 처음 시각을 유지하고, 더 늦게 받은 행(워커 갱신 등)은 건드리지 않음 */
   markGoneOutsideScope(table: string, scope: string): this {
     return this.exec(
-      `UPDATE ${ident(table, '테이블')} SET gone_at = COALESCE(gone_at, ?) WHERE scope = ? AND sync_gen <> ? AND gone_at IS NULL`,
-      [this.now, scope, this.gen]
+      `UPDATE ${ident(table, '테이블')} SET gone_at = COALESCE(gone_at, ?) WHERE scope = ? AND sync_gen <> ? AND gone_at IS NULL AND fetched_at <= ?`,
+      [this.now, scope, this.gen, this.now]
     );
   }
 
@@ -199,7 +199,10 @@ export function runSync<T>(
     try {
       const result = await fn(tx);
       tx.exec('INSERT OR IGNORE INTO sync_state (source, sync_gen, updated_at) VALUES (?, ?, ?)', [source, cur, now]);
-      tx.exec('UPDATE sync_state SET sync_gen = ?, last_ok_at = ?, error_code = NULL, updated_at = ? WHERE source = ?', [tx.gen, now, now, source]);
+      tx.exec(
+        'UPDATE sync_state SET sync_gen = ?, last_ok_at = CASE WHEN last_ok_at IS NULL OR last_ok_at < ? THEN ? ELSE last_ok_at END, error_code = NULL, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at END WHERE source = ?',
+        [tx.gen, now, now, now, now, source]
+      );
       if (opts.shouldCommit && !opts.shouldCommit()) throw new SyncAbortedError();
       await db.batch(account, tx.statements);
       return result;

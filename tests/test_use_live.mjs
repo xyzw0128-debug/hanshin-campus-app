@@ -200,9 +200,9 @@ try {
     db.emit({ seq: 2, tables: ['rc_event'], account: B });
     await flush();
     assert.strictEqual(callsB(), before + 1);
-    // clearAccount(A): A 캐시만 지우고 B는 유지, 진행 중 읽기 결과도 버림
+    // clearAccount(A): 구독자가 없는 A 캐시만 지우고 B는 유지, 진행 중 읽기 결과도 버림
     db.deferred = true;
-    store.subscribe(sa, () => undefined);
+    store.subscribe(sa, () => undefined)();
     const pendingA = db.pending.pop();
     store.clearAccount(A);
     assert.strictEqual(store.has(sa), false, 'clearAccount 후 A 엔트리 삭제');
@@ -323,6 +323,104 @@ try {
       await flush(10);
       assert.strictEqual(n, before, '결과가 같으면 알리지 않음');
       assert.ok(store.lastSeq > 0);
+    } finally {
+      db.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  await test('N1 clearAccount: 구독 중인 항목은 loading으로 되돌려 남기고, 이후 이벤트로 다시 읽음', async () => {
+    const db = fakeDb();
+    const store = new LiveStore(() => db);
+    store.attach();
+    db.set(A, 'Q', [{ v: 1 }]);
+    const live = spec(A, 'live', 'Q', ['rc_event']);
+    const idle = spec(A, 'idle', 'Q', ['rc_event']);
+    let n = 0;
+    store.subscribe(live, () => n++);
+    store.subscribe(idle, () => undefined)();
+    await flush();
+    assert.strictEqual(n, 1);
+    // 다시 읽는 중에 비움 → 늦게 온 결과는 버림
+    db.deferred = true;
+    db.emit({ seq: 1, tables: ['rc_event'], account: A });
+    const late = db.pending.pop();
+    const calls = db.calls.length;
+    store.clearAccount(A);
+    assert.ok(store.has(live), '구독 중 항목은 남음');
+    assert.ok(!store.has(idle), '구독자 없는 항목은 지움');
+    assert.deepStrictEqual(store.getSnapshot(live), { status: 'loading', rows: undefined });
+    assert.strictEqual(n, 2, '화면에 알림');
+    assert.strictEqual(db.calls.length, calls, '비우기만 하고 다시 읽지 않음');
+    late.resolveWith([{ v: 'late' }]);
+    await flush();
+    assert.strictEqual(store.getSnapshot(live).status, 'loading');
+    db.deferred = false;
+    db.set(A, 'Q', [{ v: 2 }]);
+    db.emit({ seq: 2, tables: ['rc_event'], account: A });
+    await flush();
+    assert.deepStrictEqual(store.getSnapshot(live).rows, [{ v: 2 }], '이후 이벤트를 계속 받음');
+    assert.strictEqual(n, 3);
+  });
+
+  await test('L2 deleted 이벤트: 다시 읽지 않고 그 계정만 비움, resync도 되살리지 않음', async () => {
+    const db = fakeDb();
+    const store = new LiveStore(() => db);
+    store.attach();
+    db.set(A, 'Q', [{ who: 'A' }]);
+    db.set(B, 'Q', [{ who: 'B' }]);
+    const sa = spec(A, 'k', 'Q', ['rc_event']);
+    const sb = spec(B, 'k', 'Q', ['rc_event']);
+    store.subscribe(sa, () => undefined);
+    store.subscribe(sb, () => undefined);
+    await flush();
+    const countA = () => db.calls.filter(c => c.account === A).length;
+    db.emit({ seq: 5, tables: ['*'], account: A, deleted: true });
+    await flush();
+    assert.strictEqual(countA(), 1, '지운 계정은 query를 부르지 않음');
+    assert.strictEqual(store.getSnapshot(sa).status, 'loading');
+    assert.deepStrictEqual(store.getSnapshot(sb).rows, [{ who: 'B' }], '다른 계정은 그대로');
+    assert.strictEqual(store.lastSeq, 5);
+    // 앱 복귀: 계정 없는 '*' 무효화도 지운 계정은 건너뜀
+    db.changesResult = { seq: 9, tables: ['*'] };
+    const beforeB = db.calls.length;
+    await store.resync();
+    // 구독이 하나 더 붙어도(같은 화면의 다른 컴포넌트) 읽지 않음
+    store.subscribe(sa, () => undefined);
+    await flush();
+    assert.strictEqual(countA(), 1);
+    assert.strictEqual(db.calls.length, beforeB + 1, 'B만 다시 읽음');
+    // 같은 계정으로 다시 로그인해 쓰기가 생기면 정상으로
+    db.emit({ seq: 10, tables: ['rc_event'], account: A });
+    await flush();
+    assert.deepStrictEqual(store.getSnapshot(sa).rows, [{ who: 'A' }]);
+  });
+
+  await test('L2 실제 nodeDriver: 구독 중 로그아웃 삭제 뒤에도 파일이 다시 생기지 않음', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-live-'));
+    const db = createNodeLocalDb({ dir: tmp, migrationsDir: MIGRATIONS });
+    try {
+      await db.batch(A, [{ sql: "INSERT INTO rc_course (course_id, title) VALUES ('C1', '과목')" }]);
+      const events = [];
+      db.onChange(e => events.push(e));
+      const store = new LiveStore(() => db);
+      store.attach();
+      const s = spec(A, 'courses', 'SELECT course_id FROM rc_course', ['rc_course']);
+      store.subscribe(s, () => undefined);
+      await flush(10);
+      assert.strictEqual(store.getSnapshot(s).rows.length, 1);
+      const file = db.resolvePath(A);
+      assert.deepStrictEqual(await db.deleteAccount(A), { deleted: true });
+      assert.strictEqual(events.at(-1).deleted, true);
+      store.clearAccount(A); // App 로그아웃이 이어서 부름
+      await store.resync();
+      await flush(10);
+      assert.ok(!fs.existsSync(file), '지운 파일이 되살아나지 않음');
+      assert.strictEqual(store.getSnapshot(s).status, 'loading');
+      await db.batch(A, [{ sql: "INSERT INTO rc_course (course_id, title) VALUES ('C2', '과목')" }]);
+      await flush(10);
+      assert.ok(!('deleted' in events.at(-1)), '일반 변경에는 deleted 없음');
+      assert.deepStrictEqual(store.getSnapshot(s).rows.map(r => r.course_id), ['C2']);
     } finally {
       db.close();
       fs.rmSync(tmp, { recursive: true, force: true });

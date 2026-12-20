@@ -207,11 +207,11 @@ export function createNodeLocalDb(opts: NodeLocalDbOptions): NodeLocalDb {
     return db;
   }
 
-  function record(tables: string[], account: AccountScope): number {
+  function record(tables: string[], account: AccountScope, deleted = false): number {
     seq += 1;
     log.push({ seq, tables });
     if (log.length > logSize) log = log.slice(log.length - logSize);
-    const event: LocalDbChangeEvent = { seq, tables, account };
+    const event: LocalDbChangeEvent = deleted ? { seq, tables, account, deleted: true } : { seq, tables, account };
     for (const l of listeners) {
       try {
         l(event);
@@ -288,7 +288,7 @@ export function createNodeLocalDb(opts: NodeLocalDbOptions): NodeLocalDb {
           deleted = true;
         }
       }
-      if (deleted) record(['*'], account);
+      if (deleted) record(['*'], account, true);
       return { deleted };
     },
 

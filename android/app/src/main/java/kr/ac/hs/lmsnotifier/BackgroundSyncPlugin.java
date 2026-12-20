@@ -54,6 +54,14 @@ public class BackgroundSyncPlugin extends Plugin {
                     .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                     .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
                     .apply();
+            String account = LedgerDb.activeAccount(context);
+            if (account != null) {
+                try {
+                    LedgerDb.clearSeeded(LedgerDb.store(context, account));
+                } catch (org.json.JSONException | RuntimeException e) {
+                    DebugLog.log(context, "plugin", "clearSeeded failed: " + e.getClass().getSimpleName());
+                }
+            }
         } else if (BackgroundSyncWorker.isTestInterval(context, intervalMinutes)) {
             // 디버그 빌드 테스트 모드: 주기 작업 대신 n분 뒤 1회 실행을 워커가 계속 이어서 예약
             wm.cancelUniqueWork(UNIQUE_WORK_NAME);
@@ -147,7 +155,7 @@ public class BackgroundSyncPlugin extends Plugin {
     }
 
     /**
-     * 로그아웃 시 보관 중인 세션 쿠키와 알림 이력 삭제
+     * 로그아웃 시 보관 중인 세션 쿠키와 알림 이력 삭제, 활성 계정 해제(마감 알람 취소)
      */
     @PluginMethod
     public void clearSession(PluginCall call) {
@@ -157,6 +165,7 @@ public class BackgroundSyncPlugin extends Plugin {
                 .remove(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS)
                 .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                 .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
+                .putString(LedgerDb.PREF_LEGACY_SEEN_OWNER, "")
                 .apply();
         DeadlineReminders.clear(getContext());
         DebugLog.log(getContext(), "plugin", "clearSession");
@@ -235,28 +244,33 @@ public class BackgroundSyncPlugin extends Plugin {
     }
 
     /**
-     * 마감 알림 목록 전체 교체 (앱 동기화 결과). 워커는 이 목록을 이어서 고침 → DeadlineReminders
-     * items: [{ id, kind: assignment|quiz|lecture, courseNm, title, deadlineStr, deadlineMs }]
-     * checkedAt: 방금 학교 서버에서 받아 온 목록이면 그 시각(ms, 위젯의 "확인" 시각), 저장된 목록으로 다시 예약만 하면 생략
+     * 지금 로그인한 계정(아이디 SHA-256 64자리) 또는 null(로그아웃). 워커·마감 알람·위젯이 이 계정 DB를 직접 읽는다.
+     * 로그아웃은 LocalDb.deleteAccount보다 먼저 null로 부를 것
      */
     @PluginMethod
-    public void syncReminders(PluginCall call) {
-        JSArray arr = call.getArray("items");
-        java.util.List<DeadlineReminders.Item> items = new java.util.ArrayList<>();
-        if (arr != null) {
-            for (int i = 0; i < arr.length(); i++) {
-                org.json.JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                DeadlineReminders.Item it = DeadlineReminders.Item.fromJson(o);
-                if (!it.id.isEmpty() && it.deadlineMs > 0) items.add(it);
-            }
+    public void setActiveAccount(PluginCall call) {
+        String account = call.getData().isNull("account") ? null : call.getString("account", "");
+        if (account != null && !LedgerDb.isAccountHash(account)) {
+            call.reject("account는 64자리 hex 해시 또는 null이어야 합니다");
+            return;
         }
+        DeadlineReminders.switchAccount(getContext(), account); // 알람을 다시 맞추고 위젯도 다시 그림
+        DebugLog.log(getContext(), "plugin", "setActiveAccount " + (account != null ? "set" : "none"));
+        call.resolve();
+    }
+
+    /**
+     * 마감 알림 설정을 저장하고 v_agenda대로 다시 예약(위젯 포함). 앱이 rc_todo·rc_event·us_*를 고친 뒤에 부른다
+     * checkedAt: 방금 학교 서버에서 받아 온 목록이면 그 시각(ms, 위젯의 "확인" 시각), 다시 예약만 하면 생략
+     */
+    @PluginMethod
+    public void refreshReminders(PluginCall call) {
         // 밀리초 시각은 JSON에서 Long으로 와서 getDouble/getInt로 읽히지 않음
         long checkedAt = call.getData().optLong("checkedAt", 0L);
-        DeadlineReminders.replaceAll(getContext(), items,
+        int count = DeadlineReminders.applySettings(getContext(),
                 call.getBoolean("enabled", true), call.getBoolean("dayBefore", true), call.getBoolean("threeHours", true), checkedAt);
         JSObject ret = new JSObject();
-        ret.put("count", items.size());
+        ret.put("count", count);
         call.resolve(ret);
     }
 

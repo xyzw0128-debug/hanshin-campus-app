@@ -25,14 +25,14 @@ npm run pack:zip       # 상위 폴더에 소스 zip 생성
   - `httpClient.ts` — 네이티브에선 `CapacitorHttp`, 웹(dev)에선 `/api/proxy` 경유
   - `gemini.ts` — 공지 요약 (사용자가 입력한 Gemini API 키 사용, 실패 시 `localFallbackSummary`)
   - `storage.ts` — 비밀번호 등은 `@aparajita/capacitor-secure-storage`, 나머지는 Preferences
-  - `backgroundSync.ts` — Java `BackgroundSync` 플러그인 브리지 (마감 알림 목록 `syncNativeReminders`, 알림 설정 전달 포함)
+  - `backgroundSync.ts` — Java `BackgroundSync` 플러그인 브리지 (활성 계정 해시 `setActiveAccount`, 마감 알림 다시 예약 `refreshReminders` 포함. 목록은 넘기지 않고 Java가 계정 DB를 읽음)
   - `appShell.ts` — Java `AppShell` 플러그인 브리지: 뒤로가기 상태, 알림·위젯으로 연 화면, 배터리·알림 권한 설정, 캘린더 추가
   - `backNav.ts` — 안드로이드 뒤로가기: 열린 창(`useBackHandler`) → 이전 화면(`utils/navHistory.ts`) → 홈 → 두 번 눌러 종료. WebView history는 쓰지 않음
   - `updateCheck.ts` — GitHub Releases 최신 버전 확인 (Play 스토어가 아니라 자동 업데이트가 없음)
 - `src/components/`, `src/hooks/useLmsSync.ts` — UI와 동기화 상태
 - `android/app/src/main/java/kr/ac/hs/lmsnotifier/` — 네이티브 플러그인
   - `BackgroundSyncWorker.java` — WorkManager 백그라운드 동기화. `doTodoList.dunet` 파싱은 **`TodoListParser.java`에 Java로 따로 구현**. 진행 중 목록(`proceedable`)으로 새 과제·강의, 완료 목록(`complete`)으로 새 과목 공지와 제출 완료를 확인
-  - `DeadlineReminders.java` — 마감 하루 전·3시간 전 알림(AlarmManager). 앱이 목록 전체를 넘기고 워커가 이어서 고침. `BootReceiver`가 재부팅 뒤 다시 예약, `DeadlineWidgetProvider`(홈 화면 위젯)가 같은 목록을 보여 줌
+  - `DeadlineReminders.java` — 마감 하루 전·3시간 전 알림(AlarmManager). 활성 계정 DB의 `v_agenda`를 직접 읽음(앱·워커가 DB에 쓴 뒤 `reschedule`). `BootReceiver`가 재부팅 뒤 다시 예약, `DeadlineWidgetProvider`(홈 화면 위젯)가 같은 목록을 보여 줌
   - `MainActivity.java`, `AppShellPlugin.java` — 뒤로가기(웹 화면이 알려 준 상태로 판단), 알림을 눌러 연 화면 전달
   - `NativeAppLauncherPlugin.java` — 다른 캠퍼스 앱 실행
 - `vite.config.ts` — 개발용 프록시 미들웨어. 쿠키를 도메인별로 저장해 브라우저에서도 SSO 흐름이 동작하게 함

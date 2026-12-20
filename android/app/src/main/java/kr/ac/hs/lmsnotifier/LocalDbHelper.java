@@ -45,7 +45,8 @@ public final class LocalDbHelper {
 
     /** batch·deleteAccount 뒤에 불림 (LocalDbPlugin이 localDbChange 이벤트로 보냄) */
     public interface ChangeListener {
-        void onChange(long seq, List<String> tables, String account);
+        /** deleted: 계정 파일을 지운 뒤의 알림(deleteAccount). 듣는 쪽은 다시 읽지 말 것(읽으면 빈 파일이 새로 생김) */
+        void onChange(long seq, List<String> tables, String account, boolean deleted);
     }
 
     private static LocalDbHelper instance;
@@ -128,7 +129,7 @@ public final class LocalDbHelper {
         private final List<String[]> list;
 
         AccountOpenHelper(Context context, String path, String account, List<String[]> list) {
-            super(context, path, null, list.size());
+            super(context, path, null, list.size(), backupOnCorruption(account));
             this.account = account;
             this.list = list;
             setWriteAheadLoggingEnabled(true);
@@ -174,6 +175,25 @@ public final class LocalDbHelper {
     private static final android.database.DatabaseErrorHandler KEEP_FILE_ON_ERROR = dbObj -> {
         // 아무것도 하지 않음: 파일 보존
     };
+
+    /**
+     * 계정 DB가 손상됐을 때의 처리기. 기본 처리기는 파일을 지워 다시 받을 수 없는 us_*(숨김·메모·읽음)까지 잃으므로,
+     * 닫고 *.corrupt.<epochMs>로 옮겨 둔다(CorruptDbBackup, 파일당 최신 2개). 그다음 열기에서 빈 파일이 새로 만들어진다.
+     */
+    static android.database.DatabaseErrorHandler backupOnCorruption(String account) {
+        return dbObj -> {
+            File file = new File(dbObj.getPath());
+            try {
+                if (dbObj.isOpen()) dbObj.close();
+            } catch (RuntimeException ignored) {
+                // 닫다가 또 손상 오류가 나도 파일은 옮긴다
+            }
+            List<File> moved = CorruptDbBackup.backup(file, account, System.currentTimeMillis());
+            android.util.Log.w("LocalDb", "DB 손상: 파일 " + moved.size() + "개를 .corrupt 로 옮김");
+        };
+    }
+
+    static final android.database.DatabaseErrorHandler BACKUP_ON_CORRUPTION = backupOnCorruption(null);
 
     /**
      * 읽기 전용으로 열고 WAL -shm 부재 시 1회 읽기/쓰기로 폴백해 조회 (손상·외래 파일은 예외 대신 defaultValue).
@@ -263,6 +283,14 @@ public final class LocalDbHelper {
         throw new IllegalStateException("계정 DB 파일 이름 자리가 모자랍니다");
     }
 
+    /** 이 계정 파일이 있는지. 파일을 만들지 않는다 (워커·알람·위젯이 로그아웃으로 지운 파일을 되살리지 않게) */
+    public synchronized boolean exists(String account) {
+        checkAccount(account);
+        String cached = resolved.get(account);
+        if (cached != null && new File(cached).exists()) return true;
+        return findExisting(account) != null;
+    }
+
     private static void checkAccount(String account) {
         if (!LocalDbSql.isValidAccount(account)) throw new IllegalArgumentException("account는 'guest' 또는 64자리 hex 해시여야 합니다");
     }
@@ -317,6 +345,11 @@ public final class LocalDbHelper {
         return rows;
     }
 
+    /** query와 같지만 계정 파일이 없으면 만들지 않고 빈 배열 (Java 워커·알람·위젯용) */
+    public synchronized JSONArray queryIfExists(String account, String sql, JSONArray params) throws JSONException {
+        return exists(account) ? query(account, sql, params) : new JSONArray();
+    }
+
     private static Object cellValue(Cursor c, int i) {
         switch (c.getType(i)) {
             case Cursor.FIELD_TYPE_INTEGER:
@@ -361,6 +394,15 @@ public final class LocalDbHelper {
 
     /** 결과: {changes, seq, tables} */
     public JSONObject batch(String account, JSONArray statements) throws JSONException {
+        return batch(account, statements, false);
+    }
+
+    /** batch와 같지만 계정 파일이 없으면 만들지 않고 null. 확인과 쓰기가 한 락 안이라 사이에 로그아웃이 끼어들지 않는다 */
+    public JSONObject batchIfExists(String account, JSONArray statements) throws JSONException {
+        return batch(account, statements, true);
+    }
+
+    private JSONObject batch(String account, JSONArray statements, boolean onlyIfExists) throws JSONException {
         if (statements == null) throw new IllegalArgumentException("statements가 없습니다");
         int n = statements.length();
         List<String> sqls = new ArrayList<>(n);
@@ -381,6 +423,7 @@ public final class LocalDbHelper {
         long changes = 0;
         long s;
         synchronized (this) {
+            if (onlyIfExists && !exists(account)) return null;
             SQLiteDatabase db = open(account);
             if (sqls.isEmpty()) {
                 result.put("changes", 0).put("seq", seq).put("tables", new JSONArray());
@@ -400,12 +443,12 @@ public final class LocalDbHelper {
                 }
                 db.setTransactionSuccessful();
             } finally {
-                if (db.inTransaction()) db.endTransaction();
+                if (db.isOpen() && db.inTransaction()) db.endTransaction();
             }
             s = recordLocked(tables);
         }
         // 리스너(WebView 이벤트 등) 호출은 모니터 락 밖에서 실행해 재진입·데드락을 피한다
-        fireChange(s, tables, account);
+        fireChange(s, tables, account, false);
         result.put("changes", changes).put("seq", s).put("tables", new JSONArray(tables));
         return result;
     }
@@ -424,10 +467,10 @@ public final class LocalDbHelper {
         return seq;
     }
 
-    private void fireChange(long s, List<String> tables, String account) {
+    private void fireChange(long s, List<String> tables, String account, boolean deleted) {
         for (ChangeListener l : listeners) {
             try {
-                l.onChange(s, tables, account);
+                l.onChange(s, tables, account, deleted);
             } catch (RuntimeException ignored) {
                 // 듣는 쪽 오류는 무시
             }
@@ -454,7 +497,7 @@ public final class LocalDbHelper {
 
     // ---- 로그아웃 ----
 
-    /** 계정 파일(.db, -wal, -shm, -journal)을 닫고 지운다. 게스트 파일은 지우지 않는다 */
+    /** 계정 파일(.db, -wal, -shm, -journal)과 그 손상 백업(.corrupt.*)을 닫고 지운다. 게스트 파일은 지우지 않는다 */
     public boolean deleteAccount(String account) {
         checkAccount(account);
         if (LocalDbSql.GUEST.equals(account)) return false;
@@ -463,14 +506,20 @@ public final class LocalDbHelper {
         synchronized (this) {
             String path = resolved.remove(account);
             File file = path != null ? new File(path) : findExisting(account);
-            if (file == null) return false;
-            AccountOpenHelper helper = openByPath.remove(file.getAbsolutePath());
-            if (helper != null) helper.close();
-            if (!SQLiteDatabase.deleteDatabase(file)) return false;
+            int prunedByOwner = CorruptDbBackup.pruneForOwner(dir, account);
+            boolean dbDeleted = false;
+            int prunedByFile = 0;
+            if (file != null) {
+                AccountOpenHelper helper = openByPath.remove(file.getAbsolutePath());
+                if (helper != null) helper.close();
+                prunedByFile = CorruptDbBackup.prune(file, 0);
+                dbDeleted = SQLiteDatabase.deleteDatabase(file);
+            }
+            if (!dbDeleted && prunedByOwner == 0 && prunedByFile == 0) return false;
             tables = Collections.singletonList("*");
             s = recordLocked(tables);
         }
-        fireChange(s, tables, account);
+        fireChange(s, tables, account, true);
         return true;
     }
 

@@ -11,7 +11,7 @@ import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState 
 import { LmsScraperService } from './services/lmsScraper';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
-import { useLmsSync, syncDeadlineReminders } from './hooks/useLmsSync';
+import { useLmsSync, refreshDeadlineReminders } from './hooks/useLmsSync';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
 import { deptSourcesToEnable, followedSources, SCHOOL_SOURCES } from './data/schoolSources';
 
@@ -21,7 +21,9 @@ const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record
 import {
   configureBackgroundSync,
   restoreLmsSession,
+  saveLmsSession,
   clearLmsSession,
+  setActiveAccount,
   syncNotificationPrefs,
   syncSchoolAlerts,
 } from './services/backgroundSync';
@@ -51,7 +53,7 @@ import {
 import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
-import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
+import { seedLmsTodoFromState, shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
 import { shadowUpdateEventAlerts, shadowWriteEvents } from './sync/eventShadow';
 import { shadowWriteAcademic, shadowWriteSchoolNotices } from './sync/schoolShadow';
 import { getLiveStore, useLive } from './db/useLive';
@@ -77,6 +79,8 @@ import {
   type LoadUserStateOptions,
   type UserStateTarget,
 } from './services/userStateStore';
+import { claimNewItems, loadSeen, prepareLedger, recordSeen } from './services/ledgerStore';
+import { SEEN_KINDS, type SeenKind } from './db/repos/ledger';
 import type { UserStateSnapshot } from './db/repos/userState';
 import { accountScopeFor, GUEST_SCOPE, normalizeUserId, type AccountScope } from './db/types';
 
@@ -235,6 +239,35 @@ export const App: React.FC = () => {
     userStateTargetRef.current = { epoch, target };
     return target;
   }, []);
+  /**
+   * 워커·마감 알람·위젯이 볼 계정을 지금 로그인 상태에 맞춤 (로그인·앱 시작·계정 전환). 로그아웃은 handleLogout이 바로 해제한다.
+   * 해시를 구하는 사이 로그아웃·전환이 있었으면 넘기지 않는다
+   */
+  const activateNativeAccount = useCallback(async () => {
+    const t = userStateTarget();
+    const scope = await t.scope;
+    if (t.isCurrent()) await setActiveAccount(scope === GUEST_SCOPE ? null : scope);
+  }, [userStateTarget]);
+  /** 계정 DB(rc_event·us_alert_override 등)에 쓴 뒤 마감 알람·위젯을 다시 맞춤. 로그인 상태에서만 */
+  const refreshRemindersFromDb = useCallback(() => {
+    const cfg = configRef.current;
+    if (!cfg?.userId || !cfg?.userPw) return;
+    refreshDeadlineReminders(cfg).catch(e => console.warn('Reminder sync failed', e));
+  }, []);
+  /** 알림 장부(lg_*)에 옛 기록을 1회 옮기고 오래된 기록을 정리 (로그인 상태, 기다리지 않음) */
+  const prepareAccountLedger = useCallback(
+    (st: AppStateData) =>
+      prepareLedger(userStateTarget(), {
+        seenItemKeys: st.seenItemKeys,
+        todoIds: [...(st.assignments || []).map(a => a.id), ...(st.lectures || []).map(l => l.id)],
+        noticeIds: (st.notices || []).map(n => n.id),
+        seenProgramIds: st.seenProgramIds,
+        notifiedPeriodIds: st.notifiedPeriodIds,
+        sentReminders: st.sentReminders,
+        allowSeed: isBackgroundSyncOn(configRef.current || undefined),
+      }),
+    [userStateTarget]
+  );
   // 비밀번호 오류로 로그인 화면에 돌아왔을 때 보여 줄 안내
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
@@ -377,6 +410,7 @@ export const App: React.FC = () => {
     debugLog('auth', '저장된 비밀번호 거부 → 로그인 화면으로');
     const next: UserConfig = { ...base, userPw: '', rememberId: true };
     applyConfig(next, true);
+    setActiveAccount(null); // 마감 알람·위젯 해제 (계정 DB 파일은 다시 로그인할 때 이어 씀)
     // 로그인 화면(게스트)에서 학교 소식을 볼 때 읽음·일정 알림이 이어지도록 공개 상태를 게스트 DB에 맞춰 둔다
     {
       const cur = stateRef.current;
@@ -549,12 +583,7 @@ export const App: React.FC = () => {
       const nextCfg: UserConfig = { ...cfg, scheduleAlertOverrides: snap.scheduleAlertOverrides };
       applyConfig(nextCfg);
       saveConfig(nextCfg).catch(e => console.warn('Config save failed', e));
-      if (!isGuest && nextCfg.userId && nextCfg.userPw) {
-        const st = stateRef.current;
-        syncDeadlineReminders(st.assignments, st.lectures, nextCfg, undefined, st.homepage, st.academicData?.applicationPeriods, schedulePrograms(st)).catch(e =>
-          console.warn('Reminder sync failed', e)
-        );
-      }
+      if (!isGuest) refreshRemindersFromDb(); // DB 값이 화면과 달랐음 → 알람도 DB대로
     }
   };
 
@@ -681,12 +710,21 @@ export const App: React.FC = () => {
       });
 
       const hasAccount = !!(cfg.userId && cfg.userPw);
-      // 저장된 목록으로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로)
-      if (hasAccount) {
-        syncDeadlineReminders(st.assignments || [], st.lectures || [], cfg, undefined, st.homepage, st.academicData?.applicationPeriods, schedulePrograms(st)).catch(e =>
-          console.warn('Reminder sync failed', e)
-        );
-      }
+      // 계정 DB대로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로).
+      // DB가 없던 버전에서 업데이트한 직후면 저장해 둔 할 일 목록을 먼저 DB에 넣는다
+      const isInitialAuth = captureAuth();
+      activateNativeAccount()
+        .then(async () => {
+          if (!hasAccount || !isInitialAuth()) return;
+          prepareAccountLedger(st);
+          await seedLmsTodoFromState(
+            cfg.userId,
+            { assignments: st.assignments || [], lectures: st.lectures || [], fetchedAt: st.lastSyncAt ?? 0 },
+            { isCurrent: isInitialAuth }
+          ).catch(e => debugLog('db', '저장된 할 일 옮기기 실패', { error: e?.name || 'error' }));
+          if (isInitialAuth()) refreshRemindersFromDb();
+        })
+        .catch(e => console.warn('Reminder sync failed', e));
       // 처음 설정을 안 마쳤으면(로그인 뒤 도중에 닫음, 이전 버전에서 업데이트) 빠진 권한만 한 번 안내
       if (hasAccount && !cfg.setupDone) {
         const steps = setupSteps(await getSystemStatus(), false, true);
@@ -828,6 +866,22 @@ export const App: React.FC = () => {
   }, []);
 
   /**
+   * 새 항목 알림을 공용 장부(lg_seen·lg_notification_log)를 거쳐 보냄: 이미 봤거나 알린 것은 빼고, 선점한 것만 send로.
+   * 끝나면 seenIds를 본 것으로 기록. DB를 못 쓰면 items를 그대로 보냄 (hs_lms_state 기록만으로 판단하던 동작)
+   */
+  const notifyNewWithLedger = <T,>(kind: SeenKind, items: T[], keyOf: (item: T) => string, seenIds: string[], send: (items: T[]) => void) => {
+    const t = userStateTarget();
+    (async () => {
+      if (items.length) {
+        const seen = await loadSeen(t, [kind]);
+        const mine = await claimNewItems(t, kind, items.filter(i => !seen.has(keyOf(i))), keyOf, 'app');
+        if (mine.length && t.isCurrent()) send(mine);
+      }
+      await recordSeen(t, kind, seenIds);
+    })().catch(e => console.warn('New item notification failed', e));
+  };
+
+  /**
    * 새로 열린 신청 기간 알림 (학사 새로고침 때만 확인). 켠 카테고리·직접 켠 일정만, 여러 건이면 묶음.
    * 처음 연결할 때(기록 없음)는 이미 열려 있던 것을 한꺼번에 알리지 않고 기록만 함. 돌려준 값을 저장
    */
@@ -844,20 +898,25 @@ export const App: React.FC = () => {
         const hp = matchingHomepageEvent(p, events);
         return isScheduleAlertOn({ id: periodItemId(p, events), title: hp ? hp.title : p.name }, cfg, isOpenAlertName(p.name));
       });
-      if (toAlert.length === 1) {
-        const p = toAlert[0];
-        NotificationService.sendLocalNotification('🗓️ 신청 기간이 열렸어요', `${p.name} (${p.endDate.slice(5).replace('-', '.')}까지)`, `hs_period_open_${p.id}`, {
-          open: 'news:schedule',
-          itemId: periodItemId(p, events),
-        });
-      } else if (toAlert.length > 1) {
-        NotificationService.sendLocalNotification(
-          `🗓️ 신청 기간 ${toAlert.length}개가 열렸어요`,
-          `${toAlert[0].name} 외 ${toAlert.length - 1}개`,
-          `hs_period_open_${toAlert.map(p => p.id).join('_')}`,
-          { open: 'news:schedule' }
-        );
-      }
+      const send = (list: ApplicationPeriod[]) => {
+        if (list.length === 1) {
+          const p = list[0];
+          NotificationService.sendLocalNotification('🗓️ 신청 기간이 열렸어요', `${p.name} (${p.endDate.slice(5).replace('-', '.')}까지)`, `hs_period_open_${p.id}`, {
+            open: 'news:schedule',
+            itemId: periodItemId(p, events),
+          });
+        } else if (list.length > 1) {
+          NotificationService.sendLocalNotification(
+            `🗓️ 신청 기간 ${list.length}개가 열렸어요`,
+            `${list[0].name} 외 ${list.length - 1}개`,
+            `hs_period_open_${list.map(p => p.id).join('_')}`,
+            { open: 'news:schedule' }
+          );
+        }
+      };
+      notifyNewWithLedger(SEEN_KINDS.period, toAlert, p => p.id, opened.map(p => p.id), send);
+    } else {
+      recordSeen(userStateTarget(), SEEN_KINDS.period, opened.map(p => p.id));
     }
     // 오래된 기록은 뒤에서부터 300개만 (지난 학기 일정은 다시 열리지 않음)
     return [...(notified || []), ...opened.map(p => p.id)].slice(-300);
@@ -910,31 +969,27 @@ export const App: React.FC = () => {
         const mine = schedulePrograms(withPrograms);
         const { fresh, seen } = findNewPrograms(mine, cur.seenProgramIds);
         const cfg = configRef.current;
-        if (fresh.length > 0 && cfg?.nonsubjectNewAlert && cfg.pushNotificationsEnabled !== false) {
-          const p = fresh[0];
+        const alertOn = !!cfg?.nonsubjectNewAlert && cfg.pushNotificationsEnabled !== false;
+        notifyNewWithLedger(SEEN_KINDS.program, alertOn ? fresh : [], p => p.id, mine.map(p => p.id), list => {
+          const p = list[0];
           const end = displayEnd(p.applyEnd);
           const until = `${end.slice(5, 7)}.${end.slice(8, 10)} ${end.slice(11)}`;
-          if (fresh.length === 1) {
+          if (list.length === 1) {
             NotificationService.sendLocalNotification('🎓 새 비교과 프로그램', `${p.title} (${until} 신청 마감)`, `er_new_${p.id}`, {
               open: 'news:schedule',
               itemId: `er_${p.id}`,
             });
           } else {
-            NotificationService.sendLocalNotification(`🎓 새 비교과 프로그램 ${fresh.length}개`, `${p.title} 외 ${fresh.length - 1}개`, `er_new_${fresh.length}_${p.id}`, {
+            NotificationService.sendLocalNotification(`🎓 새 비교과 프로그램 ${list.length}개`, `${p.title} 외 ${list.length - 1}개`, `er_new_${list.length}_${p.id}`, {
               open: 'news:schedule',
             });
           }
-        }
+        });
         const nextState: AppStateData = { ...withPrograms, seenProgramIds: seen };
         stateRef.current = nextState;
         setState(nextState);
+        // 비교과 마감 알림은 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 다시 예약함
         saveAppState(nextState);
-        // 비교과 마감 알림(카테고리 '비교과'·직접 켠 것) 다시 예약
-        if (cfg) {
-          syncDeadlineReminders(nextState.assignments, nextState.lectures, cfg, undefined, nextState.homepage, nextState.academicData?.applicationPeriods, mine).catch(e =>
-            console.warn('Reminder sync failed', e)
-          );
-        }
       })
       .catch(e => debugLog('eroom', '이룸 비교과 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
       .finally(() => {
@@ -997,17 +1052,8 @@ export const App: React.FC = () => {
       };
       stateRef.current = nextState;
       setState(nextState);
+      // 신청 기간이 바뀌었으면 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 마감 알림을 다시 예약함
       saveAppState(nextState);
-      // 신청 기간이 바뀌었을 수 있으니 학교 일정 마감 알림도 다시 예약
-      syncDeadlineReminders(
-        nextState.assignments,
-        nextState.lectures,
-        configRef.current || config,
-        undefined,
-        nextState.homepage,
-        academicData.applicationPeriods,
-        schedulePrograms(nextState)
-      ).catch(e => console.warn('Reminder sync failed', e));
       academicSyncFailedRef.current = false;
       // 전자출결(강의실 출석): 종합정보 로그인이 남긴 SSO 세션으로 이어서 받음. 시간표 표시를 늦추지 않게 기다리지 않고,
       // 실패하면 이전 값 유지 (비밀번호로 다시 로그인하지 않음)
@@ -1075,30 +1121,15 @@ export const App: React.FC = () => {
       if (changed('protectPcSession') && next.protectPcSession === false) {
         resumeSync();
       }
-      if (
-        changed('ddayReminderEnabled') ||
-        changed('threeHourReminderEnabled') ||
-        changed('pushNotificationsEnabled') ||
-        changed('scheduleAlertCategories') ||
-        changed('scheduleAlertOverrides')
-      ) {
-        syncDeadlineReminders(
-          stateRef.current.assignments,
-          stateRef.current.lectures,
-          next,
-          undefined,
-          stateRef.current.homepage,
-          stateRef.current.academicData?.applicationPeriods,
-          schedulePrograms(stateRef.current)
-        ).catch(e =>
-          console.warn('Reminder sync failed', e)
-        );
+      // 카테고리·일정 하나의 알림은 DB에 쓴 뒤 다시 예약 (shadowUpdateEventAlerts 효과, 일정 상세 토글)
+      if (changed('ddayReminderEnabled') || changed('threeHourReminderEnabled') || changed('pushNotificationsEnabled')) {
+        refreshRemindersFromDb();
       }
       if (changed('pushNotificationsEnabled') || changed('newAssignmentAlert') || changed('newNoticeAlert')) {
         syncNotificationPrefs(next);
       }
     },
-    [config, applyConfig]
+    [config, applyConfig, refreshRemindersFromDb]
   );
 
   // ---------- 학교 새 글 출처 ----------
@@ -1183,6 +1214,9 @@ export const App: React.FC = () => {
         stateRef.current = nextState;
         setState(nextState);
       }
+      await activateNativeAccount();
+      saveLmsSession();
+      prepareAccountLedger(stateRef.current);
       // 새 계정 DB의 읽음 기록으로 바꿈. 학교 공지 읽음·일정 알림(공개 상태)은 지금 화면 값을 넘겨받음.
       // 화면에 남은 LMS 공지 읽음은 다른 계정 전환 시 새 계정 DB에 넣지 않는다
       {
@@ -1242,8 +1276,10 @@ export const App: React.FC = () => {
     resetView();
 
     const run = (async () => {
+      // 워커·마감 알람·위젯을 먼저 떼어 낸 뒤(알람 취소) 계정 DB 파일을 지운다
+      const deactivated = setActiveAccount(null);
       const deleteDbPromise = logoutUserId
-        ? shadowDeleteAccountOnLogout(logoutUserId)
+        ? shadowDeleteAccountOnLogout(logoutUserId, { beforeDelete: () => deactivated })
             .then(() => accountScopeFor(logoutUserId).then(acc => getLiveStore().clearAccount(acc)))
             .catch(e => debugLog('db', '로그아웃 DB 삭제 실패', { error: e?.name || 'error' }))
         : Promise.resolve();
@@ -1323,6 +1359,7 @@ export const App: React.FC = () => {
     const rec = st.academicData?.studentRecord;
     const key = eventsScopeKey;
     const isGuest = key === GUEST_SCOPE;
+    const guard = eventsWriteGuard();
     // 게스트 DB에는 공개 학사일정(homepage)만 기록한다 (비밀번호 거부 등으로 화면에 남은 개인 학사·비교과 유출 방지)
     shadowWriteEvents(
       eventsWriteUser(),
@@ -1333,10 +1370,11 @@ export const App: React.FC = () => {
         myNames: isGuest ? undefined : [rec?.dept, rec?.major, st.profile?.dept],
         scheduleAlertCategories: configRef.current?.scheduleAlertCategories,
       },
-      { isCurrent: eventsWriteGuard() }
+      { isCurrent: guard }
     )
       .then(r => {
         if (r.skipped !== 'not_current' && currentEventsScopeKey() === key) setEventsDbReadyKey(key);
+        if (r.written && !isGuest && guard()) refreshRemindersFromDb();
       })
       .catch(e => {
         if (currentEventsScopeKey() === key) setEventsDbReadyKey(null);
@@ -1371,9 +1409,13 @@ export const App: React.FC = () => {
   const alertCategoriesKey = (config?.scheduleAlertCategories || []).join('|');
   useEffect(() => {
     if (!eventsScopeKey) return;
-    shadowUpdateEventAlerts(eventsWriteUser(), configRef.current?.scheduleAlertCategories, { isCurrent: eventsWriteGuard() }).catch(e =>
-      debugLog('db', '학교 일정 알림 설정 DB 반영 실패', { error: e?.name || 'error' })
-    );
+    const guard = eventsWriteGuard();
+    const isGuest = eventsScopeKey === GUEST_SCOPE;
+    shadowUpdateEventAlerts(eventsWriteUser(), configRef.current?.scheduleAlertCategories, { isCurrent: guard })
+      .then(r => {
+        if (r.written && !isGuest && guard()) refreshRemindersFromDb();
+      })
+      .catch(e => debugLog('db', '학교 일정 알림 설정 DB 반영 실패', { error: e?.name || 'error' }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventsScopeKey, alertCategoriesKey]);
   const eventsLive = useLive<ScheduleEventDbRow>(eventsAccount, 'events:schedule', SCHEDULE_EVENTS_SQL, [], SCHEDULE_EVENTS_TABLES);
@@ -1782,6 +1824,9 @@ export const App: React.FC = () => {
             if (steps.length) setSetup({ steps, at: 0 });
             guestImportKeyRef.current = `u:${normalizeUserId(id)}`;
             applyConfig(updated, true);
+            await activateNativeAccount();
+            saveLmsSession();
+            prepareAccountLedger(stateRef.current);
             setLoginNotice(null);
             // 계정 DB로: 로그인 전(게스트) 학교 공지 읽음·일정 알림을 넘겨받고, 그 계정의 읽음 기록을 불러옴
             {
@@ -2226,7 +2271,10 @@ export const App: React.FC = () => {
               disabled={config.pushNotificationsEnabled === false}
               onChange={v => {
                 userStateRevRef.current += 1;
-                persistScheduleAlertOverride(userStateTarget(), selectedSchedule.id, v);
+                const t = userStateTarget();
+                persistScheduleAlertOverride(t, selectedSchedule.id, v).then(ok => {
+                  if (ok && t.isCurrent()) refreshRemindersFromDb();
+                });
                 updateConfig({ scheduleAlertOverrides: { ...(configRef.current?.scheduleAlertOverrides || {}), [selectedSchedule.id]: v } });
               }}
             />

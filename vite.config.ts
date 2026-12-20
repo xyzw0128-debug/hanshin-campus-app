@@ -272,7 +272,11 @@ function localDbDevPlugin(): Plugin {
             if (method === 'query') result = await db.query(args.account, args.sql, args.params);
             else if (method === 'batch') result = await db.batch(args.account, args.statements);
             else if (method === 'changes') result = await db.changes(args.since);
-            else if (method === 'deleteAccount') result = await db.deleteAccount(args.account);
+            else if (method === 'deleteAccount') {
+              const r = await db.deleteAccount(args.account);
+              const c = await db.changes(0);
+              result = { deleted: r.deleted, seq: c.seq };
+            }
             else return send(400, { error: `알 수 없는 메서드: ${method}` });
             send(200, { result });
           } catch (err: any) {
