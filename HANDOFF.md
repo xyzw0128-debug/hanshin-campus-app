@@ -11,7 +11,7 @@
 
 ## 1. 현재 위치 (스냅샷)
 
-- **현재 브랜치**: `feature/db-redesign` (원격 `origin/feature/db-redesign`은 `4f7e78d`에 위치 · 로컬 전용 커밋 `af3ed44`~`8247e09`, 푸시는 사용자 요청 시 · 베이스: `origin/claude/progress-md-9c-c33787` `00022b6`)
+- **현재 브랜치**: `feature/db-redesign` (2026-12-20 사용자 요청으로 5단계까지 원격 `origin/feature/db-redesign`에 푸시, 다른 컴퓨터에서 이어서 작업 예정 · 이후 푸시는 사용자 요청 시 · 베이스: `origin/claude/progress-md-9c-c33787` `00022b6`)
 - **주요 커밋**:
   - `3387aa7`: DB 재설계 0단계 (안전망 테스트, `minSdk 26`, 백업 차단, Gemini AI 제거)
   - `66e3553`: DB 재설계 1단계 (`LocalDb` 뼈대, `001_init.sql` 동결, 계정별 DB 파일, 테스트, Carbon·Opus 리뷰 및 B안 보완 완료)
