@@ -1,6 +1,7 @@
-# 한신대 LMS 알리미 (lms-notifier-app)
+# 한신대 앱 (구 한신대 LMS 알리미 · lms-notifier-app)
 
-한신대학교 LMS(`lms.hs.ac.kr`)와 종합정보시스템 HSCTIS(`hsctis.hs.ac.kr`)를 스크래핑해 과제·강의·공지·성적·시간표를 보여주고 알림을 보내는 Android 앱.
+한신대학교 LMS(`lms.hs.ac.kr`), 종합정보시스템 HSCTIS(`hsctis.hs.ac.kr`), 학교 공지·학사일정·전자출결·이룸 등을 통합해 보여주고 알림을 보내는 Android 앱.
+`v1.x`는 LMS 전용 알리미로 배포되었고, **`v2.0.0`부터 한신대 종합 앱**으로 전환한다(단일 GitHub 저장소 유지, `v1.x`는 `legacy/v1-lms` 브랜치/태그로 동결 보존).
 Vite + React 18 + TypeScript + Tailwind 웹앱을 Capacitor 6으로 감싼 구조. UI 문구와 코드 주석은 한국어.
 
 ## 명령어
@@ -41,6 +42,7 @@ LMS·HSCTIS 엔드포인트와 로그인 흐름 상세는 `.Codex/skills/lms-pro
 
 ## 주의사항
 
+- **식별자 고정 (`v1 → v2` 업데이트 호환)**: 폴더명(`lms-notifier-app`), Android `applicationId`(`kr.ac.hs.lmsnotifier`), Java 패키지명, 서명 키스토어(`hs-lms.keystore`)는 기존 v1 설치자의 덮어쓰기 업데이트와 SQLite 데이터 이전을 유지하기 위해 **변경하지 않는다**. 새로 추가·수정하는 UI 문구와 문서는 LMS 전용이 아닌 **한신대 종합 앱** 기준으로 작성한다.
 - **TS/Java 이중 구현**: LMS todo 목록 파싱(`lmsScraper.ts`의 `getTodoList`)을 바꾸면 `TodoListParser.java`(백그라운드 워커용)도 같이 맞춰야 함. 항목 ID가 다르면 중복 알림이 가므로 `npm test`의 Test 38이 두 파서의 ID 일치를 HAR로 검증함(JDK 필요). 플러그인 메서드를 추가하거나 바꾸면 `@PluginMethod`와 `registerPlugin` 인터페이스를 함께 수정. 밀리초 시각 같은 큰 숫자는 JSON에서 Long으로 와서 `call.getDouble`/`getInt`로 읽히지 않으므로 `call.getData().optLong(...)`을 쓸 것.
 - **SSO 재로그인은 PC 세션을 끊는다**: `login()`은 `isSessionValid()`를 먼저 확인함. 로그인 호출을 늘리지 말 것.
 - **테스트는 실제 계정으로 학교 서버에 접속**한다. 반복 실행하거나 루프로 돌리지 말고, 실행 전에 사용자에게 확인.

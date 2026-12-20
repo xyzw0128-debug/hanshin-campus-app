@@ -1,6 +1,7 @@
-# 한신대 LMS 알리미 (lms-notifier-app)
+# 한신대 앱 (구 한신대 LMS 알리미 · lms-notifier-app)
 
-한신대학교 LMS(`lms.hs.ac.kr`)와 종합정보시스템 HSCTIS(`hsctis.hs.ac.kr`)를 스크래핑해 과제·강의·공지·성적·시간표를 보여주고 알림을 보내는 Android 앱.
+한신대학교 LMS(`lms.hs.ac.kr`), 종합정보시스템 HSCTIS(`hsctis.hs.ac.kr`), 학교 공지·학사일정·전자출결·이룸 등을 통합해 보여주고 알림을 보내는 Android 앱.
+`v1.x`는 LMS 전용 알리미로 배포되었고, **`v2.0.0`부터 한신대 종합 앱**으로 전환한다(단일 GitHub 저장소 유지, `v1.x`는 `legacy/v1-lms` 브랜치/태그로 동결 보존).
 Vite + React 18 + TypeScript + Tailwind 웹앱을 Capacitor 6으로 감싼 구조. UI 문구와 코드 주석은 한국어.
 
 ## 명령어
@@ -36,6 +37,7 @@ LMS·HSCTIS 엔드포인트와 로그인 흐름 상세는 `.claude/skills/lms-pr
 
 ## 주의사항
 
+- **식별자 고정 (`v1 → v2` 업데이트 호환)**: 폴더명(`lms-notifier-app`), Android `applicationId`(`kr.ac.hs.lmsnotifier`), Java 패키지명, 서명 키스토어(`hs-lms.keystore`)는 기존 v1 설치자의 덮어쓰기 업데이트와 SQLite 데이터 이전을 유지하기 위해 **변경하지 않는다**. 새로 추가·수정하는 UI 문구와 문서는 LMS 전용이 아닌 **한신대 종합 앱** 기준으로 작성한다.
 - **SSO 재로그인은 PC 세션을 끊는다**: `login()`은 `isSessionValid()`를 먼저 확인함. 로그인 호출을 늘리지 말 것.
 - **비밀 정보**: `.env`, `android/app/hs-lms.keystore`는 읽거나 수정하지 않음(hook과 deny 규칙으로 막혀 있음). 키스토어를 잃거나 망가뜨리면 기존 설치본에 업데이트를 배포할 수 없음.
 - 로그나 디버그 출력에 학번·비밀번호·쿠키가 들어가면 `debugLog.ts`의 `redactSensitive`를 거칠 것. 세션을 구분해야 하면 값 대신 `DebugLog.sessionTag`(해시 앞 6자리)를 남김.

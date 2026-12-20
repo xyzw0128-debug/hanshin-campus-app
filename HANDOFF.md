@@ -22,8 +22,9 @@
   - `e1dc142`: `HANDOFF.md`: 3단계 완료 기록 및 4단계 착수
   - `8247e09`: **DB 재설계 5단계** (`rc_school_notice`·`lg_school_baseline` 앱 쪽 열·`rc_academic`·`rc_profile` 그림자 쓰기, 게스트 → 계정 import, 1~4단계 재검증 H1 수정, Neon 리뷰 반영, `test_school_academic` 10건, `docs/db-redesign.md` 8절)
   - `6239898`: **DB 재설계 4단계** (`rc_event` 물질화·`v_agenda`·`useLive` 64 LRU·오늘/일정 화면 DB 전환, 게스트 DB 개인정보 격리·`LiveStore.clearAccount` 보완, `test_events_agenda` 9건 + `test_use_live` 10건, `docs/db-redesign.md` 7절)
-  - `cc002a8`: `HANDOFF.md: 원격 푸시 상태 갱신` (현재 HEAD)
-- **워킹트리 상태**: Windows 세팅 후속 수정 3건 완료·검증 통과, 커밋 대기 (`.claude/hooks/protect-files.sh`, `.claude/hooks/typecheck.sh`, `tests/test_hsctis_nexacro.mjs`, `package-lock.json`, `HANDOFF.md`).
+  - `cc002a8`: `HANDOFF.md: 원격 푸시 상태 갱신`
+  - `1b19df7`: `Windows 세팅 후속 수정: hook 경로·파싱 보강, 테스트 UTF-8/CRLF 대응, npm audit fix`
+- **워킹트리 상태**: 정리됨 (D4 프로젝트 v1→v2 구분 A안 문서 반영 커밋 완료).
 - **6단계 결정(2026-12-20 확정)**: 추천안(A) 채택 — 6단계에서는 `lg_school_baseline.worker_notified_no` DB 접근 헬퍼만 준비하고, `SchoolNoticeChecker.java` 전환은 7단계(D3)에서 일괄 처리.
 
 ### 지금 바로 이어갈 작업 (6단계 착수)
@@ -53,6 +54,7 @@
 | D1 | `minSdkVersion` 상향 | `22 → 26` (Android 8.0+, 0단계 반영 완료) |
 | D2 | 계정 격리 방식 | 계정별 SQLite 파일 `hs_app_<accountTag>.db` (`userId.trim().toLowerCase()` SHA-256 앞 8자리, `meta.account_hash` 전체 64자리 확인 + `_2`..`_16` 충돌 회피) + 로그아웃·게스트 `hs_app_guest.db`. 명시적 로그아웃 시 계정 파일 삭제·게스트 파일 유지 |
 | D3 | 비-K2Web 7개 출처 백그라운드 유지 | **`도서관(서울)`(`lib/academic`)만 제외**, 나머지 6개(`lib/notice`, `sw/notice`, `sw/program`, `job/board`, `job/posting`, `him`)는 7단계에서 백그라운드 확인 유지 |
+| D4 | 프로젝트 버전·저장소 구분 (A안) | **단일 저장소 유지**, 버전으로 구분: `v1.x` = 한신대 LMS 전용 앱(동결, `legacy/v1-lms` 브랜치/태그 보존) / **`v2.0.0+` = 한신대 종합 앱**. 기존 v1 설치자 덮어쓰기 업데이트와 SQLite 이전 호환을 위해 `applicationId`(`kr.ac.hs.lmsnotifier`)·Java 패키지·`hs-lms.keystore`는 **변경 금지**. 저장소 이름 변경 시 GitHub 자동 리다이렉트 유지를 위해 구 이름(`Hanshin-helpe-app-`)으로 새 레포 생성 금지. 앱 표시명·버전(`2.0.0`)·`updateCheck.ts`(레포 리네임 시)는 8단계/v2 릴리스 준비 시 일괄 반영 |
 | — | Gemini AI 완전 제외 | `src/services/gemini.ts`·API 키·설정·UI 모두 제거(0단계). DB `derived` 계층 미도입. 공지 3줄 요약·긴급 판정은 기기 안 규칙(`src/utils/noticeSummary.ts`, `isEmergencyNotice`)만 사용 |
 | — | 서버 DB 미도입 | 개인 데이터는 100% 기기 내장 SQLite에 저장 (공식화 시 공용 카탈로그 피드만 추후 검토) |
 | — | 백업 차단 | `allowBackup="false"` + `dataExtractionRules.xml`로 Android 12+ 클라우드 백업·기기 이전에서 모든 영역(`root`, `file`, `database`, `sharedpref`, `device_*`) 제외 |
@@ -76,7 +78,7 @@
 | **5** 학교·학사 데이터 | `[x]` | `rc_school_notice`·`lg_school_baseline`(앱 쪽 열)·`rc_academic`·`rc_profile` 그림자 쓰기, 게스트 DB, 로그인 시 게스트 → 계정 import | `8247e09` | 단독 Opus 세션 구현·직접 검증 + 1~4단계 재검증 H1 수정 + Neon 코드 리뷰(M1·L5·N3) 전부 반영 완료(`build` `479.60 kB`·`test` 11스크립트/`test_school_academic` 10건 3회 연속·`testDebugUnitTest` 18/18). *(미검증: 에뮬레이터 로그인 전 → 로그인 실흐름)* |
 | **6** 공용 장부 | `[ ]` | `lg_seen`·`lg_sent_reminder`·`lg_school_baseline`(워커 열)·`lg_notification_log`, Java 워커/알람/위젯 직접 DB 읽기·쓰기, `syncNativeReminders` 제거 | — | **주의**: 재검증 L2(네이티브 `query`가 지운 계정 파일 재생성 가능)·L3(`src/sync/**`의 `db.batch` → `us_*` 정적 차단 없음)·N1(`clearAccount`가 구독 중 항목 삭제) 먼저 검토. 6단계 전 `AccountOpenHelper`에 `.corrupt` 백업 핸들러 적용, `CursorWindow` 2MB 한도 준수, Java 워커 `rc_todo` 동시 쓰기 시 `sync_gen` 잠금/조건부 갱신 |
 | **7** 백그라운드 학교 새 글 | `[ ]` | D3 적용(`lib/academic` 제외, 나머지 비-K2Web 6개 유지), `SchoolNoticeChecker`를 DB 장부로 이전 | — | **주의**: 워커 기준 번호 `MAX(last_seen_no, worker_notified_no)`, 첫 기준 설정 시 `worker_notified_no`에만 기록 |
-| **8** 정리 · 릴리스 | `[ ]` | `hs_lms_state` 제거(1회 이전 뒤 삭제), 미사용 코드·`Build.VERSION_CODES.M`/`O` 분기 정리, 크기·속도 측정 | — | 구버전 앱 위 업데이트 설치 시 읽음·알림 이력 유지 및 중복 알림 0건 확인 |
+| **8** 정리 · 릴리스 | `[ ]` | `hs_lms_state` 제거(1회 이전 뒤 삭제), 미사용 코드·`Build.VERSION_CODES.M`/`O` 분기 정리, 크기·속도 측정, **v2.0.0 종합 앱 전환**(D4) | — | 구버전(`v1.x`) 앱 위 업데이트 설치 시 읽음·알림 이력 유지 및 중복 알림 0건 확인. `applicationId`·키스토어 유지, 버전 `2.0.0`·앱 표시명·(레포 리네임 시) `updateCheck.ts` 일괄 반영, 구 브랜치 정리·`legacy/v1-lms` 보존 |
 
 ---
 
@@ -141,4 +143,5 @@
 | 2026-12-18 | **1~4단계 독립 재검증(Claude Opus 위임 워커) 반영**: H1(계정 전환 중 늦은 학사 동기화가 A 데이터를 B 화면·`rc_event`·`rc_academic`에 섞음)·M1(로그아웃 뒤 학사 잔류)·L1(아이디만 비교) → `App.tsx` `captureAuth`로 수정, N2·N3 문서 정정, L2·L3·N1 기록 | *(워킹트리, 커밋 대기)* | 워커: `build`·`test`·`testDebugUnitTest` 18/18·경합 테스트 3종 3회씩 통과 / 수정 뒤 `npm run build`(`479.36 kB`, `dist/` 격리) · `npm test`(11개 스크립트) 통과. H1 수정은 `tsc`·빌드만(App 단위 테스트 없음, 에뮬레이터 미확인) | 사용자 승인 후 5단계 커밋 → 6단계 |
 | 2026-12-18 | **5단계 Neon(Gemini 4 Neon) 코드 리뷰·수정·직접 검증 완료** (Critical 0 · High 0 · Medium 1 · Low 5 · Nit 3 전부 반영: import 게스트 읽기를 `runSync` 안으로·한 batch, 빈 번호 목록 쓸어내기 방지, `guestImportKeyRef` 항상 소비, 요청 직전 `captureAuth`, 학사 진행 표시 카운터, 테스트 1건 추가) | *(워킹트리, 커밋 대기)* | `npm run build`(`479.60 kB`, `dist/` 격리) · `npm test`(11개 스크립트, `test_school_academic` 10/10 3연속) · `testDebugUnitTest --rerun`(18/18) 통과. App 쪽 수정은 `tsc`·빌드만 | **사용자 승인 후 5단계 커밋** → 6단계 |
 | 2026-12-18 | **5단계 커밋 완료** | `8247e09` | 위 검증 결과 기준 커밋, 워킹트리 정리 | **6단계(공용 장부) 계획 수립 → 사용자 승인 후 착수** |
-| 2026-12-20 | **Windows 세팅 후속 수정 3건 완료** (`.claude/hooks/protect-files.sh`·`typecheck.sh` Windows `\`/대문자/`..` 차단·`node` 폴백·파싱 실패/도구 부재 시 `exit 2`, `tests/test_hsctis_nexacro.mjs` `fileURLToPath`·Test 38 UTF-8 `System.out.write`·CRLF 분리, `npm audit fix` 비강제 5건 해결 / `@capacitor/cli` 6→9 계열 보류) | *(워킹트리, 커밋 대기)* | hook 24건 전수 통과 · `npx tsc --noEmit` · `npm test`(11개 스크립트, Test 38·59 포함) · `npm run build`(`479.60 kB`) · `npx cap sync android` · `gradlew.bat :app:testDebugUnitTest --rerun`(18/18) · `npm audit --omit=dev`(0건) 통과 | **사용자 확인 후 커밋·푸시 → 6단계(공용 장부) 계획 승인 후 착수** |
+| 2026-12-20 | **Windows 세팅 후속 수정 3건 완료** (`.claude/hooks/protect-files.sh`·`typecheck.sh` Windows `\`/대문자/`..` 차단·`node` 폴백·파싱 실패/도구 부재 시 `exit 2`, `tests/test_hsctis_nexacro.mjs` `fileURLToPath`·Test 38 UTF-8 `System.out.write`·CRLF 분리, `npm audit fix` 비강제 5건 해결 / `@capacitor/cli` 6→9 계열 보류) | `1b19df7` | hook 24건 전수 통과 · `npx tsc --noEmit` · `npm test`(11개 스크립트, Test 38·59 포함) · `npm run build`(`479.60 kB`) · `npx cap sync android` · `gradlew.bat :app:testDebugUnitTest --rerun`(18/18) · `npm audit --omit=dev`(0건) 통과 | D4 기록 후 6단계 착수 |
+| 2026-12-20 | **D4 확정 및 문서 반영**: 단일 저장소 `v1.x`(LMS 전용) → `v2.0.0+`(한신대 종합 앱) 구분 전략 확정(A안), `HANDOFF.md`·`AGENTS.md`·`CLAUDE.md`·`docs/db-redesign.md` 갱신 | *(본 커밋)* | 문서 변경만 (코드 변경 없음) | **6단계(공용 장부) 계획 승인 후 착수** |

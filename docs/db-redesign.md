@@ -17,6 +17,7 @@
 | — | Gemini AI 완전 제외 | 외부 AI 호출·키·설정·UI를 없앤다(0단계에서 제거). DB에도 AI 요약용 `derived` 계층을 두지 않는다. 공지 3줄 요약·긴급 판정은 기기 안 규칙(`utils/noticeSummary.ts`, `isEmergencyNotice`)만 쓴다 |
 | — | 비-K2Web 7개 출처 백그라운드 유지 여부 | **확정**: `도서관(서울)`(`lib/academic`)만 백그라운드 확인에서 뺀다. 나머지 6개(`lib/notice`, `sw/notice`, `sw/program`, `job/board`, `job/posting`, `him`)는 백그라운드에서 계속 확인한다. 적용은 7단계, 그 전에는 `SchoolNoticeParser`·`SchoolNoticeChecker` 동작을 바꾸지 않는다 |
 | — | 백업 차단 | `allowBackup="false"` + `dataExtractionRules`로 Android 12+ 클라우드 백업·기기 간 이전에서 모든 영역(root·file·database·sharedpref, device_* 포함)을 뺀다. DB에는 학적·성적이 들어가므로 다른 기기로 옮기지 않는다 |
+| D4 | 프로젝트 버전·저장소 구분 (A안) | 단일 저장소를 유지하고 `v1.x`(LMS 전용, `legacy/v1-lms` 동결)와 `v2.0.0+`(한신대 종합 앱)로 구분한다. 기존 v1 덮어쓰기 업데이트·DB 이전 호환을 위해 `applicationId`(`kr.ac.hs.lmsnotifier`)와 `hs-lms.keystore`는 변경하지 않는다. 앱 표시명·버전(`2.0.0`)·`updateCheck.ts`(레포 리네임 시)는 8단계 릴리스에서 일괄 반영한다 |
 
 ## 1. 전체 구조
 
@@ -195,7 +196,7 @@ const rows = useLive(account, 'agenda:week', 'SELECT * FROM v_agenda WHERE due_a
 | **5** 학교·학사 데이터 | `rc_school_notice`·`rc_academic`·`rc_profile`(+ 앱 쪽 `lg_school_baseline`), 게스트 DB, 로그인 때 게스트 → 계정 import | K2Web fixture로 번호·제목·새 글 판단이 같음. 로그인 전 소식 보기 → 로그인 뒤 읽음 기준 유지 |
 | **6** 공용 장부 | `lg_seen`·`lg_sent_reminder`·`lg_school_baseline`·`lg_notification_log`, Java 워커·알람·위젯이 같은 DB(`rc_todo`·`v_agenda`·장부)를 직접 읽고 씀(WAL), `syncNativeReminders` 제거 | 앱과 워커가 `lg_notification_log`(`INSERT OR IGNORE`)로 같은 항목을 두 번 알리지 않음(에뮬레이터: 앱 종료 → 워커 실행 → 앱 실행). 구버전 DB에서 화면을 열기 전에 워커가 먼저 실행돼도 `LocalDbHelper`가 스키마를 올려 정상 동작 |
 | **7** 백그라운드 학교 새 글 | 사용자 결정(비-K2Web 7개 출처를 백그라운드에서 계속 확인할지)에 따라 `SchoolNoticeChecker`를 DB 장부로 옮기거나 범위 조정 | fixture로 TS/Java 일치. 결정한 출처만 워커가 요청함 |
-| **8** 정리 | `hs_lms_state` 덩어리 저장 제거(1회 이전 뒤 삭제), 쓰지 않는 코드·필드 삭제, 크기·속도 측정, 릴리스 | 이전 버전 설치본 위에 업데이트 설치 → 읽음·알림 기록 유지, 중복 알림 없음. 시작 시간·DB 크기 기록 |
+| **8** 정리 | `hs_lms_state` 덩어리 저장 제거(1회 이전 뒤 삭제), 쓰지 않는 코드·필드 삭제, 크기·속도 측정, **v2.0.0 종합 앱 전환**(D4: 버전 `2.0.0`·앱 표시명·레포 리네임 시 `updateCheck.ts` 일괄 반영, `applicationId`·키스토어 유지), 릴리스 | 이전 버전(`v1.x`) 설치본 위에 업데이트 설치 → 읽음·알림 기록 유지, 중복 알림 없음. 시작 시간·DB 크기 기록 |
 
 ## 3. 0단계에서 만든 것
 
