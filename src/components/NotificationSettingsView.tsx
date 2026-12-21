@@ -163,7 +163,7 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
                 <ToggleRow
                   key={s.id}
                   title={s.name}
-                  description={s.base ? undefined : myDeptIds.has(s.id) ? '내 학과' : undefined}
+                  description={s.backgroundCheck === false ? '앱을 열 때만 확인해요' : s.base ? undefined : myDeptIds.has(s.id) ? '내 학과' : undefined}
                   checked={on.has(s.id)}
                   onChange={v => onUpdate({ schoolBoardAlerts: toggleId(config.schoolBoardAlerts, s.id, v) })}
                   // 기본 5개는 알림만이라 푸시가 꺼지면 의미가 없음. 나머지는 받기도 겸해서 늘 고를 수 있음

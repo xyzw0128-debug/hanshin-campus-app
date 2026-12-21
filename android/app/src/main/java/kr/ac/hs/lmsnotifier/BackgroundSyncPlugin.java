@@ -167,6 +167,7 @@ public class BackgroundSyncPlugin extends Plugin {
                 .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
                 .putString(LedgerDb.PREF_LEGACY_SEEN_OWNER, "")
                 .apply();
+        SchoolNoticeChecker.clearPrefs(getContext(), true);
         DeadlineReminders.clear(getContext());
         DebugLog.log(getContext(), "plugin", "clearSession");
         call.resolve();

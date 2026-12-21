@@ -19,6 +19,7 @@ final class FakeLedgerStore implements LedgerDb.Store {
     final Map<String, List<Object>> notifications = new HashMap<>();
     final Map<String, Object> meta = new HashMap<>();
     final Map<String, Long> school = new HashMap<>();
+    final Map<String, Long> schoolLastSeen = new HashMap<>();
     /** false면 계정 파일이 없는 것처럼 동작 */
     boolean fileExists = true;
     int batches;
@@ -49,6 +50,17 @@ final class FakeLedgerStore implements LedgerDb.Store {
                     out.put(new JSONObject().put("source_id", e.getKey()).put("worker_notified_no", e.getValue()));
                 }
                 return out;
+            case LedgerDb.SQL_SCHOOL_BASELINE_ONE: {
+                String id = (String) p.get(0);
+                Long lastSeen = schoolLastSeen.get(id);
+                Long workerNo = school.get(id);
+                if (lastSeen != null || workerNo != null) {
+                    out.put(new JSONObject()
+                            .put("last_seen_no", lastSeen == null ? JSONObject.NULL : lastSeen)
+                            .put("worker_notified_no", workerNo == null ? JSONObject.NULL : workerNo));
+                }
+                return out;
+            }
             default:
                 throw new AssertionError("모르는 조회: " + sql);
         }

@@ -45,6 +45,8 @@ export interface SchoolSource {
   depts?: string[];
   /** 기본으로 보여 주는 출처 (처음부터 있던 홈페이지 공지 5개). 알림은 따로 켬 */
   base?: boolean;
+  /** 백그라운드 워커 확인 여부 (기본 true, false면 앱을 열 때만 확인 · D3) */
+  backgroundCheck?: boolean;
 }
 
 const k2 = (
@@ -103,7 +105,7 @@ export const SCHOOL_SOURCES: SchoolSource[] = [
 
   // 다른 학교 사이트
   { id: 'lib/notice', name: '도서관', group: 'outside', kind: 'hslib', page: 'default_notice' },
-  { id: 'lib/academic', name: '도서관(서울)', group: 'outside', kind: 'hslib', page: 'default_academicnotice' },
+  { id: 'lib/academic', name: '도서관(서울)', group: 'outside', kind: 'hslib', page: 'default_academicnotice', backgroundCheck: false },
   { id: 'sw/notice', name: 'SW중심대학사업단', group: 'outside', kind: 'swNotice' },
   { id: 'sw/program', name: 'SW사업단 프로그램', group: 'outside', kind: 'swProgram' },
   { id: 'job/board', name: '일자리센터 공지', group: 'outside', kind: 'jobBoard' },
@@ -139,6 +141,15 @@ export const sourceName = (id: string): string => sourceById(id)?.name || '학�
 export function followedSources(alerts: string[] | undefined): SchoolSource[] {
   const on = new Set(alerts || []);
   return SCHOOL_SOURCES.filter(s => s.base || on.has(s.id));
+}
+
+/** 백그라운드 워커가 확인할 수 있는 출처인지 (D3: 도서관(서울)만 제외, 나머지 비-K2Web 6개 포함 유지) */
+export const isBackgroundCheckable = (src: SchoolSource): boolean => src.backgroundCheck !== false;
+
+/** 백그라운드 워커에 넘길 학교 새 글 출처 (학생이 알림을 켠 것 중 백그라운드 지원 출처만) */
+export function backgroundCheckSources(alerts: string[] | undefined): SchoolSource[] {
+  const on = new Set(alerts || []);
+  return SCHOOL_SOURCES.filter(s => on.has(s.id) && isBackgroundCheckable(s));
 }
 
 /**

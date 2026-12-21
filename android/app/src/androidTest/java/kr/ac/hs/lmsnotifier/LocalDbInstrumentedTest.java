@@ -501,4 +501,54 @@ public class LocalDbInstrumentedTest {
             e.commit();
         }
     }
+
+    /** 7단계: 실제 SQLite에서 lg_school_baseline 기준 번호·첫 시딩·lg_notification_log 중복 차단을 검증 */
+    @Test
+    public void schoolBackgroundBaselineAndDedupe() throws Exception {
+        long now = System.currentTimeMillis();
+        // 앱이 '24' 게시판의 baseline_no=50, last_seen_no=100을 써 둔 상태
+        db.batch(A, list(stmt(
+                "INSERT INTO lg_school_baseline(source_id, baseline_no, last_seen_no, worker_notified_no, set_at) VALUES (?, ?, ?, NULL, ?)",
+                "24", 50L, 100L, now)));
+        LedgerDb.Store s = LedgerDb.store(ctx, A);
+        JSONArray sources = new JSONArray()
+                .put(new JSONObject().put("id", "24").put("name", "일반").put("kind", "k2"))
+                .put(new JSONObject().put("id", "lib/notice").put("name", "도서관").put("kind", "hslib"))
+                .put(new JSONObject().put("id", "lib/academic").put("name", "도서관(서울)").put("kind", "hslib"));
+
+        java.util.List<SchoolNoticeParser.Notice> sent = new java.util.ArrayList<>();
+        // 앱이 24:101을 이미 선점
+        assertTrue(LedgerDb.claimNotification(s, LedgerDb.schoolNoticeNotifKey("24", "101"), LedgerDb.ENTITY_SCHOOL_NOTICE, "app", now, "app"));
+
+        SchoolNoticeChecker.CheckSummary r = SchoolNoticeChecker.checkWithStore(
+                s, sources, true, now + 1, 60_000L, () -> now + 1,
+                src -> {
+                    String id = src.getString("id");
+                    if ("24".equals(id)) {
+                        return Arrays.asList(
+                                new SchoolNoticeParser.Notice("24", "102", "워커 알림"),
+                                new SchoolNoticeParser.Notice("24", "101", "앱 선점"));
+                    }
+                    return Arrays.asList(new SchoolNoticeParser.Notice("lib/notice", "4900", "시딩"));
+                },
+                (fresh, names) -> sent.addAll(fresh),
+                id -> true, null);
+
+        assertEquals(2, r.checkedSources);
+        assertEquals(1, r.seeded);
+        assertEquals(1, r.notifiedCount);
+        assertEquals("102", sent.get(0).no);
+
+        // '24': baseline_no=50, last_seen_no=100 보존 + worker_notified_no=102
+        JSONObject r24 = q(A, "SELECT baseline_no, last_seen_no, worker_notified_no FROM lg_school_baseline WHERE source_id = '24'").getJSONObject(0);
+        assertEquals(50L, r24.getLong("baseline_no"));
+        assertEquals(100L, r24.getLong("last_seen_no"));
+        assertEquals(102L, r24.getLong("worker_notified_no"));
+
+        // 'lib/notice': 첫 시딩이라 worker_notified_no만 4900, baseline_no·last_seen_no는 NULL
+        JSONObject rLib = q(A, "SELECT baseline_no, last_seen_no, worker_notified_no FROM lg_school_baseline WHERE source_id = 'lib/notice'").getJSONObject(0);
+        assertTrue(rLib.isNull("baseline_no"));
+        assertTrue(rLib.isNull("last_seen_no"));
+        assertEquals(4900L, rLib.getLong("worker_notified_no"));
+    }
 }

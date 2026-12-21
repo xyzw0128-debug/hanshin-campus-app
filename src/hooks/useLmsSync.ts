@@ -12,7 +12,7 @@ import {
   refreshReminders,
   saveLmsSession,
 } from '../services/backgroundSync';
-import { claimNewItems, loadSeen, recordSeen, type LedgerTarget } from '../services/ledgerStore';
+import { claimNewItems, claimSchoolNotices, loadSeen, loadWorkerSchoolNotified, recordSeen, type LedgerTarget } from '../services/ledgerStore';
 import { SEEN_KINDS } from '../db/repos/ledger';
 import { noticeReason } from '../utils/noticeReason';
 import { noticeSummaryLines } from '../utils/noticeSummary';
@@ -100,7 +100,7 @@ export function useLmsSync(
 
   /** 홈페이지 갱신 → 상태 저장, 학사·장학 새 글 알림. 학사일정이 바뀌면 App이 rc_event에 쓴 뒤 마감 알림을 다시 예약함 */
   const refreshHomepage = useCallback(
-    async (cfg: UserConfig, isCurrent?: () => boolean) => {
+    async (cfg: UserConfig, isCurrent?: () => boolean, ledger?: LedgerTarget) => {
       const prevHp = stateRef.current.homepage;
       const { data, newNotices, changed } = await syncHomepage(prevHp, new Date(), false, followedSources(cfg.schoolBoardAlerts));
       if (isCurrent && !isCurrent()) return;
@@ -111,13 +111,28 @@ export function useLmsSync(
       await saveAppState(next);
 
       // 학교 게시판 새 글: 학생이 소식 > 학교 공지에서 종을 켠 게시판만 (기본 모두 꺼짐)
-      // 앱이 꺼져 있던 사이 워커가 이미 알린 글(워커가 본 번호 이하)은 다시 알리지 않음
+      // 앱이 꺼져 있던 사이 워커가 이미 알린 글(lg_school_baseline.worker_notified_no 이하)은 다시 알리지 않고,
+      // 동시 실행 경합은 lg_notification_log 선점으로 원자적 차단
       const latestCfg = configRef.current || cfg;
       const alertBoards = new Set(latestCfg.schoolBoardAlerts || []);
-      const workerSeen = newNotices.length > 0 ? await getBackgroundSchoolSeen() : {};
+      let workerSeen: Record<string, number> = {};
+      if (newNotices.length > 0) {
+        // 네이티브에서는 getBackgroundSchoolSeen()이 레거시 1회 이관 + DB 조회를 한 번에 처리하므로 중복 조회하지 않음.
+        // 웹 개발 환경(또는 네이티브 호출 실패)에서만 TS DB 조회를 사용
+        if (Capacitor.isNativePlatform()) {
+          workerSeen = await getBackgroundSchoolSeen();
+        } else if (ledger) {
+          workerSeen = (await loadWorkerSchoolNotified(ledger)) || {};
+        }
+      }
       if (isCurrent && !isCurrent()) return;
-      const toAlert = newNotices.filter(n => alertBoards.has(n.boardId) && Number(n.artclNo) > (workerSeen[n.boardId] || 0));
-      if (latestCfg.pushNotificationsEnabled !== false && toAlert.length > 3) {
+      const candidates = newNotices.filter(n => alertBoards.has(n.boardId) && Number(n.artclNo) > (workerSeen[n.boardId] || 0));
+      if (latestCfg.pushNotificationsEnabled === false || candidates.length === 0) return;
+      const toAlert = ledger
+        ? await claimSchoolNotices(ledger, candidates, n => n.boardId, n => n.artclNo, 'app')
+        : candidates;
+      if (isCurrent && !isCurrent()) return;
+      if (toAlert.length > 3) {
         // 한꺼번에 많이 오면 한 번에 묶어 알림 → 학교 공지 목록
         NotificationService.sendLocalNotification(
           `🏫 학교 공지 새 글 ${toAlert.length}건`,
@@ -125,7 +140,7 @@ export function useLmsSync(
           `hp_bundle_${toAlert.map(n => n.artclNo).join('_')}`,
           { open: 'news:school' }
         );
-      } else if (latestCfg.pushNotificationsEnabled !== false) {
+      } else {
         for (const n of toAlert) {
           const board = sourceName(n.boardId);
           NotificationService.sendLocalNotification(
@@ -604,7 +619,7 @@ export function useLmsSync(
 
       // 홈페이지 학사일정·게시판 공지 (로그인 불필요, 기한이 지난 것만 요청). 실패해도 LMS 동기화와 무관
       // 소식 > 학교 공지·일정에서 새로고침했으면 홈페이지까지 받은 뒤 학교 쪽 완료 문구
-      refreshHomepage(latestCfg, isCurrentAccount)
+      refreshHomepage(latestCfg, isCurrentAccount, ledger)
         .then(() => isCurrentAccount() && !silent && options?.schoolView && showToast('학교 공지·일정 새로고침 완료!'))
         .catch(e => console.warn('Homepage sync failed', e));
 

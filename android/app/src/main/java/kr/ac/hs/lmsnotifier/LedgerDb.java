@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,11 +25,15 @@ final class LedgerDb {
     /** lg_seen.kind (ledger.ts SEEN_KINDS와 같음) */
     static final String KIND_TODO = "lms_todo";
     static final String KIND_NOTICE = "lms_notice";
+    /** 학교 공지 새 글 발송 장부 entity (ledger.ts ENTITY_SCHOOL_NOTICE와 같음) */
+    static final String ENTITY_SCHOOL_NOTICE = "school_notice";
 
     static final String SENT_BY_WORKER = "worker";
 
     /** 옛 워커 기록(SharedPreferences seen_item_ids)을 옮겼다는 meta 표시. 값 바꾸지 말 것 */
     static final String META_WORKER_SEEN_IMPORT = "lg_worker_seen_import_v1";
+    /** 옛 학교 공지 워커 알림 번호(school_notified)를 옮겼다는 meta 표시. 값 바꾸지 말 것 */
+    static final String META_WORKER_SCHOOL_IMPORT = "lg_worker_school_import_v1";
     /** 이 종류의 기준 목록을 한 번 기록했다는 meta 표시 (ledger.ts seededMetaKey와 같음). 없으면 첫 회차는 기록만 하고 알리지 않음 */
     static final String META_SEEDED_PREFIX = "lg_seeded_";
 
@@ -57,6 +62,8 @@ final class LedgerDb {
             "DELETE FROM meta WHERE key = ?";
     static final String SQL_SCHOOL_READ =
             "SELECT source_id, worker_notified_no FROM lg_school_baseline WHERE worker_notified_no IS NOT NULL";
+    static final String SQL_SCHOOL_BASELINE_ONE =
+            "SELECT last_seen_no, worker_notified_no FROM lg_school_baseline WHERE source_id = ?";
     static final String SQL_SCHOOL_INSERT =
             "INSERT OR IGNORE INTO lg_school_baseline (source_id, worker_notified_no, set_at) VALUES (?, ?, ?)";
     static final String SQL_SCHOOL_RAISE =
@@ -133,14 +140,20 @@ final class LedgerDb {
         SharedPreferences.Editor e = p.edit();
         if (account == null) {
             e.remove(PREF_ACTIVE_ACCOUNT);
-            // 로그아웃 뒤에는 옛 전역 seen_item_ids가 다른 계정이나 재로그인 계정에 재이관되지 않도록 영구 무효화
+            // 로그아웃 뒤에는 옛 전역 seen_item_ids·school_notified가 다른 계정이나 재로그인 계정에 재이관되지 않도록 영구 무효화
             e.putString(PREF_LEGACY_SEEN_OWNER, "");
+            e.remove(SchoolNoticeChecker.PREF_SOURCES)
+                    .remove(SchoolNoticeChecker.PREF_SEEN)
+                    .remove(SchoolNoticeChecker.PREF_NOTIFIED)
+                    .remove(SchoolNoticeChecker.PREF_APP_SEEN)
+                    .remove(SchoolNoticeChecker.PREF_RESEED_IDS)
+                    .remove(SchoolNoticeChecker.PREF_CHECKED_AT);
         } else {
             e.putString(PREF_ACTIVE_ACCOUNT, account);
             if (!p.contains(PREF_LEGACY_SEEN_OWNER)) {
                 e.putString(PREF_LEGACY_SEEN_OWNER, account);
             } else if (before != null && !account.equals(before)) {
-                // 계정 전환(A → B): 이전 계정의 워커 세션 쿠키·레거시 seen·시딩 표식을 모두 비워 교차 오염 차단
+                // 계정 전환(A → B): 이전 계정의 워커 세션 쿠키·레거시 seen·학교 공지 레거시 번호·시딩 표식을 모두 비워 교차 오염 차단
                 e.remove(BackgroundSyncWorker.PREF_SESSION_COOKIE)
                         .remove(BackgroundSyncWorker.PREF_SESSION_OK_AT)
                         .remove(BackgroundSyncWorker.PREF_SESSION_KICKED_AT)
@@ -148,6 +161,11 @@ final class LedgerDb {
                         .remove(BackgroundSyncWorker.PREF_SESSION_NET)
                         .remove(BackgroundSyncWorker.PREF_STOP_NOTIFIED)
                         .remove(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS)
+                        .remove(SchoolNoticeChecker.PREF_SEEN)
+                        .remove(SchoolNoticeChecker.PREF_NOTIFIED)
+                        .remove(SchoolNoticeChecker.PREF_APP_SEEN)
+                        .remove(SchoolNoticeChecker.PREF_RESEED_IDS)
+                        .remove(SchoolNoticeChecker.PREF_CHECKED_AT)
                         .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                         .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
                         .putString(PREF_LEGACY_SEEN_OWNER, "");
@@ -171,6 +189,11 @@ final class LedgerDb {
     /** 새 과제·강의·공지 알림 */
     static String newItemNotifKey(String kind, String itemId) {
         return "new:" + kind + ":" + itemId;
+    }
+
+    /** 학교 공지 새 글 알림 (ledger.ts schoolNoticeNotifKey와 같음) */
+    static String schoolNoticeNotifKey(String sourceId, String no) {
+        return "new:" + ENTITY_SCHOOL_NOTICE + ":" + sourceId + ":" + no;
     }
 
     private static final Pattern ID_TYPE = Pattern.compile("_(assignment|lecture|quiz|material|board|notice)_");
@@ -230,7 +253,7 @@ final class LedgerDb {
         return s.batch(new JSONArray().put(stmt(SQL_CLAIM_REMINDER, reminderKey, itemKey, dueAt, now))) == 1;
     }
 
-    // ---- lg_school_baseline 워커 열 (SchoolNoticeChecker 전환은 7단계) ----
+    // ---- lg_school_baseline 워커 열 (7단계) ----
 
     /** 출처 id → 워커가 알린 가장 큰 글 번호 */
     static JSONObject readWorkerSchoolNotified(Store s) throws JSONException {
@@ -243,11 +266,69 @@ final class LedgerDb {
         return out;
     }
 
+    /**
+     * 워커 기준 번호 = MAX(last_seen_no, worker_notified_no). 둘 다 없거나 0 이하면 0 (첫 기준 설정 대상).
+     * SQLite 스칼라 MAX(x, NULL)은 NULL이 되므로 Java에서 직접 비교한다.
+     */
+    static long readEffectiveSchoolBaseline(Store s, String sourceId) throws JSONException {
+        JSONArray rows = s.query(SQL_SCHOOL_BASELINE_ONE, params(sourceId));
+        if (rows.length() == 0) return 0L;
+        JSONObject r = rows.getJSONObject(0);
+        long lastSeen = r.isNull("last_seen_no") ? 0L : r.optLong("last_seen_no", 0L);
+        long workerNotified = r.isNull("worker_notified_no") ? 0L : r.optLong("worker_notified_no", 0L);
+        return Math.max(Math.max(lastSeen, 0L), Math.max(workerNotified, 0L));
+    }
+
     /** 커질 때만 바꾼다. 앱이 쓰는 baseline_no·last_seen_no는 건드리지 않음 */
     static void writeWorkerSchoolNotified(Store s, String sourceId, long no, long now) throws JSONException {
+        if (sourceId == null || sourceId.isEmpty() || no <= 0) return;
         s.batch(new JSONArray()
                 .put(stmt(SQL_SCHOOL_INSERT, sourceId, no, now))
                 .put(stmt(SQL_SCHOOL_RAISE, no, now, sourceId, no)));
+    }
+
+    /**
+     * v1.x → v2 업데이트 시 옛 학교 공지 워커 알림 번호(PREF_NOTIFIED)만 lg_school_baseline.worker_notified_no로 1회 이전.
+     * PREF_SEEN은 앱이 넘긴 번호가 섞여 있어 옮기지 않는다(앱 자기 알림 차단 방지).
+     */
+    static void importLegacySchoolOnce(Context context, String account) throws JSONException {
+        if (!LocalDbHelper.get(context).exists(account)) return;
+        SharedPreferences p = prefs(context);
+        String owner = p.getString(PREF_LEGACY_SEEN_OWNER, "");
+        boolean mine = !owner.isEmpty() && account.equals(owner);
+        Map<String, Long> map = null;
+        if (mine) {
+            JSONObject notified = SchoolNoticeChecker.readMap(p, SchoolNoticeChecker.PREF_NOTIFIED);
+            map = new java.util.HashMap<>();
+            java.util.Iterator<String> it = notified.keys();
+            while (it.hasNext()) {
+                String id = it.next();
+                long v = notified.optLong(id, 0L);
+                if (v > 0) map.put(id, v);
+            }
+        }
+        int n = importLegacySchool(store(context, account), map, System.currentTimeMillis());
+        if (n >= 0) DebugLog.log(context, "db", "legacy school notified imported: " + n);
+    }
+
+    /** 옮긴 출처 수, 이미 옮겼으면 -1 */
+    static int importLegacySchool(Store s, Map<String, Long> legacyNotified, long now) throws JSONException {
+        if (s.query(SQL_META_GET, params(META_WORKER_SCHOOL_IMPORT)).length() > 0) return -1;
+        List<JSONObject> st = new ArrayList<>();
+        int n = 0;
+        if (legacyNotified != null) {
+            for (Map.Entry<String, Long> e : legacyNotified.entrySet()) {
+                String id = e.getKey();
+                Long no = e.getValue();
+                if (id == null || id.isEmpty() || no == null || no <= 0) continue;
+                st.add(stmt(SQL_SCHOOL_INSERT, id, no, now));
+                st.add(stmt(SQL_SCHOOL_RAISE, no, now, id, no));
+                n++;
+            }
+        }
+        st.add(stmt(SQL_META_PUT, META_WORKER_SCHOOL_IMPORT, String.valueOf(now)));
+        s.batch(new JSONArray(st));
+        return n;
     }
 
     // ---- 옛 워커 기록 1회 이전 ----

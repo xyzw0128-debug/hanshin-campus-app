@@ -1,5 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
-import type { SchoolSource } from '../data/schoolSources';
+import { isBackgroundCheckable, type SchoolSource } from '../data/schoolSources';
 
 export interface BackgroundSyncStatus {
   lastSyncTime: string;
@@ -264,14 +264,15 @@ export async function syncNotificationPrefs(cfg: {
 }
 
 /**
- * 학교 새 글 알림을 켠 출처와 앱이 본 글 번호를 워커에 전달 (앱이 꺼져 있을 때 워커가 이어서 확인).
- * 끈 출처는 워커 기록도 지워진다. lastSeen은 워커 쪽과 큰 값을 쓰므로 낮은 값을 넘겨도 다시 알리지 않음
+ * 학교 새 글 알림을 켠 출처(D3: 도서관(서울) 제외)와 앱이 본 글 번호를 워커에 전달.
+ * 꺼져 있던 출처를 앱 기준 번호 없이 다시 켜면 워커가 재시딩 대상으로 표시해 옛 글 알림 폭탄을 막는다.
  */
 export async function syncSchoolAlerts(sources: SchoolSource[], lastSeen: Record<string, number> | undefined): Promise<void> {
-  const ids = new Set(sources.map(s => s.id));
+  const allowed = sources.filter(isBackgroundCheckable);
+  const ids = new Set(allowed.map(s => s.id));
   try {
     await BackgroundSyncPlugin.setSchoolAlerts({
-      sources: sources.map(({ id, name, kind, site, bbs, page }) => ({ id, name, kind, site, bbs, page })),
+      sources: allowed.map(({ id, name, kind, site, bbs, page }) => ({ id, name, kind, site, bbs, page })),
       lastSeen: Object.fromEntries(Object.entries(lastSeen || {}).filter(([k, v]) => ids.has(k) && v > 0)),
     });
   } catch (e) {

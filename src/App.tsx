@@ -13,7 +13,7 @@ import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
 import { useLmsSync, refreshDeadlineReminders } from './hooks/useLmsSync';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
-import { deptSourcesToEnable, followedSources, SCHOOL_SOURCES } from './data/schoolSources';
+import { backgroundCheckSources, deptSourcesToEnable, followedSources } from './data/schoolSources';
 
 /** 기록에서 고른 출처 id만 */
 const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
@@ -1183,13 +1183,14 @@ export const App: React.FC = () => {
     };
   }, [followKey, hasConfig, noticesFetchedAt]);
 
-  // 앱이 꺼져 있을 때도 알리도록 워커에 알림 켠 출처와 본 글 번호를 넘김 (설정이 바뀌거나 새 글 기준이 오를 때)
+  // 앱이 꺼져 있을 때도 알리도록 워커에 알림 켠 출처(D3: 도서관(서울) 제외)와 본 글 번호를 넘김
+  // 로그인 계정 키를 의존성에 넣어 로그아웃→재로그인·계정전환 뒤에도 출처 목록을 다시 넘긴다
   const lastSeenKey = JSON.stringify(state.homepage?.lastSeenArtclNo || {});
+  const schoolAlertAccountKey = config?.userId && config?.userPw ? normalizeUserId(config.userId) : '';
   useEffect(() => {
-    if (!hasConfig) return;
-    const on = new Set(configRef.current?.schoolBoardAlerts || []);
-    syncSchoolAlerts(SCHOOL_SOURCES.filter(s => on.has(s.id)), stateRef.current.homepage?.lastSeenArtclNo);
-  }, [followKey, hasConfig, lastSeenKey]);
+    if (!hasConfig || !schoolAlertAccountKey) return;
+    syncSchoolAlerts(backgroundCheckSources(configRef.current?.schoolBoardAlerts), stateRef.current.homepage?.lastSeenArtclNo);
+  }, [followKey, hasConfig, lastSeenKey, schoolAlertAccountKey]);
 
   const changeAccount = async (userId: string, userPw: string): Promise<boolean> => {
     if (!configRef.current) return false;

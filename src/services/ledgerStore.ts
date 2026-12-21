@@ -6,12 +6,15 @@ import { getLocalDb } from '../db';
 import { GUEST_SCOPE, type AccountScope, type LocalDbClient } from '../db/types';
 import { enqueueAccountTask } from '../db/cacheTx';
 import {
+  ENTITY_SCHOOL_NOTICE,
   claimNotification,
   getSeenKeys,
   importLegacyLedger,
   markSeen,
   newItemNotifKey,
   pruneLedger,
+  readAllWorkerNotifiedNos,
+  schoolNoticeNotifKey,
   type LegacyLedger,
   type SeenKind,
 } from '../db/repos/ledger';
@@ -84,4 +87,34 @@ export async function claimNewItems<T>(t: LedgerTarget, kind: SeenKind, items: T
 /** 본 것으로 기록. seeded: 온전한 기준 목록이면 true (워커가 다음부터 새 항목을 알림) */
 export async function recordSeen(t: LedgerTarget, kind: SeenKind, keys: string[], seeded = false): Promise<boolean> {
   return (await run(t, (db, account, now) => markSeen(db, account, kind, keys, now, seeded))).ok;
+}
+
+/** 워커가 이미 알린 학교 공지 출처별 최대 글 번호 맵. DB를 못 쓰면 null */
+export async function loadWorkerSchoolNotified(t: LedgerTarget): Promise<Record<string, number> | null> {
+  const r = await run(t, (db, account) => readAllWorkerNotifiedNos(db, account));
+  return r.ok ? r.value : null;
+}
+
+/**
+ * 학교 새 글 알림 선점: 지금 보내도 되는 글만 돌려준다 (워커가 먼저 알린 글은 빠짐).
+ * DB를 못 쓰면 모두 돌려주고, 로그아웃·계정 전환 뒤면 빈 목록.
+ */
+export async function claimSchoolNotices<T>(
+  t: LedgerTarget,
+  items: T[],
+  sourceOf: (item: T) => string,
+  noOf: (item: T) => string,
+  channel: string
+): Promise<T[]> {
+  if (!items.length) return [];
+  const r = await run(t, async (db, account, now) => {
+    const mine: T[] = [];
+    for (const item of items) {
+      const key = schoolNoticeNotifKey(sourceOf(item), noOf(item));
+      if (await claimNotification(db, account, key, ENTITY_SCHOOL_NOTICE, channel, now)) mine.push(item);
+    }
+    return mine;
+  });
+  if (r.ok) return r.value;
+  return (r as { reason: string }).reason === 'not_current' ? [] : items;
 }

@@ -36,9 +36,17 @@ export function reminderKey(srcKind: string, srcId: string, slot: string, dueAt:
   return `${srcKind}:${srcId}:${slot}:${dueAt}`;
 }
 
+/** 학교 공지 새 글 발송 장부 entity (LedgerDb.java ENTITY_SCHOOL_NOTICE와 같음) */
+export const ENTITY_SCHOOL_NOTICE = 'school_notice';
+
 /** 새 항목(과제·공지·비교과) 알림의 notif_key */
 export function newItemNotifKey(kind: SeenKind, itemKey: string): string {
   return `new:${kind}:${itemKey}`;
+}
+
+/** 학교 공지 새 글 알림의 notif_key (LedgerDb.java schoolNoticeNotifKey와 같음) */
+export function schoolNoticeNotifKey(sourceId: string, no: string): string {
+  return `new:${ENTITY_SCHOOL_NOTICE}:${sourceId}:${no}`;
 }
 
 /** 종류가 섞인 옛 기록(seenItemKeys)의 id → kind. LedgerDb.java seenKindOfLegacyId와 같은 규칙 */
@@ -137,7 +145,7 @@ export async function pruneLedger(db: LocalDbClient, account: AccountScope, now:
   return r.changes;
 }
 
-// ---------- lg_school_baseline 워커 열 (SchoolNoticeChecker 전환은 7단계) ----------
+// ---------- lg_school_baseline 워커 열 (7단계) ----------
 
 export async function readWorkerNotifiedNo(db: LocalDbClient, account: AccountScope, sourceId: string): Promise<number | null> {
   const rows = await db.query<{ worker_notified_no: number | null }>(
@@ -146,6 +154,20 @@ export async function readWorkerNotifiedNo(db: LocalDbClient, account: AccountSc
     [sourceId]
   );
   return rows[0]?.worker_notified_no ?? null;
+}
+
+/** 워커가 알린 출처별 최대 글 번호 맵 (LedgerDb.SQL_SCHOOL_READ와 같은 조회) */
+export async function readAllWorkerNotifiedNos(db: LocalDbClient, account: AccountScope): Promise<Record<string, number>> {
+  const rows = await db.query<{ source_id: string; worker_notified_no: number }>(
+    account,
+    'SELECT source_id, worker_notified_no FROM lg_school_baseline WHERE worker_notified_no IS NOT NULL'
+  );
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    const n = Number(r.worker_notified_no);
+    if (r.source_id && Number.isFinite(n) && n > 0) out[r.source_id] = n;
+  }
+  return out;
 }
 
 /** 커질 때만 바꾼다. 앱이 쓰는 baseline_no·last_seen_no는 건드리지 않는다 */

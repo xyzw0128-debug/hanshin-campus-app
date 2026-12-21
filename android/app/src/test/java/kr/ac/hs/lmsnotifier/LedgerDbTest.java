@@ -6,8 +6,10 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import kr.ac.hs.lmsnotifier.TodoListParser.TodoItem;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -22,6 +24,8 @@ public class LedgerDbTest {
         // tests/test_ledger.mjs '키 모양'과 같은 기대값
         assertEquals("todo:C1_assignment_1:d1:1900000000000", LedgerDb.reminderKey("todo", "C1_assignment_1", "d1", NOW));
         assertEquals("new:lms_todo:C1_assignment_1", LedgerDb.newItemNotifKey(LedgerDb.KIND_TODO, "C1_assignment_1"));
+        assertEquals("new:school_notice:24:338901", LedgerDb.schoolNoticeNotifKey("24", "338901"));
+        assertEquals("new:school_notice:sw/notice:330", LedgerDb.schoolNoticeNotifKey("sw/notice", "330"));
         assertEquals("lms_todo", LedgerDb.seenKindOfLegacyId("C1_assignment_1"));
         assertEquals("lms_todo", LedgerDb.seenKindOfLegacyId("C1_lecture_1"));
         assertEquals("lms_todo", LedgerDb.seenKindOfLegacyId("C1_quiz_1"));
@@ -96,6 +100,34 @@ public class LedgerDbTest {
         assertEquals(10, LedgerDb.readWorkerSchoolNotified(s).getLong("s1"));
         LedgerDb.writeWorkerSchoolNotified(s, "s1", 12, NOW);
         assertEquals(12, LedgerDb.readWorkerSchoolNotified(s).getLong("s1"));
+    }
+
+    @Test
+    public void schoolEffectiveBaselineAndLegacyImport() throws Exception {
+        FakeLedgerStore s = new FakeLedgerStore();
+        assertEquals(0L, LedgerDb.readEffectiveSchoolBaseline(s, "24"));
+        s.schoolLastSeen.put("24", 100L);
+        assertEquals(100L, LedgerDb.readEffectiveSchoolBaseline(s, "24"));
+        LedgerDb.writeWorkerSchoolNotified(s, "24", 105L, NOW);
+        assertEquals(105L, LedgerDb.readEffectiveSchoolBaseline(s, "24"));
+        s.schoolLastSeen.put("24", 120L);
+        assertEquals(120L, LedgerDb.readEffectiveSchoolBaseline(s, "24"));
+        LedgerDb.writeWorkerSchoolNotified(s, "him", 50L, NOW);
+        assertEquals(50L, LedgerDb.readEffectiveSchoolBaseline(s, "him"));
+
+        FakeLedgerStore s2 = new FakeLedgerStore();
+        LedgerDb.writeWorkerSchoolNotified(s2, "24", 200L, NOW);
+        Map<String, Long> legacy = new HashMap<>();
+        legacy.put("24", 150L);
+        legacy.put("sw/notice", 330L);
+        legacy.put("zero", 0L);
+        legacy.put("", 99L);
+        assertEquals(2, LedgerDb.importLegacySchool(s2, legacy, NOW));
+        assertEquals("표시와 데이터가 batch 하나(기존 쓰기 1 + 이전 1)", 2, s2.batches);
+        assertEquals(200L, LedgerDb.readWorkerSchoolNotified(s2).getLong("24"));
+        assertEquals(330L, LedgerDb.readWorkerSchoolNotified(s2).getLong("sw/notice"));
+        assertEquals("이미 옮겼으면 -1", -1, LedgerDb.importLegacySchool(s2, Collections.singletonMap("him", 999L), NOW));
+        assertFalse(LedgerDb.readWorkerSchoolNotified(s2).has("him"));
     }
 
     private static JSONArray params(JSONArray st, int i) throws Exception {
