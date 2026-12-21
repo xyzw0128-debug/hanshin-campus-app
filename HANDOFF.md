@@ -9,20 +9,23 @@
 ## 1. 현재 위치
 
 - **브랜치**: `feature/db-redesign` (베이스: `origin/claude/progress-md-9c-c33787` `00022b6`, 원격 `origin` 비공개 저장소)
-- **최근 커밋**: `f97b7a7` (`DB 재설계 6단계: 공용 장부·네이티브 v_agenda 직접 조회·교차 리뷰 반영`) ← `d38db19` (`D4 A안 확정`) ← `1b19df7` (`Windows 세팅 후속 수정`)
-- **워킹트리 상태**: 깨끗함 (6단계 커밋·문서 트리 재편·원격 푸시 완료).
-- **다음 할 일**: **7단계(백그라운드 학교 새 글: D3 적용 + `SchoolNoticeChecker` → `lg_school_baseline` 이전)** 계획 수립 → 승인 후 구현.
+- **최근 커밋**: `8a26dda` (`DB 재설계 7단계: 백그라운드 학교 새 글·D3·lg_school_baseline·Opus 교차 리뷰 반영`) ← `2dba616` (`문서 트리 재편`) ← `f97b7a7` (`DB 재설계 6단계`)
+- **워킹트리 상태**: 깨끗함 (7단계 코드·문서 커밋 및 원격 푸시 완료).
+- **다음 할 일**: **8단계(정리 · `hs_lms_state` 제거 · `v2.0.0` 종합 앱 전환)** 계획 수립 → 승인 후 구현.
 
 ---
 
 ## 2. 역할 분담 · 문서 트리
 
-- **지휘 · 1차 리뷰 · 작은 수정**: Neon (`gemini-4-neon`) / **구현**: Claude Opus 5.5 (`claudeAgent`) / **고위험 단계 교차 리뷰**: Gemini Carbon (`antigravity`)
+- **역할 분담 (크기·위험도별 3단계, `작성자 ≠ 리뷰어` Cross-family 원칙)**:
+  - **소형 작업**(1~3파일, 단순 수정): Neon 단독 구현 + 검증
+  - **중형 작업**(5~10파일, 스키마 변경 없음 — 예: 7단계): Neon 구현 → Opus (`claudeAgent`) 독립 교차 리뷰 → Neon 반영·검증
+  - **대형 · 고위험 작업**(이관·삭제·대규모 전환 — 예: 8단계): Neon 설계·명세 → Opus 구현 → Neon 1차 리뷰 → Carbon (`antigravity`) 독립 교차 리뷰
 - **커밋 · 푸시**: 사용자 확인 후 대상 파일 경로 명시 스테이징(`git add -- <paths>`).
 - **문서 트리** (내용 손실 없이 선택 열람):
   - [`docs/db-redesign.md`](docs/db-redesign.md) — 경량 목차(절 번호 → 파일 매핑)
   - [`docs/db-redesign/architecture.md`](docs/db-redesign/architecture.md) — 1절 아키텍처·규칙 / [`roadmap.md`](docs/db-redesign/roadmap.md) — 2절 로드맵
-  - `docs/db-redesign/phases/` — `00-01` ~ `06-shared-ledger.md` 단계별 원문 상세 / [`history.md`](docs/db-redesign/history.md) — 과거 전체 이력
+  - `docs/db-redesign/phases/` — `00-01` ~ `07-school-background.md` 단계별 원문 상세 / [`history.md`](docs/db-redesign/history.md) — 과거 전체 이력
 
 ---
 
@@ -51,8 +54,8 @@
 | **4** 일정 물질화 | `[x]` | `rc_event` 물질화 + `v_agenda`, `useLive`(64 LRU) 오늘·일정 화면 DB 전환 | `6239898` | `test_events_agenda` 9건 + `test_use_live` 10건 |
 | **5** 학교·학사 | `[x]` | `rc_school_notice`·`lg_school_baseline`(앱 열)·`rc_academic`·`rc_profile`, 게스트→계정 import | `8247e09` | `test_school_academic` 10건, 1~4단계 재검증 H1·Neon 리뷰 반영 |
 | **6** 공용 장부 | `[x]` | `lg_seen`·`lg_sent_reminder`·`lg_notification_log`·`lg_school_baseline`(워커 헬퍼, A안), Java 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드 | `f97b7a7` | Opus 구현 + Neon 1차 + Carbon 독립 교차 리뷰(C0·H3·M4·L4·N2) 전부 반영·검증 완료(`test_ledger` 27건, JUnit 30/30, `build`·`cap sync` 통과) |
-| **7** 백그라운드 학교 | `[ ]` | D3 적용(`lib/academic` 제외, 비-K2Web 6개 유지), `SchoolNoticeChecker` → `lg_school_baseline` 이전 | — | 워커 기준 번호 `MAX(last_seen_no, worker_notified_no)`, 첫 기준 설정 시 `worker_notified_no`에만 기록 |
-| **8** 정리 · v2.0.0 | `[ ]` | `hs_lms_state` 제거(1회 이전 뒤 삭제), 미사용 코드·SDK 분기 정리, 크기·속도 측정, **v2.0.0 종합 앱 전환**(D4) | — | v1→v2 업데이트 시 읽음·알림 이력 유지 및 중복 알림 0건, 워커가 쓴 `rc_todo` 정규 열 읽기, `applicationId`·키스토어 고정, `legacy/v1-lms` 보존 |
+| **7** 백그라운드 학교 | `[x]` | D3 적용(`lib/academic` 제외, 비-K2Web 6개 유지), `SchoolNoticeChecker` → `lg_school_baseline` + `lg_notification_log` 이전 | `8a26dda` | Neon 구현 + Opus 독립 교차 리뷰(C0·H0·M1·L5·N4) 반영 완료(M1 재시딩·L1 `appSeen` 폴백·L3 선점 예외 발송·L4/L5 레거시 가드·N1·N4). `test_school_background` 6건, JUnit 40/40 통과 |
+| **8** 정리 · v2.0.0 | `[ ]` | `hs_lms_state` 제거(1회 이전 뒤 삭제), 미사용 코드·SDK 분기 정리, 크기·속도 측정, **v2.0.0 종합 앱 전환**(D4) | — | v1→v2 업데이트 시 읽음·알림 이력 유지 및 중복 알림 0건, 워커가 쓴 `rc_todo` 정규 열 읽기, 알림 채널 문구 D4 정비(N2), `applicationId`·키스토어 고정, `legacy/v1-lms` 보존 |
 
 ---
 
@@ -66,7 +69,7 @@
   - 계측 테스트는 클래스 지정 필수: `-Pandroid.testInstrumentationRunnerArguments.class=kr.ac.hs.lmsnotifier.LocalDbInstrumentedTest`.
 - **미검증 잔여 항목 (에뮬레이터/기기)**:
   - API 26(Android 8.0) 실기기/에뮬레이터 · 실제 `adb backup`/D2D 이전 제외 동작
-  - 에뮬레이터 실흐름: 2~5단계(LMS 동기화·업데이트 import/계정 전환·`useLive` 화면·게스트→로그인) + **6단계(`LocalDbInstrumentedTest` 신규 4건, 앱 종료→워커→앱 중복 알림 0건, 알람 발화·재부팅 재예약·위젯, 로그아웃 뒤 파일/알람 0건)**
+  - 에뮬레이터 실흐름: 2~5단계(LMS 동기화·업데이트 import/계정 전환·`useLive` 화면·게스트→로그인) + **6단계(`LocalDbInstrumentedTest` 4건, 앱 종료→워커→앱 중복 알림 0건, 알람 발화·재부팅 재예약·위젯, 로그아웃 뒤 파일/알람 0건)** + **7단계(`schoolBackgroundBaselineAndDedupe`, 껐다 켠 출처 재시딩·학교 새 글 백그라운드→앱 중복 알림 0건)**
 
 ---
 
@@ -78,3 +81,4 @@
 | 2026-12-20 | **Windows 세팅 후속 수정 3건**: hook 경로/`..`/node 폴백·차단, `test_hsctis_nexacro` `fileURLToPath`/UTF-8/CRLF, `npm audit fix` 5건 해결 | `1b19df7` | hook 24/24 · `tsc` · `test`(11스크립트) · `build` · `cap sync` · `testDebugUnitTest`(18/18) · `audit --omit=dev`(0건) | D4 반영 및 6단계 |
 | 2026-12-20 | **D4 확정**: 단일 저장소 `v1.x`(LMS) → `v2.0.0+`(종합 앱) A안 문서 반영 | `d38db19` | 문서 변경만 | 6단계 구현 착수 |
 | 2026-12-20 | **6단계 완료 + Carbon 교차 리뷰 보완 + 문서 트리 재편**: 공용 장부(`lg_*`), 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드, Carbon 리뷰(C0·H3·M4·L4·N2) 전부 수정, `docs/db-redesign/` 트리 분리(정보 손실 0%) | `f97b7a7` | `tsc` · `npm test`(12스크립트, `test_ledger` 27건) · `npm run build`(`dist/` 격리 확인) · `cap sync android` · `testDebugUnitTest --rerun`(30/30) 전수 통과 | **7단계(백그라운드 학교 새 글) 계획 수립** |
+| 2026-12-21 | **7단계 완료 + Opus 독립 교차 리뷰 보완**: D3(`lib/academic` 백그라운드 제외, 비-K2Web 6개 유지), `SchoolNoticeChecker` → `lg_school_baseline` + `lg_notification_log` 이전, Opus 리뷰(C0·H0·M1·L5·N4) 반영(M1 재시딩·L1 `appSeen` 폴백·L3 선점 예외·L4/L5 레거시 가드·N1·N4), `07-school-background.md` 작성 | `8a26dda` | `npm run build`(`487.15 kB`, `dist/` 격리) · `npm test`(13스크립트, `test_school_background` 6건) · `cap sync android` · `testDebugUnitTest --rerun`(40/40) · `compileDebugAndroidTestJavaWithJavac` 전수 통과 | **8단계(정리 · `v2.0.0` 전환) 계획 수립** |
