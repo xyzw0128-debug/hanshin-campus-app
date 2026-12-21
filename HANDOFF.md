@@ -23,7 +23,8 @@
   - **대형 · 고위험 작업**(이관·삭제·대규모 전환 — 예: 8단계): Neon 설계·명세 → Opus 구현 → Neon 1차 리뷰 → Carbon (`antigravity`) 독립 교차 리뷰
 - **커밋 · 푸시**: 사용자 확인 후 대상 파일 경로 명시 스테이징(`git add -- <paths>`).
 - **문서 트리** (내용 손실 없이 선택 열람):
-  - [`docs/db-redesign.md`](docs/db-redesign.md) — 경량 목차(절 번호 → 파일 매핑)
+  - [`docs/README.md`](docs/README.md) — 현행 한신대 종합 앱(`v2.0+`) 문서 vs 구 `v1.x` 아카이브(`docs/legacy-v1-lms/`) 전체 지도
+  - [`docs/db-redesign.md`](docs/db-redesign.md) — DB 재설계 경량 목차(절 번호 → 파일 매핑)
   - [`docs/db-redesign/architecture.md`](docs/db-redesign/architecture.md) — 1절 아키텍처·규칙 / [`roadmap.md`](docs/db-redesign/roadmap.md) — 2절 로드맵
   - `docs/db-redesign/phases/` — `00-01` ~ `07-school-background.md` 단계별 원문 상세 / [`history.md`](docs/db-redesign/history.md) — 과거 전체 이력
 

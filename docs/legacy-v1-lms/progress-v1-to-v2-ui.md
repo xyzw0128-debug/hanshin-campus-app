@@ -1,3 +1,5 @@
+> **보관 문서 (`legacy-v1-lms`)**: 구 루트 `PROGRESS.md`에서 옮긴 이전 9단계 UI 개편 완료 기록입니다. 현재 한신대 종합 앱(`v2.0.0+`) 진행 상황은 [`HANDOFF.md`](../../HANDOFF.md)와 [`docs/README.md`](../README.md)를 참고하세요.
+
 # 새 디자인 9단계 진행 상황
 
 브랜치 `feature/new-design` (워크트리 `.claude/worktrees/incomplete-features-review-8c3e7f`, push 안 함).
