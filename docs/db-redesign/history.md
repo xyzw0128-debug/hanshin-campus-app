@@ -17,3 +17,4 @@
 | 2026-12-18 | **1~4단계 독립 재검증(Opus 위임 워커) 반영**: H1/M1/L1 `App.tsx` `captureAuth` 수정, N2·N3 문서 정정, L2·L3·N1 기록 | *(워킹트리)* | `npm run build`(`479.36 kB`) · `npm test`(11개 스크립트) · `testDebugUnitTest`(18/18) 통과 | 5단계 리뷰 → 커밋 |
 | 2026-12-18 | **5단계 Neon 코드 리뷰·수정·직접 검증 완료** (C0·H0·M1·L5·N3 전부 반영: import 게스트 읽기 `runSync` 내 단일 batch, 빈 번호 목록 가드, `guestImportKeyRef` 소비, 요청 직전 `captureAuth`, 학사 카운터, 테스트 1건 추가) | *(워킹트리)* | `npm run build`(`479.60 kB`) · `npm test`(11개 스크립트, `test_school_academic` 10/10 3연속) · `testDebugUnitTest --rerun`(18/18) 통과 | 5단계 커밋 |
 | 2026-12-18 | **5단계 커밋 완료** | `8247e09`, `26f8c0d`, `cc002a8` | 위 검증 결과 기준 커밋 및 `origin/feature/db-redesign` 푸시 | 6단계(공용 장부) 계획 수립 → 착수 |
+| 2026-12-18 | **5단계 요약**: 학교 공지·학사 그림자 쓰기, 게스트→계정 import, 재검증 H1·Neon 리뷰 반영 | `8247e09`, `cc002a8` | `build`(`479.60 kB`) · `test`(11스크립트, `test_school_academic` 10×3) · `testDebugUnitTest`(18/18) | 6단계 계획 |

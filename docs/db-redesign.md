@@ -7,7 +7,7 @@
 
 - **새 세션 기본**: [`HANDOFF.md`](../HANDOFF.md) → 필요 시 [`architecture.md`](db-redesign/architecture.md)
 - **7단계(백그라운드 학교 새 글) 참고 시**: [`architecture.md`](db-redesign/architecture.md) + [`05-school-academic.md`](db-redesign/phases/05-school-academic.md) + [`06-shared-ledger.md`](db-redesign/phases/06-shared-ledger.md) + [`07-school-background.md`](db-redesign/phases/07-school-background.md)
-- **8단계(정리 · v2.0.0 전환) 작업 시**: [`roadmap.md`](db-redesign/roadmap.md) + [`03-user-state.md`](db-redesign/phases/03-user-state.md) + [`06-shared-ledger.md`](db-redesign/phases/06-shared-ledger.md) + [`07-school-background.md`](db-redesign/phases/07-school-background.md)
+- **8단계(정리 · v2.0.0 전환) 참고 시**: [`roadmap.md`](db-redesign/roadmap.md) + [`03-user-state.md`](db-redesign/phases/03-user-state.md) + [`06-shared-ledger.md`](db-redesign/phases/06-shared-ledger.md) + [`07-school-background.md`](db-redesign/phases/07-school-background.md) + [`08-cleanup-v2.md`](db-redesign/phases/08-cleanup-v2.md)
 
 ## 문서 트리 (기존 절 번호 매핑)
 
@@ -24,4 +24,5 @@
 | **8절** (5단계) | [`docs/db-redesign/phases/05-school-academic.md`](db-redesign/phases/05-school-academic.md) | `rc_school_notice`·`lg_school_baseline`(앱 열)·`rc_academic`·`rc_profile`, 게스트→계정 import, 1~4단계 재검증 |
 | **9절** (6단계) | [`docs/db-redesign/phases/06-shared-ledger.md`](db-redesign/phases/06-shared-ledger.md) | 공용 장부(`lg_*`), Java 워커·알람·위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드, Carbon 교차 리뷰 보완 |
 | **10절** (7단계) | [`docs/db-redesign/phases/07-school-background.md`](db-redesign/phases/07-school-background.md) | D3(`lib/academic` 백그라운드 제외, 비-K2Web 6개 유지), `SchoolNoticeChecker` → `lg_school_baseline` + `lg_notification_log` 이전, Opus 독립 교차 리뷰 보완(M1·L1·L3·L4·L5·N1·N4) |
+| **11절** (8단계) | [`docs/db-redesign/phases/08-cleanup-v2.md`](db-redesign/phases/08-cleanup-v2.md) | `hs_lms_state` 제거·1회 무손실 이관, DB 정본 로드(`appStateDb`), 워커 `rc_todo` 정규 열 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0` `한신대 앱`·`hanshin-campus-app` 전환, Neon+Carbon 교차 리뷰 보완, 시작 속도·DB 크기 실측 |
 | 세션 이력 | [`docs/db-redesign/history.md`](db-redesign/history.md) | 0~5단계 세션별 업데이트·리뷰 전체 로그 |
