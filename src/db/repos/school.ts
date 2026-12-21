@@ -1,11 +1,12 @@
 // 학교 공지(홈페이지 게시판) 원격 캐시 rc_school_notice + 출처별 기준 번호 lg_school_baseline (5단계, docs/db-redesign.md 8절)
-// 화면은 아직 AppStateData.homepage를 읽는다. 여기서는 같은 값을 DB에 함께 쓰고(그림자 쓰기), 읽어서 되돌리는 함수를 둔다.
+// 화면의 homepage 값을 여기 쓰고, 앱을 다시 켜면 readHomepageSnapshot으로 되살린다 (8단계부터 DB가 유일한 저장소).
 // - lg_school_baseline은 앱 쪽 열(baseline_no·last_seen_no)만 쓴다. worker_notified_no는 백그라운드 워커 전용(6~7단계)이라 건드리지 않는다.
 // - 로그인할 때 게스트 DB의 공지 캐시·기준 번호를 계정 DB로 옮기는 import도 여기 둔다. 읽음(us_read·us_read_from)은
 //   3단계 carryPublicUserState가 넘기므로 다루지 않는다(CacheTx도 us_*를 거부).
 import type { HomepageData, HomepageNotice } from '../../types';
 import type { CacheTx } from '../cacheTx';
 import type { AccountScope, LocalDbClient, SqlValue } from '../types';
+import { readHomepageScheduleSnapshot } from './events';
 
 export const SCHOOL_NOTICE_SOURCE = 'school_notices';
 export const SCHOOL_NOTICE_SCOPE = 'school_notices';
@@ -199,6 +200,49 @@ export async function readSchoolSnapshot(db: LocalDbClient, account: AccountScop
     if (b.baseline_no !== null && b.baseline_no !== undefined) readBaseline[b.source_id] = Number(b.baseline_no);
   }
   return { notices, lastSeenArtclNo, readBaseline };
+}
+
+export const SCHOOL_LAST_OK_SQL = 'SELECT last_ok_at FROM sync_state WHERE source = ?';
+
+/** 학교 공지를 마지막으로 받은 시각 (없으면 null) */
+export async function readSchoolNoticesFetchedAt(db: LocalDbClient, account: AccountScope): Promise<number | null> {
+  const at = Number((await db.query<{ last_ok_at: number | null }>(account, SCHOOL_LAST_OK_SQL, [SCHOOL_NOTICE_SOURCE]))[0]?.last_ok_at ?? 0);
+  return at > 0 ? at : null;
+}
+
+/**
+ * HomepageData 전체 복원: 공지(rc_school_notice) + 기준 번호(lg_school_baseline) + 학사일정(rc_event) + 받은 시각(sync_state).
+ * 받은 적이 없으면 undefined.
+ *
+ * followedIds: 지금 받는 출처(followedSources). lg_school_baseline.last_seen_no는 끈 출처의 값도 남는 high-water mark라서
+ * 그대로 화면에 되돌리면, 껐던 출처를 다시 켤 때 '처음 받는 출처'가 아니라 '이만큼 봤던 출처'가 되어 그 사이 글이 모두 새 글로 잡힌다.
+ * 그래서 받는 출처이면서 저장된 글이 있는 출처의 번호만 되돌린다 (DB 값은 내리지 않음).
+ */
+export async function readHomepageSnapshot(
+  db: LocalDbClient,
+  account: AccountScope,
+  opts: { followedIds?: Iterable<string> } = {}
+): Promise<HomepageData | undefined> {
+  const [school, schedule, noticesAt] = await Promise.all([
+    readSchoolSnapshot(db, account),
+    readHomepageScheduleSnapshot(db, account),
+    readSchoolNoticesFetchedAt(db, account),
+  ]);
+  const followed = opts.followedIds ? new Set(opts.followedIds) : null;
+  const pick = <V>(r: Record<string, V>, keep: (id: string) => boolean): Record<string, V> => Object.fromEntries(Object.entries(r).filter(([id]) => keep(id)));
+  const notices = pick(school.notices, id => !followed || followed.has(id));
+  const hasNotices = Object.keys(notices).length > 0;
+  if (!hasNotices && !Object.keys(schedule.schedules).length) return undefined;
+  const hp: HomepageData = {
+    schedules: schedule.schedules,
+    notices,
+    lastSeenArtclNo: pick(school.lastSeenArtclNo, id => id in notices),
+    readBaseline: pick(school.readBaseline, id => id in notices),
+  };
+  if (schedule.scheduleFetchedAt) hp.scheduleFetchedAt = schedule.scheduleFetchedAt;
+  // 저장된 글이 없으면 받은 시각도 되돌리지 않는다: 다음 확인 때 바로 다시 받게
+  if (hasNotices && noticesAt) hp.noticesFetchedAt = noticesAt;
+  return hp;
 }
 
 /**

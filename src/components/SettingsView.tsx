@@ -89,7 +89,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const ok = await NotificationService.sendDiscordWebhook(
         cleanUrl,
-        '🧪 **[한신대 LMS]** 디스코드 웹훅 연결 테스트 성공! 정상적으로 알림을 수신할 수 있습니다.'
+        '🧪 **[한신대 앱]** 디스코드 웹훅 연결 테스트 성공! 정상적으로 알림을 수신할 수 있습니다.'
       );
       setWebhookResult(ok ? '테스트 메시지를 보냈습니다.' : '전송에 실패했습니다. 채널 권한 또는 URL을 확인해주세요.');
     } catch {

@@ -237,6 +237,15 @@ try {
     assert.strictEqual(marker.length, 1);
   });
 
+  // ---- 7. 8단계: 계정 DB만 사용 (v1.x Prefs 경로 제거) ----
+  await test('SchoolNoticeChecker: 활성 계정이 없으면 확인하지 않고, 옛 Prefs 번호는 새로 쓰지 않음 (1회 이전 원본으로만 읽음)', () => {
+    assert.ok(!/runLegacy|saveLegacy/.test(checkerJava));
+    assert.ok(!/put\w+\(PREF_(SEEN|NOTIFIED)\b/.test(checkerJava));
+    assert.ok(/if \(account == null\) return;/.test(checkerJava));
+    assert.ok(/importLegacyWorkerSeenOnce/.test(javaFile('BackgroundSyncPlugin.java')), '앱 첫 동기화 전에 워커의 옛 알림 이력을 장부로 옮김');
+    for (const f of ['BackgroundSyncPlugin.java', 'BackgroundSyncWorker.java']) assert.ok(!/putStringSet\([^)]*PREF_SEEN_ITEM_IDS/.test(javaFile(f)), f);
+  });
+
   console.log(`  -> school_background PASSED (${passed} tests)`);
 } finally {
   for (const db of opened) {

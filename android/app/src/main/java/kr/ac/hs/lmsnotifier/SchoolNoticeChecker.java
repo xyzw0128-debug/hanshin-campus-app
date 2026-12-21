@@ -40,9 +40,9 @@ final class SchoolNoticeChecker {
 
     /** 알림을 켠 출처 [{id, name, kind, site, bbs, page}] (앱이 넘김, data/schoolSources.ts 모양) */
     static final String PREF_SOURCES = "school_sources";
-    /** 레거시(v1.x 업데이트 직후 앱 미실행 폴백용): 출처별 새 글 기준 번호 {id: number} */
+    /** v1.x가 남긴 출처별 새 글 기준 번호. 2.0.0부터 읽고 쓰지 않으며 지우기만 한다 */
     static final String PREF_SEEN = "school_seen";
-    /** 레거시(v1.x 업데이트 직후 앱 미실행 폴백·1회 이전 원본): 워커가 직접 받아 본(알린) 번호 {id: number} */
+    /** v1.x 워커가 알린 번호 {id: number}. LedgerDb.importLegacySchoolOnce의 1회 이전 원본일 뿐 새로 쓰지 않는다 */
     static final String PREF_NOTIFIED = "school_notified";
     /** 앱이 마지막 setSchoolAlerts로 넘긴 출처별 기준 번호 {id: number} (DB 행 미기록 직후 워커 시딩 오탐 방지 · L1) */
     static final String PREF_APP_SEEN = "school_app_seen";
@@ -172,7 +172,7 @@ final class SchoolNoticeChecker {
 
     /** 앱이 넘긴 출처 목록과 기준 번호 저장. D3 제외 출처는 걸러내고, 껐다 켠 출처는 재시딩 대상으로 표시(M1) */
     static void configure(Context context, JSONArray sources, JSONObject appSeen) {
-        // L5: PREF_NOTIFIED를 거르기 전에 활성 계정이 있으면 레거시 번호(lib/academic 포함)를 먼저 1회 이관
+        // v1.x 워커가 알린 번호를 계정 DB로 1회 이관 (실패하면 PREF_NOTIFIED가 남아 있어 다음에 다시 시도)
         String account = LedgerDb.activeAccount(context);
         if (account != null && LocalDbHelper.get(context).exists(account)) {
             try {
@@ -187,33 +187,24 @@ final class SchoolNoticeChecker {
             Set<String> prevReseed = new HashSet<>(prefs.getStringSet(PREF_RESEED_IDS, Collections.emptySet()));
             Set<String> nextReseed = computeNextReseedIds(prevSources, prevReseed, filtered, appSeen);
 
-            JSONObject seen = readMap(prefs, PREF_SEEN);
-            JSONObject notified = readMap(prefs, PREF_NOTIFIED);
-            JSONObject nextSeen = new JSONObject();
             JSONObject nextAppSeen = new JSONObject();
-            JSONObject nextNotified = account == null ? notified : new JSONObject();
             for (int i = 0; i < filtered.length(); i++) {
                 JSONObject s = filtered.optJSONObject(i);
                 if (s == null) continue;
                 String id = s.optString("id", "");
                 if (id.isEmpty()) continue;
-                long appNo = appSeen == null ? 0L : appSeen.optLong(id, 0L);
-                long v = Math.max(seen.optLong(id, 0L), appNo);
-                putPositive(nextSeen, id, v);
-                putPositive(nextAppSeen, id, appNo);
-                if (account != null) putPositive(nextNotified, id, notified.optLong(id, 0L));
+                putPositive(nextAppSeen, id, appSeen == null ? 0L : appSeen.optLong(id, 0L));
             }
             prefs.edit()
                     .putString(PREF_SOURCES, filtered.toString())
-                    .putString(PREF_SEEN, nextSeen.toString())
+                    .remove(PREF_SEEN)
                     .putString(PREF_APP_SEEN, nextAppSeen.toString())
-                    .putString(PREF_NOTIFIED, nextNotified.toString())
                     .putStringSet(PREF_RESEED_IDS, nextReseed)
                     .commit();
         }
     }
 
-    /** 로그아웃·계정 전환 시 학교 공지 레거시 Prefs 정리 */
+    /** 로그아웃·계정 전환 시 학교 공지 Prefs 정리 (v1.x 잔여 값 포함) */
     static void clearPrefs(Context context, boolean clearSources) {
         synchronized (LOCK) {
             SharedPreferences.Editor e = prefs(context).edit()
@@ -274,15 +265,7 @@ final class SchoolNoticeChecker {
     /** 2시간이 지났으면 켠 출처를 확인하고 새 글을 알림. intervalMs: 디버그 테스트 모드에선 더 짧게 */
     static void run(Context context, boolean pushOn, long intervalMs) {
         String account = LedgerDb.activeAccount(context);
-        if (account == null) {
-            if (LedgerDb.hasEverActivated(context)) {
-                // 로그아웃 상태: 학교 공지 워커도 건너뜀
-                return;
-            }
-            // v1.x → v2 업데이트 직후 아직 앱을 한 번도 열지 않은 상태: 레거시 Prefs 폴백 (D3 필터 적용)
-            runLegacy(context, pushOn, intervalMs);
-            return;
-        }
+        if (account == null) return; // 로그아웃 상태이거나 업데이트 뒤 아직 앱을 열지 않음
         if (!LocalDbHelper.get(context).exists(account)) {
             DebugLog.log(context, "school", "skipped: no account db");
             return;
@@ -502,84 +485,10 @@ final class SchoolNoticeChecker {
         return summary;
     }
 
-    /** v1.x 업데이트 직후 아직 앱을 한 번도 열지 않은 상태에서만 동작하는 레거시 Prefs 경로 (D3 필터 적용) */
-    private static void runLegacy(Context context, boolean pushOn, long intervalMs) {
-        SharedPreferences prefs = prefs(context);
-        JSONArray sources;
-        synchronized (LOCK) {
-            sources = filterSupportedSources(readSources(prefs));
-        }
-        if (sources.length() == 0) return;
-        long now = System.currentTimeMillis();
-        long last = prefs.getLong(PREF_CHECKED_AT, 0L);
-        if (last > 0 && now - last < intervalMs && now >= last) return;
-
-        List<Notice> fresh = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        Map<String, Long> pending = new HashMap<>();
-        int ok = 0;
-        int failed = 0;
-        int seeded = 0;
-        boolean cut = false;
-        for (int i = 0; i < sources.length(); i++) {
-            if (System.currentTimeMillis() - now > TIME_BUDGET_MS) {
-                cut = true;
-                break;
-            }
-            JSONObject src = sources.optJSONObject(i);
-            if (!isBackgroundSupported(src)) continue;
-            String id = src.optString("id", "");
-            List<Notice> list;
-            try {
-                list = fetch(src);
-            } catch (Exception | StackOverflowError e) {
-                failed++;
-                DebugLog.log(context, "school", id + " failed: " + e.getClass().getSimpleName());
-                continue;
-            }
-            if (list.isEmpty()) continue;
-            ok++;
-            synchronized (LOCK) {
-                if (!hasSource(filterSupportedSources(readSources(prefs)), id)) continue;
-                long lastSeen = readMap(prefs, PREF_SEEN).optLong(id, 0L);
-                long max = Math.max(lastSeen, SchoolNoticeParser.maxNo(list));
-                List<Notice> found = SchoolNoticeParser.findNew(list, lastSeen);
-                if (lastSeen <= 0) seeded++;
-                for (Notice n : found) {
-                    fresh.add(n);
-                    names.add(src.optString("name", "학교"));
-                }
-                if (found.isEmpty()) saveLegacy(prefs, id, max);
-                else pending.put(id, max);
-            }
-        }
-        // L4: 레거시 조회 도중 앱이 처음 계정을 활성화했으면 결과를 버림 (중복 알림 방지)
-        if (LedgerDb.hasEverActivated(context)) return;
-        DebugLog.log(context, "school", "[legacy] checked " + ok + "/" + sources.length() + " sources (failed " + failed
-                + ", seeded " + seeded + (cut ? ", time limit" : "") + "), new " + fresh.size() + (pushOn ? "" : " (push off)"));
-        if (pushOn && !fresh.isEmpty()) notifyNew(context, fresh, names);
-        synchronized (LOCK) {
-            if (LedgerDb.hasEverActivated(context)) return;
-            for (Map.Entry<String, Long> e : pending.entrySet()) {
-                if (hasSource(filterSupportedSources(readSources(prefs)), e.getKey())) saveLegacy(prefs, e.getKey(), e.getValue());
-            }
-        }
-        if (ok > 0 && !cut) prefs.edit().putLong(PREF_CHECKED_AT, now).apply();
-    }
-
-    /** 레거시 전용: 기준 번호와 워커가 본 번호를 함께 올림 (LOCK 안에서) */
-    private static void saveLegacy(SharedPreferences prefs, String id, long max) {
-        JSONObject seen = readMap(prefs, PREF_SEEN);
-        JSONObject notified = readMap(prefs, PREF_NOTIFIED);
-        putPositive(seen, id, Math.max(seen.optLong(id, 0L), max));
-        putPositive(notified, id, Math.max(notified.optLong(id, 0L), max));
-        prefs.edit().putString(PREF_SEEN, seen.toString()).putString(PREF_NOTIFIED, notified.toString()).commit();
-    }
-
     private static void notifyNew(Context context, List<Notice> fresh, List<String> names) {
         String channel = BackgroundSyncWorker.CHANNEL_ID;
         String channelName = BackgroundSyncWorker.CHANNEL_NAME;
-        String desc = "한신대학교 LMS 백그라운드 할일 알림";
+        String desc = "한신대 앱 백그라운드 알림";
         if (fresh.size() > BUNDLE_OVER) {
             StringBuilder seed = new StringBuilder("school|");
             for (Notice n : fresh) seed.append(n.sourceId).append('_').append(n.no).append('|');
@@ -691,7 +600,7 @@ final class SchoolNoticeChecker {
         return context.getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    /** 앱에 넘길 번호: 계정 DB의 lg_school_baseline.worker_notified_no (미활성 레거시 대기 중이면 PREF_NOTIFIED) */
+    /** 앱에 넘길 번호: 계정 DB의 lg_school_baseline.worker_notified_no (활성 계정이 없거나 읽지 못하면 빈 값) */
     static JSONObject seenForApp(Context context) {
         String account = LedgerDb.activeAccount(context);
         if (account != null && LocalDbHelper.get(context).exists(account)) {
@@ -699,14 +608,9 @@ final class SchoolNoticeChecker {
                 LedgerDb.importLegacySchoolOnce(context, account);
                 return LedgerDb.readWorkerSchoolNotified(LedgerDb.store(context, account));
             } catch (JSONException | RuntimeException e) {
-                DebugLog.log(context, "school", "seenForApp db fallback: " + e.getClass().getSimpleName());
+                DebugLog.log(context, "school", "seenForApp failed: " + e.getClass().getSimpleName());
             }
         }
-        if (account == null && LedgerDb.hasEverActivated(context)) {
-            return new JSONObject();
-        }
-        synchronized (LOCK) {
-            return readMap(prefs(context), PREF_NOTIFIED);
-        }
+        return new JSONObject();
     }
 }

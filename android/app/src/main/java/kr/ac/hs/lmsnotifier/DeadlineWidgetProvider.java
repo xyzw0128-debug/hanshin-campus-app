@@ -136,7 +136,7 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
                 // 줄을 누르면 그 항목 상세 (마감 알림을 눌렀을 때와 같은 화면)
                 PendingIntent openItem = PendingIntent.getActivity(context, REQ_ROW + i,
                         MainActivity.openIntent(context, DeadlineReminders.openTarget(it), it.id),
-                        PendingIntent.FLAG_UPDATE_CURRENT | DeadlineReminders.immutableFlag());
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 views.setOnClickPendingIntent(ROW_IDS[i], openItem);
             } else {
                 views.setViewVisibility(ROW_IDS[i], View.GONE);
@@ -151,7 +151,7 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
 
         PendingIntent open = PendingIntent.getActivity(context, REQ_OPEN,
                 MainActivity.openIntent(context, "todo:assignments", null),
-                PendingIntent.FLAG_UPDATE_CURRENT | DeadlineReminders.immutableFlag());
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_root, open);
         return views;
     }
@@ -215,7 +215,7 @@ public class DeadlineWidgetProvider extends AppWidgetProvider {
 
     private static PendingIntent tickIntent(Context context, int flags) {
         Intent intent = new Intent(context, DeadlineWidgetProvider.class).setAction(ACTION_TICK);
-        return PendingIntent.getBroadcast(context, REQ_TICK, intent, flags | DeadlineReminders.immutableFlag());
+        return PendingIntent.getBroadcast(context, REQ_TICK, intent, flags | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static String subText(DeadlineReminders.Item it) {

@@ -18,12 +18,14 @@ import {
   type ScheduleItem,
 } from '../../utils/schedule';
 import { scheduleAlertKey, scheduleIdFromAlertKey } from '../../utils/alertKey';
-import type { CacheTx } from '../cacheTx';
+import { raiseLastOkAt, type CacheTx } from '../cacheTx';
 import type { AccountScope, LocalDbClient, SqlValue } from '../types';
 
 /** sync_state.source 와 rc_event.scope. 입력 전체를 매번 다시 계산해 쓰므로 scope 하나로 쓸어낸다 */
 export const EVENT_SOURCE = 'school_events';
 export const EVENT_SCOPE = 'school_events';
+/** sync_state.source: 홈페이지 학사일정을 실제로 받은 시각(HomepageData.scheduleFetchedAt). rc_event와 같은 batch에서만 쓴다 */
+export const HOMEPAGE_SCHEDULE_SOURCE = 'homepage_schedule';
 
 export interface EventMaterializeInput {
   homepage?: HomepageData;
@@ -52,6 +54,15 @@ export interface EventMeta {
   openCandidate?: boolean;
   /** eligible = 0 인 까닭 */
   reason?: 'dup_homepage' | 'bad_date' | 'not_for_me';
+  /** hp_schedule 행만: HomepageData.schedules를 그대로 되돌리기 위한 원본 (readHomepageSchedules) */
+  schedules?: ScheduleOrigin[];
+}
+
+/** 학사일정 원본이 어느 연도 목록의 몇 번째였는지. 해가 걸친 일정은 두 연도 목록에 함께 나와 등장마다 하나씩 남긴다 */
+export interface ScheduleOrigin {
+  scheduleYear: string;
+  ord: number;
+  scheduleEvent: AcademicEvent;
 }
 
 export interface EventRow {
@@ -105,6 +116,15 @@ export function materializeEvents(input: EventMaterializeInput): EventRow[] {
     if (isOpenAlertName(p.name) && isShortPeriod(p)) openIds.add(periodItemId(p, events));
   }
 
+  const origins = new Map<string, ScheduleOrigin[]>();
+  for (const [scheduleYear, list] of Object.entries(homepage?.schedules || {})) {
+    (list || []).forEach((scheduleEvent, ord) => {
+      const id = `hp_schedule_${scheduleEvent.id}`;
+      if (!origins.has(id)) origins.set(id, []);
+      origins.get(id)!.push({ scheduleYear, ord, scheduleEvent });
+    });
+  }
+
   const out: EventRow[] = [];
   const seenKeys = new Set<string>();
   const push = (id: string, row: Omit<EventRow, 'src_kind' | 'src_id'>) => {
@@ -126,6 +146,7 @@ export function materializeEvents(input: EventMaterializeInput): EventRow[] {
     else startsAt = localDayStart(i.startDate);
     const meta: EventMeta = { ord, item, candidate };
     if (openIds.has(id)) meta.openCandidate = true;
+    if (origins.has(id)) meta.schedules = origins.get(id);
     push(id, {
       title,
       category,
@@ -149,7 +170,7 @@ export function materializeEvents(input: EventMaterializeInput): EventRow[] {
       due_at: finiteOrNull(scheduleDeadlineMs(e)),
       eligible: 0,
       alert_on: 0,
-      meta_json: JSON.stringify({ candidate: false, reason: 'bad_date' } as EventMeta),
+      meta_json: JSON.stringify({ candidate: false, reason: 'bad_date', schedules: origins.get(id) } as EventMeta),
     });
   }
   for (const p of periods || []) {
@@ -194,6 +215,68 @@ export function writeEvents(tx: CacheTx, rows: EventRow[]): void {
     tx.upsert('rc_event', ['src_kind', 'src_id'], row);
   }
   tx.sweepScope('rc_event', EVENT_SCOPE);
+}
+
+/**
+ * 학사일정을 받은 시각 + 받은 연도 목록. scheduleFetchedAt이 있을 때만 쓴다
+ * (신청 기간·비교과만 바뀐 갱신이 학사일정을 방금 받은 것처럼 보이게 하지 않으려고).
+ * content_hash에는 받은 연도를 'years:2026,2027'로 둔다: 일정이 하나도 없는 해는 rc_event 행이 없어 여기서만 알 수 있다.
+ */
+export function writeHomepageScheduleState(tx: CacheTx, homepage: HomepageData | undefined): void {
+  const at = homepage?.scheduleFetchedAt;
+  if (!at || !homepage?.schedules) return;
+  tx.exec('INSERT OR IGNORE INTO sync_state (source, updated_at) VALUES (?, ?)', [HOMEPAGE_SCHEDULE_SOURCE, tx.now]);
+  tx.exec('UPDATE sync_state SET sync_gen = sync_gen + 1, content_hash = ?, error_code = NULL, updated_at = ? WHERE source = ?', [
+    `years:${Object.keys(homepage.schedules).join(',')}`,
+    tx.now,
+    HOMEPAGE_SCHEDULE_SOURCE,
+  ]);
+  raiseLastOkAt(tx, HOMEPAGE_SCHEDULE_SOURCE, at);
+}
+
+const HP_SCHEDULE_ROWS_SQL = "SELECT src_id, title, meta_json FROM rc_event WHERE src_kind = 'hp_schedule' ORDER BY src_id";
+const HP_SCHEDULE_STATE_SQL = 'SELECT last_ok_at, content_hash FROM sync_state WHERE source = ?';
+
+export interface HomepageScheduleSnapshot {
+  schedules: Record<string, AcademicEvent[]>;
+  /** 일정이 하나도 없으면 undefined: 다음 확인 때 바로 다시 받게 */
+  scheduleFetchedAt?: number;
+}
+
+export async function readHomepageScheduleSnapshot(db: LocalDbClient, account: AccountScope): Promise<HomepageScheduleSnapshot> {
+  const [rows, states] = await Promise.all([
+    db.query<{ src_id: string; title: string; meta_json: string | null }>(account, HP_SCHEDULE_ROWS_SQL),
+    db.query<{ last_ok_at: number | null; content_hash: string | null }>(account, HP_SCHEDULE_STATE_SQL, [HOMEPAGE_SCHEDULE_SOURCE]),
+  ]);
+  const byYear: Record<string, { ord: number; e: AcademicEvent }[]> = {};
+  for (const r of rows) {
+    const meta = parseEventMeta(r.meta_json);
+    if (Array.isArray(meta?.schedules) && meta!.schedules.length) {
+      for (const o of meta!.schedules) (byYear[o.scheduleYear] ||= []).push({ ord: Number(o.ord) || 0, e: o.scheduleEvent });
+      continue;
+    }
+    // 원본을 남기기 전(7단계까지)에 쓴 행: 화면 항목으로 되살린다. 날짜를 못 읽던 행은 버림(다음에 받으면 채워짐)
+    const item = meta?.item;
+    if (!item?.startDate) continue;
+    (byYear[item.startDate.slice(0, 4)] ||= []).push({
+      ord: Number(meta?.ord ?? 0),
+      e: { id: String(r.src_id), title: String(r.title ?? ''), startDate: item.startDate, endDate: item.endDate || item.startDate, rawDate: item.rawDate || '' },
+    });
+  }
+  const schedules: Record<string, AcademicEvent[]> = {};
+  const state = states[0];
+  const hasRows = Object.keys(byYear).length > 0;
+  if (hasRows) {
+    for (const y of (/^years:(.*)$/.exec(state?.content_hash || '')?.[1] || '').split(',')) if (y) schedules[y] = [];
+  }
+  for (const [y, list] of Object.entries(byYear)) schedules[y] = list.sort((a, b) => a.ord - b.ord).map(x => x.e);
+  const at = Number(state?.last_ok_at ?? 0);
+  return hasRows && at > 0 ? { schedules, scheduleFetchedAt: at } : { schedules };
+}
+
+/** 연도별 학사일정(HomepageData.schedules)을 rc_event에서 그대로 되살린다 */
+export async function readHomepageSchedules(db: LocalDbClient, account: AccountScope): Promise<Record<string, AcademicEvent[]>> {
+  return (await readHomepageScheduleSnapshot(db, account)).schedules;
 }
 
 export function parseEventMeta(json: unknown): EventMeta | null {

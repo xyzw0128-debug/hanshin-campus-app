@@ -62,11 +62,8 @@ public class AppShellPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("notificationsEnabled", NotificationManagerCompat.from(context).areNotificationsEnabled());
 
-        boolean ignoringBattery = true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-            ignoringBattery = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
-        }
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        boolean ignoringBattery = pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
         ret.put("ignoringBatteryOptimizations", ignoringBattery);
 
         boolean exactAlarms = true;
@@ -84,12 +81,10 @@ public class AppShellPlugin extends Plugin {
     public void openBatterySettings(PluginCall call) {
         Context context = getContext();
         Uri pkg = Uri.parse("package:" + context.getPackageName());
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (start(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
-                    || start(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) {
-                call.resolve();
-                return;
-            }
+        if (start(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
+                || start(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) {
+            call.resolve();
+            return;
         }
         openAppDetails(call);
     }
@@ -104,12 +99,9 @@ public class AppShellPlugin extends Plugin {
     /** 홈 화면에 "다가오는 마감" 위젯 추가 확인 창. 런처가 지원하지 않으면 supported=false */
     @PluginMethod
     public void pinWidget(PluginCall call) {
-        boolean ok = false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            AppWidgetManager m = AppWidgetManager.getInstance(getContext());
-            ok = m != null && m.isRequestPinAppWidgetSupported()
-                    && m.requestPinAppWidget(new ComponentName(getContext(), DeadlineWidgetProvider.class), null, null);
-        }
+        AppWidgetManager m = AppWidgetManager.getInstance(getContext());
+        boolean ok = m != null && m.isRequestPinAppWidgetSupported()
+                && m.requestPinAppWidget(new ComponentName(getContext(), DeadlineWidgetProvider.class), null, null);
         JSObject ret = new JSObject();
         ret.put("supported", ok);
         call.resolve(ret);
@@ -129,13 +121,11 @@ public class AppShellPlugin extends Plugin {
     /** 이 앱의 알림 설정 화면 (알림 권한을 거절했을 때) */
     @PluginMethod
     public void openNotificationSettings(PluginCall call) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
-            intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
-            if (start(intent)) {
-                call.resolve();
-                return;
-            }
+        Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+        if (start(intent)) {
+            call.resolve();
+            return;
         }
         openAppDetails(call);
     }

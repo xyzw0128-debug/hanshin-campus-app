@@ -6,7 +6,7 @@ import pkg from '../../package.json';
  * 하루 두 번 정도 GitHub의 최신 릴리스 버전만 확인한다 (보내는 정보 없음, 응답에서 버전과 주소만 읽음).
  */
 
-export const GITHUB_REPO = 'xyzw0128-debug/Hanshin-helpe-app-';
+export const GITHUB_REPO = 'xyzw0128-debug/hanshin-campus-app';
 export const RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
 export const ISSUES_PAGE = `https://github.com/${GITHUB_REPO}/issues`;
 const LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;

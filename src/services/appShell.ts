@@ -105,7 +105,7 @@ export const openNotificationSettings = () => AppShell.openNotificationSettings(
  * 마감 시각으로 끝나는 1시간짜리 일정으로 만든다.
  */
 export async function addDeadlineToCalendar(item: { title: string; courseNm: string; deadlineMs: number; deadlineStr?: string }) {
-  const description = [item.courseNm, item.deadlineStr ? `기한: ${item.deadlineStr}` : '', '한신대 LMS 알리미에서 추가']
+  const description = [item.courseNm, item.deadlineStr ? `기한: ${item.deadlineStr}` : '', '한신대 앱에서 추가']
     .filter(Boolean)
     .join('\n');
   await AppShell.addCalendarEvent({

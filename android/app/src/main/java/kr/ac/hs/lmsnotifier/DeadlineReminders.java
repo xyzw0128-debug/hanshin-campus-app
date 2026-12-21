@@ -272,7 +272,7 @@ public final class DeadlineReminders {
 
         for (String uri : p.getStringSet(KEY_SCHEDULED, new HashSet<>())) {
             PendingIntent pi = PendingIntent.getBroadcast(context, 0, alarmIntent(context, Uri.parse(uri), null, null),
-                    PendingIntent.FLAG_NO_CREATE | immutableFlag());
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
             if (pi != null) {
                 am.cancel(pi);
                 pi.cancel();
@@ -315,16 +315,12 @@ public final class DeadlineReminders {
         if (at <= now) return false;
         Uri uri = alarmUri(it.id, slot);
         PendingIntent pi = PendingIntent.getBroadcast(context, 0, alarmIntent(context, uri, it.id, slot),
-                PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
             boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                // 화면이 꺼진 절전 상태에서도 기기를 깨워 울림 (정확한 알람 권한이 없으면 몇 분 늦을 수 있음)
-                if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-                else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, at, pi);
-            }
+            // 화면이 꺼진 절전 상태에서도 기기를 깨워 울림 (정확한 알람 권한이 없으면 몇 분 늦을 수 있음)
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             scheduled.add(uri.toString());
             return true;
         } catch (SecurityException e) {
@@ -344,10 +340,6 @@ public final class DeadlineReminders {
         if (itemId != null) intent.putExtra(EXTRA_ITEM_ID, itemId);
         if (slot != null) intent.putExtra(EXTRA_SLOT, slot);
         return intent;
-    }
-
-    static int immutableFlag() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0;
     }
 
     /** 알림 제목: "⏰ [과목] 마감 하루 전", 학사일정은 "📅 [학사일정] 내일 마감" (마감 시각이 추정값이라 시간은 말하지 않음) */
@@ -438,12 +430,10 @@ public final class DeadlineReminders {
                      String title, String body, String target, String itemId) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription(channelDesc);
-            channel.enableVibration(true);
-            nm.createNotificationChannel(channel);
-        }
+        NotificationChannel channel = new NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription(channelDesc);
+        channel.enableVibration(true);
+        nm.createNotificationChannel(channel);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -451,7 +441,7 @@ public final class DeadlineReminders {
             return;
         }
         PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, MainActivity.openIntent(context, target, itemId),
-                PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int iconRes = R.drawable.ic_stat_notify; // 상태 표시줄용 흑백 아이콘 (컬러 앱 아이콘은 흰 동그라미로 보임)
         try {
             nm.notify(notifId, new NotificationCompat.Builder(context, channelId)

@@ -6,8 +6,6 @@ import android.content.pm.ApplicationInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.NetworkInfo;
-import android.os.Build;
 import android.util.Log;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -64,10 +62,6 @@ public final class DebugLog {
         try {
             ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return "?";
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                NetworkInfo info = cm.getActiveNetworkInfo();
-                return info == null ? "none" : info.getTypeName().toLowerCase(Locale.ROOT);
-            }
             Network active = cm.getActiveNetwork();
             if (active == null) return "none";
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);

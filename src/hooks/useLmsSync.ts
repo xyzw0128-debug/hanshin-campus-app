@@ -1,14 +1,11 @@
 import { useState, useRef, useCallback } from 'react';
 import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, Course, TodoListResult } from '../types';
-import { saveAppState } from '../services/storage';
 import { LmsAuthService, isCredentialsError } from '../services/lmsAuth';
-import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../services/lmsScraper';
+import { LmsScraperService, isEmergencyNotice } from '../services/lmsScraper';
 import { NotificationService, sanitizeDiscordText } from '../services/notifications';
-import { parseNoticeDate } from '../utils/date';
+import { sortAssignments, sortLectures, sortNotices } from '../utils/lmsSort';
 import {
-  getBackgroundSeenItems,
   getBackgroundSchoolSeen,
-  markBackgroundItemsSeen,
   refreshReminders,
   saveLmsSession,
 } from '../services/backgroundSync';
@@ -107,8 +104,7 @@ export function useLmsSync(
       if (!changed) return;
       const next: AppStateData = { ...stateRef.current, homepage: data };
       stateRef.current = next;
-      setState(next);
-      await saveAppState(next);
+      setState(next); // DB(rc_school_notice·rc_event)에는 App의 학교 공지·일정 효과가 씀
 
       // 학교 게시판 새 글: 학생이 소식 > 학교 공지에서 종을 켠 게시판만 (기본 모두 꺼짐)
       // 앱이 꺼져 있던 사이 워커가 이미 알린 글(lg_school_baseline.worker_notified_no 이하)은 다시 알리지 않고,
@@ -381,72 +377,22 @@ export function useLmsSync(
       const allLectures = Array.from(lectureMap.values());
       const allNotices = Array.from(noticeMap.values());
 
-      // 과제 및 퀴즈 정렬: 미제출/미응시 우선 + 마감일(D-Day) 빠른 순(오름차순) 정렬
+      // 정렬: DB에서 되살릴 때(readLmsSnapshot)와 같은 규칙 (utils/lmsSort)
       const nowMs = Date.now();
-      allAssignments.sort((a, b) => {
-        if (a.isSubmitted !== b.isSubmitted) {
-          return a.isSubmitted ? 1 : -1;
-        }
-        if (a.deadlineDate && b.deadlineDate) {
-          const aTime = new Date(a.deadlineDate).getTime();
-          const bTime = new Date(b.deadlineDate).getTime();
-          const aExpired = aTime < nowMs;
-          const bExpired = bTime < nowMs;
-          if (aExpired !== bExpired) {
-            return aExpired ? 1 : -1;
-          }
-          if (!aExpired) {
-            return aTime - bTime;
-          } else {
-            return bTime - aTime;
-          }
-        }
-        if (!a.deadlineDate) return 1;
-        if (!b.deadlineDate) return -1;
-        return 0;
-      });
-
-      // 온라인 강의 정렬: 미수강 우선 + 진행 중인 활성 강의(마감 임박순)를 이미 지난 강의보다 상단 배치
-      allLectures.sort((a, b) => {
-        if (a.isAttended !== b.isAttended) {
-          return a.isAttended ? 1 : -1;
-        }
-        const aDeadline = parseLectureDeadline(a.periodStr);
-        const bDeadline = parseLectureDeadline(b.periodStr);
-        const aHasDeadline = aDeadline !== Infinity;
-        const bHasDeadline = bDeadline !== Infinity;
-
-        if (aHasDeadline && bHasDeadline) {
-          const aExpired = aDeadline < nowMs;
-          const bExpired = bDeadline < nowMs;
-          if (aExpired !== bExpired) {
-            return aExpired ? 1 : -1; // 활성 강의 우선
-          }
-          if (!aExpired) {
-            return aDeadline - bDeadline; // 활성 강의: 마감 빠른 순
-          } else {
-            return bDeadline - aDeadline; // 만료 강의: 최근 만료 순
-          }
-        }
-        if (!aHasDeadline && bHasDeadline) return 1;
-        if (aHasDeadline && !bHasDeadline) return -1;
-        return a.title.localeCompare(b.title);
-      });
-
-      // 공지사항 전체를 등록 날짜 최신순 정렬
-      allNotices.sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
+      sortAssignments(allAssignments, nowMs);
+      sortLectures(allLectures, nowMs);
+      sortNotices(allNotices);
 
       // 3. 새 아이템 감지 및 알림 발송
       // 백그라운드 워커가 이미 알린 항목은 포그라운드에서 다시 알리지 않음
-      // 장부(lg_seen)가 기준이고, DB를 못 쓰면 hs_lms_state·워커의 옛 기록만으로 판단 (8단계 전까지 함께 유지)
+      // 장부(lg_seen)가 기준이고, DB를 못 쓰면 이번 실행에서 본 것(seenItemKeys)만으로 판단
       const ledger: LedgerTarget = { scope: accountScopeFor(syncUserId), isCurrent: isCurrentAccount };
-      const [backgroundSeen, ledgerSeen] = await Promise.all([getBackgroundSeenItems(), loadSeen(ledger, [SEEN_KINDS.todo, SEEN_KINDS.notice])]);
+      const ledgerSeen = await loadSeen(ledger, [SEEN_KINDS.todo, SEEN_KINDS.notice]);
       if (!isCurrentAccount()) return;
       const prevKeys = new Set(activeState.seenItemKeys || []);
       const hasHistory = prevKeys.size > 0 || ledgerSeen.size > 0;
-      for (const id of backgroundSeen) prevKeys.add(id);
       for (const id of ledgerSeen) prevKeys.add(id);
-      const newKeys: string[] = [...backgroundSeen];
+      const newKeys: string[] = [];
       // 휴대폰 알림은 모아서 보냄: 한 건이면 그 항목, 여러 건이면 묶음 알림 하나 (docs/ia-redesign.md 4.2)
       const pushAssignments: AssignmentItem[] = [];
       const pushNotices: NoticeItem[] = [];
@@ -521,16 +467,18 @@ export function useLmsSync(
           );
         }
       };
-      // 본 것으로 기록 → 워커가 다시 알리지 않음. 할 일 목록을 못 받았으면 기준 목록으로 표시하지 않는다
-      // (다음에 워커가 과목 공지·할 일 전체를 새것으로 보지 않게)
+      // 본 것으로 기록 → 워커가 다시 알리지 않음. 할 일 목록을 못 받았거나 백그라운드 동기화가 꺼져 있으면 기준 목록으로 표시하지 않는다
+      // (다음에 워커가 과목 공지·할 일 전체를 새것으로 보지 않게, 꺼져 있다 다시 켠 첫 회차도 시딩부터 하도록)
       sendPushes()
         .catch(e => console.warn('New item notification failed', e))
-        .then(() =>
-          Promise.all([
-            recordSeen(ledger, SEEN_KINDS.todo, [...allAssignments.map(a => a.id), ...allLectures.map(l => l.id)], !todoFailed),
-            recordSeen(ledger, SEEN_KINDS.notice, allNotices.map(n => n.id), !todoFailed),
-          ])
-        );
+        .then(() => {
+          const cfgNow = configRef.current || activeCfg;
+          const seedWorker = !todoFailed && cfgNow.backgroundSyncEnabled !== false && cfgNow.pushNotificationsEnabled !== false;
+          return Promise.all([
+            recordSeen(ledger, SEEN_KINDS.todo, [...allAssignments.map(a => a.id), ...allLectures.map(l => l.id)], seedWorker),
+            recordSeen(ledger, SEEN_KINDS.notice, allNotices.map(n => n.id), seedWorker),
+          ]);
+        });
 
       const now = new Date();
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -543,6 +491,7 @@ export function useLmsSync(
         ...activeState,
         academicData: latest.academicData ?? activeState.academicData,
         notifiedPeriodIds: latest.notifiedPeriodIds ?? activeState.notifiedPeriodIds,
+        seenProgramIds: latest.seenProgramIds ?? activeState.seenProgramIds,
         homepage: latest.homepage ?? activeState.homepage,
         readNoticeIds: latestReadIds,
         schoolReads: latest.schoolReads ?? activeState.schoolReads,
@@ -566,7 +515,6 @@ export function useLmsSync(
       // 화면에 즉시 렌더링 (체감 속도 1~2초 달성)
       setState(updatedState);
       stateRef.current = updatedState;
-      await saveAppState(updatedState);
       if (!silent && !options?.schoolView) showToast('LMS 과제 및 강의 동기화 완료!');
 
       debugLog('sync', 'LMS 동기화 완료', {
@@ -576,12 +524,11 @@ export function useLmsSync(
         lectures: allLectures.length,
         notices: allNotices.length,
         portalNotices: portalNotices.length,
-        backgroundSeen: backgroundSeen.length,
         newItems: newKeys.filter(k => !prevKeys.has(k)).length,
         notified: hasHistory,
       });
 
-      // SQLite 원격 캐시 그림자 쓰기 (2단계). 화면은 아직 AppStateData를 읽으므로 기다리지 않고 실패해도 무시
+      // 계정 DB(rc_*)에 기록: 앱을 다시 켜면 여기서 되살린다. 화면은 이미 갱신했으므로 기다리지 않음
       // 출처별로 따로: 조회에 실패한 출처는 DB의 이전 행을 지우지 않고 실패만 기록
       const portalIdSet = new Set(portalNotices.map(n => n.id));
       const shadowWritePromise = shadowWriteLmsSync(
@@ -600,17 +547,12 @@ export function useLmsSync(
         },
         { isCurrent: isCurrentAccount }
       )
-        .then(r => debugLog('db', 'LMS 그림자 쓰기', r))
-        .catch(e => debugLog('db', 'LMS 그림자 쓰기 실패', { error: e?.name || 'error' }));
+        .then(r => debugLog('db', 'LMS DB 기록', r))
+        .catch(e => debugLog('db', 'LMS DB 기록 실패', { error: e?.name || 'error' }));
 
-      // 워커와 알림 이력 공유 + 세션 쿠키 사본 갱신 + 마감 예약 알림 갱신 (UI 차단 없음)
+      // 세션 쿠키 사본 갱신 + 마감 예약 알림 갱신 (UI 차단 없음)
       if (!isCurrentAccount()) return;
       const latestCfg = configRef.current || activeCfg;
-      markBackgroundItemsSeen([
-        ...allAssignments.map(a => a.id),
-        ...allLectures.map(l => l.id),
-        ...allNotices.map(n => n.id),
-      ]);
       saveLmsSession();
       // 알람·위젯은 계정 DB를 읽으므로 그림자 쓰기가 끝난 뒤에 (실패했어도 이전 DB 내용으로 다시 예약)
       shadowWritePromise
@@ -687,7 +629,6 @@ export function useLmsSync(
             const latestState = { ...base, notices: finalNotices };
             stateRef.current = latestState;
             setState(latestState);
-            await saveAppState(latestState);
             // 요약을 마친 공지만 DB에도 (목록에 있는 공지만 갱신, 목록 그림자 쓰기 이후 실행)
             const done = finalNotices.filter(x => summarizedMap.has(x.id));
             shadowWritePromise.finally(() => {

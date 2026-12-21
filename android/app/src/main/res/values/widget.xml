@@ -16,8 +16,8 @@
     <color name="widget_subj_8">#C9CED5</color>
     <string name="widget_deadlines_label">다가오는 마감</string>
     <string name="widget_deadlines_empty">다가오는 마감이 없어요</string>
-    <string name="widget_deadlines_description">가장 가까운 과제·퀴즈·온라인 강의 마감 3개</string>
-    <string name="widget_deadlines_signed_out">로그인하면 과제가 보여요</string>
+    <string name="widget_deadlines_description">가장 가까운 할 일·일정 마감 3개</string>
+    <string name="widget_deadlines_signed_out">로그인하면 다가오는 마감이 보여요</string>
     <string name="widget_preview_meta">외 2건, 14:30 확인</string>
     <string name="widget_preview_title_0">3주차 과제 보고서</string>
     <string name="widget_preview_sub_0">자료구조 과제</string>

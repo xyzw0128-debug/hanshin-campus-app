@@ -14,7 +14,7 @@ import { claimNewItems, loadSeen, prepareLedger, recordSeen } from '../src/servi
 import { COURSE_NOTICE_LIST_SQL, LMS_SOURCES, readLmsSnapshot, writeLmsTodo } from '../src/db/repos/remoteCache.ts';
 import { academicWriteInput } from '../src/db/repos/academic.ts';
 import { guardHtmlCell, jsonCellFits, MAX_ATTACHMENTS_BYTES, MAX_CELL_BYTES, truncateUtf8, utf8ByteLength } from '../src/db/sizeGuard.ts';
-import { seedLmsTodoFromState, shadowDeleteAccountOnLogout, shadowWriteLmsSync } from '../src/sync/lmsShadow.ts';
+import { seedLmsFromState, shadowDeleteAccountOnLogout, shadowWriteLmsSync } from '../src/sync/lmsShadow.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS = path.join(ROOT, 'src/db/migrations');
@@ -351,18 +351,19 @@ try {
   });
 
   // ---- 9. 업데이트 직후 채우기·로그아웃 순서 ----
-  await test('seedLmsTodoFromState: 동기화한 적 없을 때만 채우고, 실제 동기화가 이어서 덮음', async () => {
+  await test('seedLmsFromState: 동기화한 적 없을 때만 채우고, 실제 동기화가 이어서 덮음', async () => {
     const db = freshDb();
     const due = NOW + DAY;
     const st = { assignments: [assignment('A', '저장된 A', iso(due))], lectures: [], fetchedAt: NOW - HOUR };
-    assert.strictEqual(await seedLmsTodoFromState(USER, { ...st, fetchedAt: 0 }, { db }), false);
-    assert.strictEqual(await seedLmsTodoFromState('', st, { db }), false);
+    assert.deepStrictEqual(await seedLmsFromState('', st, { db }), [], '게스트에는 넣지 않음');
     assert.deepStrictEqual(dbFiles(db), []);
-    assert.strictEqual(await seedLmsTodoFromState(USER, st, { db }), true);
+    await assert.rejects(seedLmsFromState(USER, st, { db, isCurrent: () => false }), e => e.name === 'SyncAbortedError');
+    assert.deepStrictEqual(dbFiles(db), []);
+    assert.deepStrictEqual(await seedLmsFromState(USER, st, { db }), ['lms_todo']);
     assert.deepStrictEqual((await db.query(ACC, R.SQL_AGENDA, [NOW])).map(r => r.title), ['저장된 A']);
     assert.strictEqual((await todo(db, ACC, 'A')).fetched_at, NOW - HOUR, '받은 시각 그대로라 더 최근 결과가 덮을 수 있음');
     await shadowWriteLmsSync(USER, lmsInput([assignment('A', '새 A', iso(due))]), { db, now: () => NOW });
-    assert.strictEqual(await seedLmsTodoFromState(USER, st, { db }), false);
+    assert.deepStrictEqual(await seedLmsFromState(USER, st, { db }), []);
     assert.strictEqual((await todo(db, ACC, 'A')).title, '새 A');
   });
 
@@ -445,16 +446,16 @@ try {
     assert.strictEqual((await todo(db, ACC, 'A')).submitted, 1, '이미 확인된 submitted=1은 0으로 되돌아가지 않음');
   });
 
-  await test('H2: 워커가 먼저 rc_todo를 채웠으면 seedLmsTodoFromState가 덮어쓰지 않음', async () => {
+  await test('H2: 워커가 먼저 rc_todo를 채웠으면 seedLmsFromState가 덮어쓰지 않음', async () => {
     const db = freshDb();
     const due = NOW + DAY;
     await db.batch(ACC, workerRow({ id: 'W1', title: '워커 최신', due }, NOW));
-    const seeded = await seedLmsTodoFromState(
+    const seeded = await seedLmsFromState(
       USER,
       { assignments: [assignment('OLD', '옛 캐시', iso(due))], lectures: [], fetchedAt: NOW - HOUR },
       { db }
     );
-    assert.strictEqual(seeded, false);
+    assert.deepStrictEqual(seeded, []);
     assert.strictEqual((await todo(db, ACC, 'W1')).gone_at, null);
     assert.strictEqual(await todo(db, ACC, 'OLD'), undefined);
   });

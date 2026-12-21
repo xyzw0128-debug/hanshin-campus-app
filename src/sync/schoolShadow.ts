@@ -1,4 +1,4 @@
-// 학교 공지·학사 데이터를 SQLite에 함께 쓰기 (5단계 그림자 쓰기, docs/db-redesign.md 8절)
+// 학교 공지·학사 데이터를 SQLite에 쓰기 (docs/db-redesign.md 8절)
 // - 학교 공지(rc_school_notice)·기준 번호(lg_school_baseline): 공개 정보. 로그인 상태면 계정 DB, 아니면 게스트 DB
 // - 학사(rc_academic)·학생 정보(rc_profile): 개인 정보. 계정 DB에만, 게스트면 쓰지 않는다
 // - 로그인할 때 게스트 DB의 학교 공지 캐시·기준 번호를 계정 DB로 옮긴다(importGuestSchoolData). 읽음은 3단계 carryPublicUserState 몫
@@ -11,6 +11,7 @@ import { runSync, SyncAbortedError, type CacheTx } from '../db/cacheTx';
 import {
   SCHOOL_BASELINES_SQL,
   SCHOOL_IMPORT_ROWS_SQL,
+  SCHOOL_LAST_OK_SQL,
   SCHOOL_NOTICE_SOURCE,
   schoolInputSignature,
   schoolWriteInput,
@@ -30,7 +31,7 @@ export interface SchoolShadowResult {
 }
 
 /** 계정별·출처별 마지막으로 쓴 값. 같은 값을 같은 sync_gen 위에 다시 쓰지 않는다 (eventShadow와 같은 방식) */
-const lastWritten = new Map<string, { sig: string; gen: number }>();
+const lastWritten = new Map<string, { sig: string; gen: number; okAt?: number | null }>();
 const memoKey = (account: AccountScope, source: string) => `${account}\u0000${source}`;
 
 /** 테스트용 */
@@ -87,7 +88,7 @@ async function writeSchoolLane(
   account: AccountScope,
   guard: () => boolean,
   deps: ShadowDeps,
-  opts: { importGuest: boolean; input: SchoolWriteInput | null }
+  opts: { importGuest: boolean; input: SchoolWriteInput | null; fetchedAt?: number }
 ): Promise<SchoolShadowResult> {
   const { importGuest, input } = opts;
   if (!importGuest && !input) return { written: false, skipped: 'empty' };
@@ -97,6 +98,8 @@ async function writeSchoolLane(
   let skipped: 'unchanged' | 'empty' | null = null;
   let writtenGen: number | null = null;
   let rows = 0;
+  // sync_state.last_ok_at = 학교 서버에서 실제로 받은 시각(noticesFetchedAt). 모르면 남기지 않는다: 2시간 간격이 엉뚱하게 미뤄지지 않게
+  let okAt: number | null = input ? opts.fetchedAt ?? null : null;
   try {
     await runSync(
       db,
@@ -105,14 +108,17 @@ async function writeSchoolLane(
       async tx => {
         let imported = false;
         if (importGuest) {
-          const [notices, baselines] = await Promise.all([
+          const [notices, baselines, guestState] = await Promise.all([
             db.query<SchoolNoticeRow>(GUEST_SCOPE, SCHOOL_IMPORT_ROWS_SQL),
             db.query<SchoolBaselineRow>(GUEST_SCOPE, SCHOOL_BASELINES_SQL),
+            db.query<{ last_ok_at: number | null }>(GUEST_SCOPE, SCHOOL_LAST_OK_SQL, [SCHOOL_NOTICE_SOURCE]),
           ]);
           if (notices.length || baselines.length) {
             writeGuestImport(tx, notices, baselines);
             imported = true;
             rows = notices.length;
+            const guestAt = Number(guestState[0]?.last_ok_at ?? 0);
+            if (notices.length && guestAt > (okAt ?? 0)) okAt = guestAt;
           }
         }
         if (!imported) {
@@ -122,8 +128,12 @@ async function writeSchoolLane(
           }
           const memo = lastWritten.get(key);
           if (memo && memo.sig === sig && memo.gen === tx.gen - 1) {
-            skipped = 'unchanged';
-            throw new SkipWrite();
+            if ((memo.okAt ?? null) === okAt) {
+              skipped = 'unchanged';
+              throw new SkipWrite();
+            }
+            writtenGen = tx.gen; // 내용은 그대로고 받은 시각만 새로움: sync_state만 갱신
+            return;
           }
         }
         if (input) {
@@ -132,14 +142,14 @@ async function writeSchoolLane(
           rows = input.notices.length;
         }
       },
-      { now: deps.now, shouldCommit: guard }
+      { now: deps.now, shouldCommit: guard, okAt: () => okAt }
     );
   } catch (e) {
     if (skipped) return { written: false, skipped };
     if (e instanceof SyncAbortedError) return { written: false, skipped: 'not_current' };
     throw e;
   }
-  if (writtenGen !== null) lastWritten.set(key, { sig, gen: writtenGen });
+  if (writtenGen !== null) lastWritten.set(key, { sig, gen: writtenGen, okAt });
   return { written: true, rows };
 }
 
@@ -171,6 +181,7 @@ export async function shadowWriteSchoolNotices(
   return writeSchoolLane(account, guard, deps, {
     importGuest: !!deps.importFromGuest && account !== GUEST_SCOPE,
     input: schoolWriteInput(homepage),
+    fetchedAt: homepage?.noticesFetchedAt,
   });
 }
 

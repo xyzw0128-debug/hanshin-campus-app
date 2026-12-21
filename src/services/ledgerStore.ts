@@ -1,6 +1,6 @@
 // 앱 알림 ↔ 공용 장부(lg_*) 연결 (6단계, docs/db-redesign.md 9절)
 // - 로그인한 계정 DB에만 쓴다. 게스트는 장부를 쓰지 않는다 (LMS·비교과·신청 기간은 개인 데이터)
-// - DB를 쓸 수 없으면(배포 웹 등) 막지 않는다: 선점은 "모두 보내도 됨"으로 돌려줘 기존 hs_lms_state 기록만으로 판단하던 동작 그대로
+// - DB를 쓸 수 없으면(배포 웹 등) 막지 않는다: 선점은 "모두 보내도 됨"으로 돌려줘 화면 상태(메모리)의 기록만으로 판단한다
 // - 작업 직전에 isCurrent()를 확인해 로그아웃·계정 전환 뒤에는 보내지도 쓰지도 않는다
 import { getLocalDb } from '../db';
 import { GUEST_SCOPE, type AccountScope, type LocalDbClient } from '../db/types';
@@ -21,7 +21,7 @@ import {
 import type { UserStateTarget } from './userStateStore';
 import { debugLog } from './debugLog';
 
-const LEDGER_LANE = '#ledger';
+export const LEDGER_LANE = '#ledger';
 
 /** 대상 DB와 로그인 세대 확인 (사용자 상태 DB와 같은 모양) */
 export type LedgerTarget = UserStateTarget;

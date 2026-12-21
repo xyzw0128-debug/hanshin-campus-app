@@ -241,7 +241,7 @@ export async function readUserStateSnapshot(db: LocalDbClient, account: AccountS
   return { lmsReadIds, schoolReads, schoolReadFrom, scheduleAlertOverrides };
 }
 
-/** 8단계에 hs_lms_state를 없애기 전까지의 옛 저장 위치 */
+/** v1.x의 저장 위치(hs_lms_state·UserConfig)에 있던 값 */
 export interface LegacyUserState {
   readNoticeIds?: string[];
   schoolReads?: Record<string, boolean>;

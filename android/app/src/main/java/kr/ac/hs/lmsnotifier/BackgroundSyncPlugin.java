@@ -16,8 +16,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 
@@ -174,43 +172,6 @@ public class BackgroundSyncPlugin extends Plugin {
     }
 
     /**
-     * 백그라운드 워커가 이미 알린 항목 ID 목록 (포그라운드 중복 알림 방지용)
-     */
-    @PluginMethod
-    public void getSeenItems(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> seen = prefs.getStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new HashSet<>());
-        JSObject ret = new JSObject();
-        ret.put("ids", new JSArray(seen));
-        call.resolve(ret);
-    }
-
-    /**
-     * 포그라운드 동기화에서 확인한 항목 ID를 워커의 알림 이력에 병합 (워커 중복 알림 방지용).
-     * 앱은 과제·강의·퀴즈와 과목 공지 ID를 함께 넘기므로 공지도 확인한 것으로 표시
-     */
-    @PluginMethod
-    public void markItemsSeen(PluginCall call) {
-        JSArray ids = call.getArray("ids");
-        SharedPreferences prefs = getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> seen = new HashSet<>(prefs.getStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new HashSet<>()));
-        if (ids != null) {
-            JSONArray arr = ids;
-            for (int i = 0; i < arr.length(); i++) {
-                String id = arr.optString(i, "");
-                if (!id.isEmpty()) seen.add(id);
-            }
-        }
-        prefs.edit()
-                .putStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, seen)
-                .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, true)
-                .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, true)
-                .apply();
-        DebugLog.log(getContext(), "plugin", "markItemsSeen +" + (ids != null ? ids.length() : 0) + " (total " + seen.size() + ")");
-        call.resolve();
-    }
-
-    /**
      * 앱 알림 설정을 워커에 전달 (푸시 전체 / 새 과제·강의·퀴즈 / 새 공지)
      */
     @PluginMethod
@@ -256,6 +217,19 @@ public class BackgroundSyncPlugin extends Plugin {
             return;
         }
         DeadlineReminders.switchAccount(getContext(), account); // 알람을 다시 맞추고 위젯도 다시 그림
+        if (account != null) {
+            // v1.x 워커가 이미 알린 항목·학교 공지 이력을 앱의 첫 동기화(또는 비밀번호 거부 정리) 전에 장부로 1회 옮김
+            try {
+                LedgerDb.importLegacyWorkerSeenOnce(getContext(), account);
+            } catch (org.json.JSONException | RuntimeException e) {
+                DebugLog.log(getContext(), "plugin", "legacy worker seen import failed: " + e.getClass().getSimpleName());
+            }
+            try {
+                LedgerDb.importLegacySchoolOnce(getContext(), account);
+            } catch (org.json.JSONException | RuntimeException e) {
+                DebugLog.log(getContext(), "plugin", "legacy school import failed: " + e.getClass().getSimpleName());
+            }
+        }
         DebugLog.log(getContext(), "plugin", "setActiveAccount " + (account != null ? "set" : "none"));
         call.resolve();
     }
@@ -325,7 +299,7 @@ public class BackgroundSyncPlugin extends Plugin {
     @PluginMethod
     public void shareText(PluginCall call) {
         String text = call.getString("text", "");
-        String title = call.getString("title", "LMS 디버그 로그");
+        String title = call.getString("title", "한신대 앱 디버그 로그");
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, title);

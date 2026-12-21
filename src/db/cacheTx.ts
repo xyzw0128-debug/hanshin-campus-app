@@ -107,6 +107,12 @@ export interface RunSyncOptions {
   now?: () => number;
   /** batch 직전에 확인. false면 쓰지 않고 SyncAbortedError (로그아웃·계정 전환 뒤 늦게 끝난 동기화) */
   shouldCommit?: () => boolean;
+  /**
+   * sync_state.last_ok_at에 남길 시각(학교 서버에서 실제로 받은 시각). 생략하면 now.
+   * null이면 last_ok_at을 건드리지 않는다: 받은 시각을 모르는 값을 기록해 다음 조회가 미뤄지지 않게.
+   * 함수면 fn(tx)이 끝난 뒤 한 번 부른다 (fn 안에서 알게 된 시각).
+   */
+  okAt?: number | null | (() => number | null);
 }
 
 /** shouldCommit이 false라 기록하지 않았음 (실패 기록도 남기지 않는다) */
@@ -169,6 +175,12 @@ export async function waitForPendingSyncs(account: AccountScope): Promise<void> 
   }
 }
 
+/** sync_state.last_ok_at을 뒤로만 옮긴다 (행이 있어야 함). 읽을 수 없는 시각이면 아무것도 안 함 */
+export function raiseLastOkAt(tx: CacheTx, source: string, okAt: number | null | undefined): void {
+  if (typeof okAt !== 'number' || !Number.isFinite(okAt) || okAt <= 0) return;
+  tx.exec('UPDATE sync_state SET last_ok_at = ? WHERE source = ? AND (last_ok_at IS NULL OR last_ok_at < ?)', [okAt, source, okAt]);
+}
+
 async function writeSyncFailure(db: LocalDbClient, account: AccountScope, source: string, error: unknown, now: number): Promise<void> {
   const tx = new CacheTx(source, 0, now);
   tx.exec('INSERT OR IGNORE INTO sync_state (source, updated_at) VALUES (?, ?)', [source, now]);
@@ -199,10 +211,14 @@ export function runSync<T>(
     try {
       const result = await fn(tx);
       tx.exec('INSERT OR IGNORE INTO sync_state (source, sync_gen, updated_at) VALUES (?, ?, ?)', [source, cur, now]);
-      tx.exec(
-        'UPDATE sync_state SET sync_gen = ?, last_ok_at = CASE WHEN last_ok_at IS NULL OR last_ok_at < ? THEN ? ELSE last_ok_at END, error_code = NULL, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at END WHERE source = ?',
-        [tx.gen, now, now, now, now, source]
-      );
+      const okAt = opts.okAt === undefined ? now : typeof opts.okAt === 'function' ? opts.okAt() : opts.okAt;
+      tx.exec('UPDATE sync_state SET sync_gen = ?, error_code = NULL, updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at END WHERE source = ?', [
+        tx.gen,
+        now,
+        now,
+        source,
+      ]);
+      raiseLastOkAt(tx, source, okAt);
       if (opts.shouldCommit && !opts.shouldCommit()) throw new SyncAbortedError();
       await db.batch(account, tx.statements);
       return result;

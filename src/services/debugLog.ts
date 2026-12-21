@@ -168,7 +168,7 @@ export async function getCombinedDebugLog(maxCharsPerSection = Infinity): Promis
   }
   const appLines = readLines();
   return [
-    `=== 한신대 LMS 디버그 로그 (${new Date().toISOString()}) ===`,
+    `=== 한신대 앱 디버그 로그 (${new Date().toISOString()}) ===`,
     '',
     '--- 네이티브 (백그라운드 워커 / 세션) ---',
     tail(nativeLog.trim(), maxCharsPerSection) || '(기록 없음)',
@@ -194,7 +194,7 @@ export async function shareDebugLog(): Promise<'shared' | 'copied'> {
   // 섹션별로 뒷부분을 남겨 네이티브(백그라운드) 로그가 앱 로그에 밀려 통째로 잘리지 않게 함
   const text = await getCombinedDebugLog(MAX_SHARE_CHARS / 2);
   try {
-    await BackgroundSyncPlugin.shareText({ text, title: '한신대 LMS 디버그 로그' });
+    await BackgroundSyncPlugin.shareText({ text, title: '한신대 앱 디버그 로그' });
     return 'shared';
   } catch {
     await navigator.clipboard.writeText(text);

@@ -11,6 +11,7 @@ import {
   materializeEvents,
   writeEventAlertUpdates,
   writeEvents,
+  writeHomepageScheduleState,
   type EventAlertRow,
   type EventMaterializeInput,
 } from '../db/repos/events';
@@ -28,7 +29,7 @@ export interface EventShadowResult {
  * (앱 상태가 바뀔 때마다 부르므로 변화 없는 batch·변경 이벤트를 만들지 않게).
  * gen을 함께 보므로 파일을 지웠거나(sync_gen 0부터 다시) 카테고리 갱신이 끼어들면 다시 쓴다.
  */
-const lastWritten = new Map<AccountScope, { sig: string; gen: number }>();
+const lastWritten = new Map<AccountScope, { sig: string; gen: number; scheduleAt: number }>();
 
 /** 테스트용 */
 export function resetEventShadowMemo(): void {
@@ -53,6 +54,8 @@ export async function shadowWriteEvents(
   const nowMs = input.nowMs ?? (deps.now ?? Date.now)();
   const rows = materializeEvents({ ...input, nowMs });
   const sig = eventRowsSignature(rows);
+  // 내용이 같아도 학사일정을 다시 받았으면 받은 시각은 남긴다 (24시간 간격 판단을 앱을 다시 켠 뒤에도 잇게)
+  const scheduleAt = input.homepage?.scheduleFetchedAt ?? 0;
   let skipped = false;
   let writtenGen: number | null = null;
   try {
@@ -62,11 +65,13 @@ export async function shadowWriteEvents(
       EVENT_SOURCE,
       tx => {
         const memo = lastWritten.get(account);
-        if (memo && memo.sig === sig && memo.gen === tx.gen - 1) {
+        const same = !!memo && memo.sig === sig && memo.gen === tx.gen - 1;
+        if (same && memo!.scheduleAt === scheduleAt) {
           skipped = true;
           throw new SkipWrite();
         }
-        writeEvents(tx, rows);
+        if (!same) writeEvents(tx, rows);
+        writeHomepageScheduleState(tx, input.homepage);
         writtenGen = tx.gen;
       },
       { now: deps.now, shouldCommit: guard }
@@ -76,7 +81,7 @@ export async function shadowWriteEvents(
     if (e instanceof SyncAbortedError) return { written: false, skipped: 'not_current' };
     throw e;
   }
-  if (writtenGen !== null) lastWritten.set(account, { sig, gen: writtenGen });
+  if (writtenGen !== null) lastWritten.set(account, { sig, gen: writtenGen, scheduleAt });
   return { written: true, rows: rows.length };
 }
 

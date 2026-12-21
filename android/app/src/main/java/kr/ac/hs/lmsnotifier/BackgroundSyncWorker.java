@@ -80,7 +80,7 @@ public class BackgroundSyncWorker extends Worker {
     }
 
     public static final String CHANNEL_ID = "lms_background_sync";
-    public static final String CHANNEL_NAME = "LMS 백그라운드 알림";
+    public static final String CHANNEL_NAME = "한신대 앱 알림";
 
     // 백그라운드 확인이 멈췄을 때(다른 곳 로그인·로그인 만료) 한 번 알리는 알림. 다시 로그인하면 사라짐
     public static final String STATUS_CHANNEL_ID = "lms_sync_status";
@@ -410,16 +410,6 @@ public class BackgroundSyncWorker extends Worker {
             }
         }
         LedgerDb.markSeen(db, kind, ids, now);
-        // 8단계 전까지 앱이 DB를 못 쓸 때의 대비책(getSeenItems)으로 옛 기록도 함께 남긴다 (로그아웃·전환 뒤에는 되살리지 않음)
-        if (account.equals(LedgerDb.activeAccount(context))) {
-            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            Set<String> legacy = new HashSet<>(prefs.getStringSet(PREF_SEEN_ITEM_IDS, new HashSet<>()));
-            legacy.addAll(ids);
-            prefs.edit()
-                    .putStringSet(PREF_SEEN_ITEM_IDS, legacy)
-                    .putBoolean(LedgerDb.KIND_TODO.equals(kind) ? PREF_HAS_SEEDED : PREF_NOTICES_SEEDED, true)
-                    .apply();
-        }
         if (!seeded) DebugLog.log(context, "worker", kind + " first run: seeded " + ids.size() + " (no notification)");
         else if (fresh > 0) DebugLog.log(context, "worker", kind + " new " + fresh + ", notify " + claimed.size() + " (alert " + (alertOn ? "on" : "off") + ")");
         return claimed;
@@ -453,12 +443,10 @@ public class BackgroundSyncWorker extends Worker {
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(
-                    STATUS_CHANNEL_ID, STATUS_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription("백그라운드 확인이 멈췄을 때 알려 줍니다");
-            nm.createNotificationChannel(channel);
-        }
+        NotificationChannel channel = new NotificationChannel(
+                STATUS_CHANNEL_ID, STATUS_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription("백그라운드 확인이 멈췄을 때 알려 줍니다");
+        nm.createNotificationChannel(channel);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -469,7 +457,7 @@ public class BackgroundSyncWorker extends Worker {
         // 누르면 홈으로 (멈춤 안내와 "다시 로그인" 버튼이 있는 화면)
         Intent intent = MainActivity.openIntent(context, "home", null);
         PendingIntent pendingIntent = PendingIntent.getActivity(context, SYNC_STOPPED_NOTIFICATION_ID, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0));
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int iconRes = R.drawable.ic_stat_notify; // 상태 표시줄용 흑백 아이콘 (컬러 앱 아이콘은 흰 동그라미로 보임)
 
         try {
@@ -621,7 +609,7 @@ public class BackgroundSyncWorker extends Worker {
         StringBuilder idSeed = new StringBuilder();
         for (TodoItem item : newItems) idSeed.append(item.id).append('|');
         int notifId = idSeed.toString().hashCode() & 0x7FFFFFFF;
-        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대학교 LMS 백그라운드 할일 알림",
+        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대 앱 백그라운드 알림",
                 notifId, title, contentText, target, itemId);
     }
 
@@ -639,7 +627,7 @@ public class BackgroundSyncWorker extends Worker {
         }
         StringBuilder idSeed = new StringBuilder("notice|");
         for (TodoItem n : notices) idSeed.append(n.id).append('|');
-        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대학교 LMS 백그라운드 할일 알림",
+        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대 앱 백그라운드 알림",
                 idSeed.toString().hashCode() & 0x7FFFFFFF, title, text, "news:notices", notices.size() == 1 ? first.id : null);
     }
 

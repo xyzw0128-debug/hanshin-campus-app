@@ -1,10 +1,10 @@
-// LMS 동기화 결과를 SQLite 원격 캐시에 함께 쓰기 (2단계 그림자 쓰기, docs/db-redesign.md 5절)
-// 화면은 아직 AppStateData(hs_lms_state)를 읽는다. 여기서는 best-effort로 기록만 하고 호출하는 쪽은 기다리지 않는다.
+// LMS 동기화 결과를 SQLite 원격 캐시에 쓰기 (docs/db-redesign.md 5절)
+// 화면은 메모리 상태를 그리고, 앱을 다시 켜면 이 DB에서 되살린다(services/appStateDb). 쓰기는 best-effort로 하고 호출하는 쪽은 기다리지 않는다.
 // 이 폴더는 사용자 상태(db/repos/userState)를 import할 수 없다 (tests/check_import_boundaries.mjs). rc_*·sync_state만 쓴다.
 import type { AssignmentItem, Course, LectureItem, MaterialItem, NoticeItem } from '../types';
 import { getLocalDb } from '../db';
 import { accountScopeFor, GUEST_SCOPE, normalizeUserId, type AccountScope, type LocalDbClient } from '../db/types';
-import { recordSyncFailure, runSync, SyncAbortedError, waitForPendingSyncs } from '../db/cacheTx';
+import { recordSyncFailure, runSync, SyncAbortedError, waitForPendingSyncs, type CacheTx } from '../db/cacheTx';
 import { LMS_SCOPES, LMS_SOURCES, writeCourseNotices, writeCourses, writeLmsTodo, writeMaterials, writeNoticeDetails } from '../db/repos/remoteCache';
 
 export interface ShadowDeps {
@@ -160,40 +160,93 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
   return errors.length ? { written, failed, skipped: 'not_current' } : { written, failed };
 }
 
+/** seedLmsFromState에 넘기는 옛 저장 상태(hs_lms_state)의 LMS 부분 */
+export interface LmsSeedState {
+  courses?: Course[];
+  assignments?: AssignmentItem[];
+  lectures?: LectureItem[];
+  notices?: NoticeItem[];
+  materials?: MaterialItem[];
+  /** 그 목록을 받은 시각(lastSyncAt). 모르면 0: 행만 넣고 동기화 성공 시각은 남기지 않는다 */
+  fetchedAt?: number;
+}
+
+const isPortalNotice = (n: NoticeItem) => n?.courseId === 'PORTAL_LMS' || String(n?.id || '').startsWith('PORTAL_LMS_');
+
 /**
- * 할 일을 한 번도 기록한 적 없는 계정 DB에 저장해 둔 목록(hs_lms_state)을 넣는다.
- * DB가 없던 버전에서 업데이트한 직후 다음 동기화가 끝날 때까지(오프라인·동기화 멈춤이면 더 오래) 마감 알람·위젯이 비지 않게.
- * fetched_at·last_ok_at은 그 목록을 받은 시각(fetchedAt)으로 남긴다. 이미 동기화한 DB면 아무것도 하지 않고 false.
+ * DB가 없던 버전에서 업데이트한 계정의 LMS 캐시를 DB에 넣는다 (services/appStateDb migrateLegacyStateIfNeeded가 부름).
+ * - 출처별로 한 번도 동기화한 적이 없을 때만, 그중에서도 비어 있는 테이블만 채운다 → 최신 동기화·워커가 넣은 행을 옛 값으로 덮지 않음
+ * - fetched_at은 그 목록을 받은 시각(fetchedAt)이라 다음 동기화·워커 갱신이 언제나 이긴다
+ * - 로그아웃·계정 전환으로 멈추면 SyncAbortedError, DB 오류면 그 오류를 던진다 (옛 상태를 지우면 안 된다는 뜻)
+ * @returns 실제로 채운 출처
  */
-export async function seedLmsTodoFromState(
-  userId: string | null | undefined,
-  state: { assignments: AssignmentItem[]; lectures: LectureItem[]; fetchedAt: number },
-  deps: ShadowDeps = {}
-): Promise<boolean> {
-  if (!(state.fetchedAt > 0) || (!state.assignments.length && !state.lectures.length)) return false;
+export async function seedLmsFromState(userId: string | null | undefined, state: LmsSeedState, deps: ShadowDeps = {}): Promise<string[]> {
   const genAtStart = currentDeleteGen(userId);
   const account = await resolveAccount(userId);
-  if (account === GUEST_SCOPE || !allowed(userId!, deps, genAtStart)) return false;
+  if (account === GUEST_SCOPE) return [];
+  const shouldCommit = () => allowed(userId!, deps, genAtStart);
+  if (!shouldCommit()) throw new SyncAbortedError();
   const db = deps.db ?? getLocalDb();
-  try {
-    await runSync(
-      db,
-      account,
-      LMS_SOURCES.todo,
-      async tx => {
-        if (tx.gen !== 1) throw new SyncAbortedError();
-        // 워커가 이미 최신 rc_todo를 채웠으면(sync_gen 0 상태) 옛 hs_lms_state로 덮어쓰지 않음
-        const existing = await db.query(account, 'SELECT 1 AS hit FROM rc_todo LIMIT 1');
-        if (existing.length > 0) throw new SyncAbortedError();
-        writeLmsTodo(tx, state.assignments, state.lectures);
-      },
-      { now: () => state.fetchedAt, shouldCommit: () => allowed(userId!, deps, genAtStart) }
-    );
+  const fetchedAt = Number(state.fetchedAt) > 0 ? Number(state.fetchedAt) : 0;
+  const isEmpty = async (sql: string) => (await db.query(account, sql)).length === 0;
+  const seeded: string[] = [];
+
+  /** write가 false를 돌려주면(채울 것이 없음) 아무것도 기록하지 않는다 */
+  const one = async (source: string, write: (tx: CacheTx) => Promise<boolean>) => {
+    let nothing = false;
+    try {
+      await runSync(
+        db,
+        account,
+        source,
+        async tx => {
+          if (tx.gen === 1 && (await write(tx))) return;
+          nothing = true;
+          throw new SyncAbortedError();
+        },
+        { now: () => fetchedAt, okAt: fetchedAt || null, shouldCommit }
+      );
+      seeded.push(source);
+    } catch (e) {
+      if (!nothing) throw e;
+    }
+  };
+
+  const courses = state.courses || [];
+  const notices = state.notices || [];
+  const portal = notices.filter(isPortalNotice);
+  const courseNotices = notices.filter(n => !isPortalNotice(n));
+  const materials = state.materials || [];
+  const hasTodo = !!(state.assignments?.length || state.lectures?.length);
+
+  await one(LMS_SOURCES.courses, async tx => {
+    if (!courses.length || !(await isEmpty('SELECT 1 AS hit FROM rc_course LIMIT 1'))) return false;
+    writeCourses(tx, courses);
     return true;
-  } catch (e) {
-    if (e instanceof SyncAbortedError) return false;
-    throw e;
-  }
+  });
+  await one(LMS_SOURCES.portal, async tx => {
+    if (!portal.length || !(await isEmpty("SELECT 1 AS hit FROM rc_course_notice WHERE scope = 'portal' LIMIT 1"))) return false;
+    writeCourseNotices(tx, portal, LMS_SCOPES.portal);
+    return true;
+  });
+  await one(LMS_SOURCES.todo, async tx => {
+    let any = false;
+    // 워커가 먼저 rc_todo를 채웠으면(sync_gen 0인 행) 그대로 둔다
+    if (hasTodo && (await isEmpty('SELECT 1 AS hit FROM rc_todo LIMIT 1'))) {
+      writeLmsTodo(tx, state.assignments || [], state.lectures || []);
+      any = true;
+    }
+    if (courseNotices.length && (await isEmpty("SELECT 1 AS hit FROM rc_course_notice WHERE scope = 'lms_todo' LIMIT 1"))) {
+      writeCourseNotices(tx, courseNotices, LMS_SCOPES.todo);
+      any = true;
+    }
+    if (materials.length && (await isEmpty('SELECT 1 AS hit FROM rc_material LIMIT 1'))) {
+      writeMaterials(tx, materials);
+      any = true;
+    }
+    return any;
+  });
+  return seeded;
 }
 
 /** 공지 본문을 받았거나(상세 열기) 기기 안 요약을 마쳤을 때. 목록에 있는 공지만 갱신 */

@@ -24,8 +24,6 @@ export interface BackgroundSyncPluginInterface {
   saveSession(): Promise<{ saved: boolean }>;
   restoreSession(): Promise<{ restored: boolean; hasCookie?: boolean }>;
   clearSession(): Promise<void>;
-  getSeenItems(): Promise<{ ids: string[] }>;
-  markItemsSeen(options: { ids: string[] }): Promise<void>;
   getDebugLog(): Promise<{ enabled: boolean; debugBuild?: boolean; log: string }>;
   setReportLog(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   recordSessionKicked(): Promise<void>;
@@ -113,10 +111,6 @@ const BackgroundSyncPlugin = registerPlugin<BackgroundSyncPluginInterface>('Back
       return { restored: false, hasCookie: false };
     },
     async clearSession() {},
-    async getSeenItems() {
-      return { ids: [] };
-    },
-    async markItemsSeen() {},
     async getDebugLog() {
       // 웹 개발 서버(vite dev)는 디버그 빌드처럼 취급. 주소에 ?release=1을 붙이면 배포 앱 화면으로 미리보기
       const previewRelease = typeof location !== 'undefined' && /[?&]release=1\b/.test(location.search);
@@ -216,31 +210,6 @@ export async function clearLmsSession(): Promise<void> {
     await BackgroundSyncPlugin.clearSession();
   } catch (e) {
     console.warn('Failed to clear LMS session cookie', e);
-  }
-}
-
-/**
- * 백그라운드 워커가 이미 알림을 보낸 항목 ID 목록
- */
-export async function getBackgroundSeenItems(): Promise<string[]> {
-  try {
-    const res = await BackgroundSyncPlugin.getSeenItems();
-    return Array.isArray(res?.ids) ? res.ids : [];
-  } catch (e) {
-    console.warn('Failed to get background seen items', e);
-    return [];
-  }
-}
-
-/**
- * 포그라운드에서 확인한 항목 ID를 워커 알림 이력에 병합
- */
-export async function markBackgroundItemsSeen(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  try {
-    await BackgroundSyncPlugin.markItemsSeen({ ids });
-  } catch (e) {
-    console.warn('Failed to mark background items seen', e);
   }
 }
 

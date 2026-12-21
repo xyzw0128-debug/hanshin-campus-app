@@ -7,7 +7,8 @@ import { displayEnd, findNewPrograms, schedulePrograms } from './utils/nonsubjec
 import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
 import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
 import { Toggle } from './components/Toggle';
-import { loadConfig, saveConfig, clearSecureStorage, loadAppState, saveAppState } from './services/storage';
+import { loadConfig, saveConfig, clearSecureStorage, removeLegacyAppState } from './services/storage';
+import { loadAppStateFromDb, mergeHomepage, migrateLegacyStateIfNeeded } from './services/appStateDb';
 import { LmsScraperService } from './services/lmsScraper';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
@@ -53,7 +54,7 @@ import {
 import { isActiveAssignment, isActiveLecture } from './utils/lmsItems';
 import { formatSyncTime } from './utils/date';
 import { parseLectureDeadline } from './services/lmsScraper';
-import { seedLmsTodoFromState, shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
+import { shadowDeleteAccountOnLogout, shadowWriteNoticeDetails } from './sync/lmsShadow';
 import { shadowUpdateEventAlerts, shadowWriteEvents } from './sync/eventShadow';
 import { shadowWriteAcademic, shadowWriteSchoolNotices } from './sync/schoolShadow';
 import { getLiveStore, useLive } from './db/useLive';
@@ -186,6 +187,23 @@ const isBackgroundSyncOn = (cfg: UserConfig) =>
   !isTrialBuild &&
   cfg.backgroundSyncEnabled !== false && cfg.pushNotificationsEnabled !== false;
 
+/** 두 YYYYMMDD 기준일 중 더 이른 날짜 (게스트 기본값인 '오늘'이 계정의 과거 읽음 기준일을 덮어쓰지 않게) */
+const earlierDay = (a?: string, b?: string): string | undefined => (!a ? b : !b ? a : a < b ? a : b);
+
+/**
+ * 새 계정의 화면 상태에 지금 화면의 공개 값(학교 소식·학교 공지 읽음)을 얹음 (로그인·계정 전환).
+ * 읽음은 지금 화면에서 바꾼 값이 우선. 기준일은 더 이른 날짜를 유지한다. DB에는 hydrateUserState의 carry가 같은 규칙으로 씀
+ */
+const withPublicState = (account: AppStateData, screen: AppStateData): AppStateData => ({
+  ...account,
+  homepage: mergeHomepage(account.homepage, screen.homepage),
+  schoolReads: { ...(account.schoolReads || {}), ...(screen.schoolReads || {}) },
+  schoolReadFrom: earlierDay(account.schoolReadFrom, screen.schoolReadFrom),
+});
+
+/** 이 설정의 대상 DB를 가리키는 키: 로그인 상태면 `u:<정규화 아이디>`, 아니면 게스트 */
+const scopeKeyOf = (cfg: UserConfig | null) => (!cfg ? '' : cfg.userId && cfg.userPw ? `u:${normalizeUserId(cfg.userId)}` : GUEST_SCOPE);
+
 export const App: React.FC = () => {
   const [config, setConfig] = useState<UserConfig | null>(null);
   const configRef = useRef(config);
@@ -225,7 +243,7 @@ export const App: React.FC = () => {
   stateRef.current = state;
 
   // ---------- 사용자 상태 DB (us_*, 3단계) ----------
-  // 읽음·일정 알림은 DB가 기준이고, 화면 상태(hs_lms_state·UserConfig)에도 함께 저장한다(8단계 전까지 하위 호환).
+  // 읽음·일정 알림은 DB가 기준이다 (일정 알림은 UserConfig에도 함께 남김).
   // 대상 DB는 로그인 세대(authEpoch)마다 한 번 정한다: 로그인 상태면 계정 DB, 아니면 게스트 DB.
   // 세대가 바뀌면(로그아웃·계정 전환) 이전 대상으로 가는 읽기·쓰기는 isCurrent()에서 멈춘다.
   const userStateTargetRef = useRef<{ epoch: number; target: UserStateTarget } | null>(null);
@@ -254,20 +272,61 @@ export const App: React.FC = () => {
     if (!cfg?.userId || !cfg?.userPw) return;
     refreshDeadlineReminders(cfg).catch(e => console.warn('Reminder sync failed', e));
   }, []);
-  /** 알림 장부(lg_*)에 옛 기록을 1회 옮기고 오래된 기록을 정리 (로그인 상태, 기다리지 않음) */
+  /**
+   * 알림 장부(lg_*)의 오래된 기록 정리 (로그인 상태, 기다리지 않음). 옛 기록(hs_lms_state)은 restoreStateFromDb가 이미 옮겼다.
+   * 화면 목록을 '이미 본 것'으로 넘기지 않는다: 워커가 rc_todo에 넣고 아직 알리지 못한 새 항목의 알림이 사라지지 않게
+   */
   const prepareAccountLedger = useCallback(
-    (st: AppStateData) =>
-      prepareLedger(userStateTarget(), {
-        seenItemKeys: st.seenItemKeys,
-        todoIds: [...(st.assignments || []).map(a => a.id), ...(st.lectures || []).map(l => l.id)],
-        noticeIds: (st.notices || []).map(n => n.id),
-        seenProgramIds: st.seenProgramIds,
-        notifiedPeriodIds: st.notifiedPeriodIds,
-        sentReminders: st.sentReminders,
-        allowSeed: isBackgroundSyncOn(configRef.current || undefined),
-      }),
+    () => prepareLedger(userStateTarget(), { allowSeed: isBackgroundSyncOn(configRef.current || undefined) }),
     [userStateTarget]
   );
+  // 화면 상태를 DB에서 읽지 못한 대상 (eventsScopeKey와 같은 모양). 이때 화면이 비어 있다고 DB의 일정·공지·학사를 덮어쓰지 않게 한다
+  const dbLoadFailedKeyRef = useRef<string | null>(null);
+  // 로그인 전 부팅에서 v1.x 개인 데이터가 남아 있어 다음 로그인까지 보존한 상태 (부팅 시 네이티브 레거시 워커 기록을 지우지 않게)
+  const keptLegacyPrivateRef = useRef(false);
+  /**
+   * 이 설정의 대상 DB(로그인: 계정, 아니면 게스트)에서 화면 상태를 되살린다 (앱 시작·로그인·계정 전환).
+   * v1.x가 남긴 hs_lms_state가 있으면 먼저 DB로 옮긴다. privateOwner: 옛 상태의 개인 데이터가 이 계정 것이 확실한지.
+   * applyConfig보다 먼저 부를 것: 화면이 비어 있는 채로 대상 DB가 바뀌면 효과가 DB의 일정·공지를 빈 값으로 덮는다.
+   * DB를 쓸 수 없으면(배포 웹 등) 옛 상태나 null.
+   */
+  const restoreStateFromDb = useCallback(async (cfg: UserConfig, privateOwner: boolean, isCurrent: () => boolean): Promise<AppStateData | null> => {
+    const loggedIn = !!(cfg.userId && cfg.userPw);
+    const startedAt = Date.now();
+    const mig = await migrateLegacyStateIfNeeded({
+      userId: cfg.userId,
+      loggedIn,
+      config: cfg,
+      privateOwner,
+      allowSeed: isBackgroundSyncOn(cfg),
+      isCurrent,
+    });
+    keptLegacyPrivateRef.current = !!mig.keptPrivate;
+    if (mig.migrated || mig.removed || mig.error) {
+      debugLog('db', '옛 화면 상태 옮기기', { migrated: mig.migrated, removed: mig.removed, keptPrivate: mig.keptPrivate, error: mig.error });
+    }
+    const old = mig.legacy;
+    // 로그인 전이면 옛 상태의 개인 데이터는 화면에도 올리지 않음
+    const legacy: AppStateData | null = !old
+      ? null
+      : loggedIn
+        ? old
+        : { ...EMPTY_STATE, homepage: old.homepage, schoolReads: old.schoolReads, schoolReadFrom: old.schoolReadFrom };
+    try {
+      const st = await loadAppStateFromDb(await userStateScopeFor(cfg), {
+        isCurrent,
+        followedIds: followedSources(cfg.schoolBoardAlerts).map(s => s.id),
+      });
+      dbLoadFailedKeyRef.current = null;
+      debugLog('db', '화면 상태 읽기', { ms: Date.now() - startedAt, assignments: st.assignments.length, notices: st.notices.length });
+      // 옮기기에 실패했으면 DB가 더 최신일 때만 DB 값 (옛 상태는 남아 있어 다음에 다시 옮김)
+      return legacy && (st.lastSyncAt || 0) <= (legacy.lastSyncAt || 0) ? legacy : st;
+    } catch (e: any) {
+      dbLoadFailedKeyRef.current = scopeKeyOf(cfg);
+      debugLog('db', '화면 상태 읽기 실패', { error: e?.name || 'error' });
+      return legacy;
+    }
+  }, []);
   // 비밀번호 오류로 로그인 화면에 돌아왔을 때 보여 줄 안내
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
@@ -532,7 +591,6 @@ export const App: React.FC = () => {
       const next = { ...stateRef.current, ...patch };
       stateRef.current = next;
       setState(next);
-      saveAppState(next);
       userStateRevRef.current += 1;
       persistReadChanges(target, diffReadState(patch, touched));
     };
@@ -561,7 +619,7 @@ export const App: React.FC = () => {
     }
   };
 
-  /** DB에서 읽은 사용자 상태를 화면 상태·설정에 반영 (다를 때만 저장) */
+  /** DB에서 읽은 사용자 상태를 화면 상태·설정에 반영 (다를 때만) */
   const applyUserStateSnapshot = (snap: UserStateSnapshot, isGuest: boolean) => {
     const cur = stateRef.current;
     const patch: Partial<AppStateData> = {};
@@ -576,7 +634,6 @@ export const App: React.FC = () => {
       const next = { ...cur, ...patch };
       stateRef.current = next;
       setState(next);
-      saveAppState(next);
     }
     const cfg = configRef.current;
     if (cfg && !sameBoolMap(cfg.scheduleAlertOverrides, snap.scheduleAlertOverrides)) {
@@ -643,12 +700,11 @@ export const App: React.FC = () => {
       const next = { ...stateRef.current, notices: stateRef.current.notices.map(x => (x.id === n.id ? { ...x, ...add } : x)) };
       stateRef.current = next;
       setState(next);
-      await saveAppState(next);
-      // SQLite 원격 캐시에도 본문·첨부 (그림자 쓰기, 기다리지 않음)
+      // 계정 DB에도 본문·첨부 (기다리지 않음)
       const updatedNotice = next.notices.find(x => x.id === n.id);
       if (updatedNotice) {
         shadowWriteNoticeDetails(uidAtStart, [updatedNotice], { isCurrent: isSameAuth }).catch(e =>
-          debugLog('db', '공지 본문 그림자 쓰기 실패', { error: e?.name || 'error' })
+          debugLog('db', '공지 본문 기록 실패', { error: e?.name || 'error' })
         );
       }
       if (!gone) setSelectedNotice(cur => (cur?.id === n.id ? { ...cur, ...add } : cur));
@@ -684,26 +740,25 @@ export const App: React.FC = () => {
   useEffect(() => {
     async function init() {
       await initDebugLog();
-      // 설정과 상태를 병렬 로드 (네이티브 브리지 오버헤드 단축)
-      const [loadedCfg, st] = await Promise.all([loadConfig(), loadAppState()]);
+      const loadedCfg = await loadConfig();
       // 배포 앱에서 숨긴 기능(디스코드·PC 보호 스위치·계정 설정)의 값을 고정 (initDebugLog 이후여야 빌드 종류를 앎)
       const cfg = applyReleasePolicy(loadedCfg);
+      // 화면 상태는 대상 DB에서 (업데이트 직후 한 번은 옛 저장 상태를 옮긴 뒤)
+      const bootEpoch = authEpochRef.current;
+      const st: AppStateData = (await restoreStateFromDb(cfg, true, () => authEpochRef.current === bootEpoch)) ?? { ...EMPTY_STATE };
+      // 학교 공지 읽음을 세기 시작하는 날 (그 전 글은 읽은 것으로 봄)
+      if (!st.schoolReadFrom) st.schoolReadFrom = initialSchoolReadFrom(Date.now());
+      // 설정과 상태를 같은 틱에 바꿈: 효과가 빈 상태를 새 대상 DB에 쓰지 않게
       applyConfig(cfg, true);
+      stateRef.current = st;
+      setState(st);
       debugLog('app', '앱 시작', {
         hasAccount: !!(cfg.userId && cfg.userPw),
         backgroundSync: isBackgroundSyncOn(cfg),
         interval: cfg.syncIntervalMinutes,
         cachedAssignments: st.assignments?.length ?? 0,
       });
-      // 기존에 저장된 샘플/데모 데이터가 있으면 정리하여 실제 계정 데이터와 혼동 방지
-      if (st.academicData && st.academicData.lastUpdated === '동기화 대기 중') {
-        st.academicData = undefined;
-      }
-      // 학교 공지 읽음을 세기 시작하는 날 (그 전 글은 읽은 것으로 봄)
-      if (!st.schoolReadFrom) st.schoolReadFrom = initialSchoolReadFrom(Date.now());
-      stateRef.current = st;
-      setState(st);
-      // 사용자 상태 DB: 옛 저장 위치(hs_lms_state·설정)를 1회 import한 뒤 DB 값으로 맞춤 (기다리지 않음)
+      // 사용자 상태 DB: 설정에 남은 일정 알림을 1회 import하고 읽음 기준일을 정한 뒤 DB 값으로 맞춤 (기다리지 않음)
       hydrateUserState({
         legacy: { readNoticeIds: st.readNoticeIds, schoolReads: st.schoolReads, schoolReadFrom: st.schoolReadFrom, scheduleAlertOverrides: cfg.scheduleAlertOverrides },
         initialSchoolReadFrom: st.schoolReadFrom,
@@ -711,20 +766,16 @@ export const App: React.FC = () => {
 
       const hasAccount = !!(cfg.userId && cfg.userPw);
       // 계정 DB대로 마감 알림을 다시 예약 (강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로).
-      // DB가 없던 버전에서 업데이트한 직후면 저장해 둔 할 일 목록을 먼저 DB에 넣는다
+      // 활성 계정 설정은 기다린다: v1.x 워커의 알림 이력이 이때 장부로 옮겨지므로 첫 동기화·백그라운드 설정보다 먼저여야 함
       const isInitialAuth = captureAuth();
-      activateNativeAccount()
-        .then(async () => {
-          if (!hasAccount || !isInitialAuth()) return;
-          prepareAccountLedger(st);
-          await seedLmsTodoFromState(
-            cfg.userId,
-            { assignments: st.assignments || [], lectures: st.lectures || [], fetchedAt: st.lastSyncAt ?? 0 },
-            { isCurrent: isInitialAuth }
-          ).catch(e => debugLog('db', '저장된 할 일 옮기기 실패', { error: e?.name || 'error' }));
-          if (isInitialAuth()) refreshRemindersFromDb();
-        })
-        .catch(e => console.warn('Reminder sync failed', e));
+      // 비로그인 부팅인데 v1.x 개인 데이터가 다음 로그인까지 보존 중이면 네이티브 워커 이력(PREF_SEEN_ITEM_IDS 등)을 지금 지우지 않는다
+      if (hasAccount || !keptLegacyPrivateRef.current) {
+        await activateNativeAccount().catch(e => console.warn('Activate account failed', e));
+      }
+      if (hasAccount && isInitialAuth()) {
+        prepareAccountLedger();
+        refreshRemindersFromDb();
+      }
       // 처음 설정을 안 마쳤으면(로그인 뒤 도중에 닫음, 이전 버전에서 업데이트) 빠진 권한만 한 번 안내
       if (hasAccount && !cfg.setupDone) {
         const steps = setupSteps(await getSystemStatus(), false, true);
@@ -813,7 +864,6 @@ export const App: React.FC = () => {
         const next = { ...stateRef.current, homepage: data };
         stateRef.current = next;
         setState(next);
-        saveAppState(next);
       }
       // syncHomepage는 오류를 삼키고, 요청이 하나라도 성공하면 changed=true.
       // 새로고침인데 changed=false면 모두 실패, 처음 열 때는 받은 것도 저장된 것도 없을 때 실패로 봄
@@ -867,7 +917,7 @@ export const App: React.FC = () => {
 
   /**
    * 새 항목 알림을 공용 장부(lg_seen·lg_notification_log)를 거쳐 보냄: 이미 봤거나 알린 것은 빼고, 선점한 것만 send로.
-   * 끝나면 seenIds를 본 것으로 기록. DB를 못 쓰면 items를 그대로 보냄 (hs_lms_state 기록만으로 판단하던 동작)
+   * 끝나면 seenIds를 본 것으로 기록. DB를 못 쓰면 items를 그대로 보냄
    */
   const notifyNewWithLedger = <T,>(kind: SeenKind, items: T[], keyOf: (item: T) => string, seenIds: string[], send: (items: T[]) => void) => {
     const t = userStateTarget();
@@ -877,7 +927,7 @@ export const App: React.FC = () => {
         const mine = await claimNewItems(t, kind, items.filter(i => !seen.has(keyOf(i))), keyOf, 'app');
         if (mine.length && t.isCurrent()) send(mine);
       }
-      await recordSeen(t, kind, seenIds);
+      await recordSeen(t, kind, seenIds, true); // 기준을 잡았다는 표시도 남김 (다시 켠 뒤 '처음'으로 보지 않게)
     })().catch(e => console.warn('New item notification failed', e));
   };
 
@@ -916,7 +966,7 @@ export const App: React.FC = () => {
       };
       notifyNewWithLedger(SEEN_KINDS.period, toAlert, p => p.id, opened.map(p => p.id), send);
     } else {
-      recordSeen(userStateTarget(), SEEN_KINDS.period, opened.map(p => p.id));
+      recordSeen(userStateTarget(), SEEN_KINDS.period, opened.map(p => p.id), true);
     }
     // 오래된 기록은 뒤에서부터 300개만 (지난 학기 일정은 다시 열리지 않음)
     return [...(notified || []), ...opened.map(p => p.id)].slice(-300);
@@ -943,7 +993,6 @@ export const App: React.FC = () => {
         const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, classAttendance: { fetchedAt: Date.now(), courses: merged } } };
         stateRef.current = nextState;
         setState(nextState);
-        saveAppState(nextState);
       })
       .catch(e => debugLog('ucheck', '전자출결 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
       .finally(() => {
@@ -989,7 +1038,6 @@ export const App: React.FC = () => {
         stateRef.current = nextState;
         setState(nextState);
         // 비교과 마감 알림은 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 다시 예약함
-        saveAppState(nextState);
       })
       .catch(e => debugLog('eroom', '이룸 비교과 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
       .finally(() => {
@@ -1053,7 +1101,6 @@ export const App: React.FC = () => {
       stateRef.current = nextState;
       setState(nextState);
       // 신청 기간이 바뀌었으면 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 마감 알림을 다시 예약함
-      saveAppState(nextState);
       academicSyncFailedRef.current = false;
       // 전자출결(강의실 출석): 종합정보 로그인이 남긴 SSO 세션으로 이어서 받음. 시간표 표시를 늦추지 않게 기다리지 않고,
       // 실패하면 이전 값 유지 (비밀번호로 다시 로그인하지 않음)
@@ -1172,7 +1219,6 @@ export const App: React.FC = () => {
         const next = { ...stateRef.current, homepage: dropUnfollowed(merged, sources) };
         stateRef.current = next;
         setState(next);
-        saveAppState(next);
       } catch (e) {
         console.warn('School source sync failed', e);
       }
@@ -1204,20 +1250,25 @@ export const App: React.FC = () => {
       const curCfg = configRef.current;
       if (authEpochRef.current !== loginEpoch || !curCfg?.userId || !curCfg?.userPw) return false;
       const switchingUser = normalizeUserId(curCfg.userId) !== normalizeUserId(userId);
+      // 다른 계정이면 그 계정 DB에 남은 캐시·장부부터 읽음. 옛 상태(hs_lms_state)는 이전 계정 것이므로 옮기지 않음
+      const restored = switchingUser
+        ? await restoreStateFromDb({ ...curCfg, userId, userPw }, false, () => authEpochRef.current === loginEpoch)
+        : null;
+      const latestCfg = configRef.current;
+      if (authEpochRef.current !== loginEpoch || !latestCfg?.userId || !latestCfg?.userPw) return false;
       const cur = stateRef.current;
-      const next = { ...curCfg, userId, userPw };
+      const next = { ...latestCfg, userId, userPw };
       let nextState: AppStateData | undefined;
-      // applyConfig와 새 계정 상태 초기화를 같은 동기 틱에서 먼저 끝내 DB/상태 대상 불일치 틈을 없앤다
+      // applyConfig와 새 계정 상태 반영을 같은 동기 틱에서 끝내 DB/상태 대상 불일치 틈을 없앤다
       applyConfig(next, true);
       if (switchingUser) {
-        setEventsDbReadyKey(null);
-        nextState = { ...EMPTY_STATE, homepage: cur.homepage, schoolReads: cur.schoolReads, schoolReadFrom: cur.schoolReadFrom };
+        nextState = withPublicState(restored ?? EMPTY_STATE, cur);
         stateRef.current = nextState;
         setState(nextState);
       }
       await activateNativeAccount();
       saveLmsSession();
-      prepareAccountLedger(stateRef.current);
+      prepareAccountLedger();
       // 새 계정 DB의 읽음 기록으로 바꿈. 학교 공지 읽음·일정 알림(공개 상태)은 지금 화면 값을 넘겨받음.
       // 화면에 남은 LMS 공지 읽음은 다른 계정 전환 시 새 계정 DB에 넣지 않는다
       {
@@ -1229,7 +1280,6 @@ export const App: React.FC = () => {
           initialSchoolReadFrom: st.schoolReadFrom,
         });
       }
-      if (nextState) await saveAppState(nextState);
       await saveConfig(next);
       showToast('계정 정보를 확인하고 저장했습니다.');
       performSync(next, nextState);
@@ -1267,7 +1317,6 @@ export const App: React.FC = () => {
       schoolReadFrom: stateRef.current.schoolReadFrom,
     };
     applyConfig(emptyCfg, true);
-    setEventsDbReadyKey(null);
     stateRef.current = cleared;
     setState(cleared);
     setSubpages([]);
@@ -1294,7 +1343,8 @@ export const App: React.FC = () => {
       await configureBackgroundSync(false, 30);
       await clearLmsSession();
       resumeSync(); // 다른 곳 로그인 의심으로 멈춘 상태가 다음 로그인으로 넘어가지 않게
-      await saveAppState(cleared);
+      // 아직 DB로 옮기지 못한 옛 상태가 있어도 로그아웃하면 남기지 않음 (다음 계정으로 옮겨지지 않게)
+      await removeLegacyAppState().catch(e => debugLog('db', '옛 화면 상태 삭제 실패', { error: e?.name || 'error' }));
 
       await LmsAuthService.logout();
       // 종합정보 모듈을 이번 실행에서 불러온 적이 없으면 세션도 없으므로 정리할 것이 없음
@@ -1320,9 +1370,9 @@ export const App: React.FC = () => {
   );
   // ---------- 학교 일정 DB (rc_event·v_agenda, 4단계) ----------
   // 학사일정·신청 기간·비교과·알림 카테고리가 바뀌면 rc_event에 다시 물질화(로그인: 계정 DB, 아니면 게스트 DB).
-  // 화면은 useLive로 rc_event·v_agenda를 구독하고, 이번 실행에서 물질화가 한 번 성공하기 전이나 DB를 쓸 수 없으면(배포 웹)
-  // 지금까지처럼 메모리 계산(buildScheduleItems 등)을 쓴다.
-  const eventsScopeKey = !config ? '' : config.userId && config.userPw ? `u:${normalizeUserId(config.userId)}` : GUEST_SCOPE;
+  // 화면은 useLive로 rc_event·v_agenda를 구독하고, DB를 쓸 수 없거나(배포 웹) 이번 기록이 실패했으면
+  // 메모리 계산(buildScheduleItems 등)을 쓴다.
+  const eventsScopeKey = scopeKeyOf(config);
   const [eventsScope, setEventsScope] = useState<{ key: string; scope: AccountScope } | null>(null);
   useEffect(() => {
     if (!eventsScopeKey) return;
@@ -1339,8 +1389,8 @@ export const App: React.FC = () => {
   }, [eventsScopeKey]);
   // 계정 해시를 다시 구하는 동안(계정 전환 직후)은 이전 대상 DB를 읽지 않는다
   const eventsAccount = eventsScope && eventsScope.key === eventsScopeKey ? eventsScope.scope : null;
-  // 이번 실행에서 이 대상에 물질화가 성공했는지 (그 전에는 이전 실행이 남긴 낡은 행일 수 있어 메모리 계산을 씀)
-  const [eventsDbReadyKey, setEventsDbReadyKey] = useState<string | null>(null);
+  // 마지막 물질화가 실패한 대상: DB의 행이 화면 상태보다 낡았을 수 있어 메모리 계산을 씀
+  const [eventsDbFailedKey, setEventsDbFailedKey] = useState<string | null>(null);
   const eventsWriteUser = () => {
     const cfg = configRef.current;
     return cfg?.userId && cfg?.userPw ? cfg.userId : null;
@@ -1350,16 +1400,18 @@ export const App: React.FC = () => {
     const key = eventsScopeKey;
     return () => authEpochRef.current === epoch && currentEventsScopeKey() === key;
   };
-  const currentEventsScopeKey = () => {
-    const cfg = configRef.current;
-    return !cfg ? '' : cfg.userId && cfg.userPw ? `u:${normalizeUserId(cfg.userId)}` : GUEST_SCOPE;
-  };
+  const currentEventsScopeKey = () => scopeKeyOf(configRef.current);
   useEffect(() => {
     if (!eventsScopeKey) return;
     const st = stateRef.current;
     const rec = st.academicData?.studentRecord;
     const key = eventsScopeKey;
     const isGuest = key === GUEST_SCOPE;
+    // 시작할 때 DB를 못 읽었고 화면도 아직 채워지지 않았으면 쓰지 않음: rc_event는 전체를 다시 쓰므로 남아 있던 일정·마감 알람이 지워진다
+    if (dbLoadFailedKeyRef.current === key && (!st.homepage || (!isGuest && !st.academicData))) {
+      setEventsDbFailedKey(key);
+      return;
+    }
     const guard = eventsWriteGuard();
     // 게스트 DB에는 공개 학사일정(homepage)만 기록한다 (비밀번호 거부 등으로 화면에 남은 개인 학사·비교과 유출 방지)
     shadowWriteEvents(
@@ -1374,20 +1426,22 @@ export const App: React.FC = () => {
       { isCurrent: guard }
     )
       .then(r => {
-        if (r.skipped !== 'not_current' && currentEventsScopeKey() === key) setEventsDbReadyKey(key);
+        if (r.skipped !== 'not_current' && currentEventsScopeKey() === key) setEventsDbFailedKey(null);
         if (r.written && !isGuest && guard()) refreshRemindersFromDb();
       })
       .catch(e => {
-        if (currentEventsScopeKey() === key) setEventsDbReadyKey(null);
+        if (currentEventsScopeKey() === key) setEventsDbFailedKey(key);
         debugLog('db', '학교 일정 DB 기록 실패', { error: e?.name || 'error' });
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventsScopeKey, state.homepage?.schedules, state.academicData?.applicationPeriods, state.academicData?.nonsubject, state.academicData?.studentRecord, state.profile?.dept]);
-  // 학교 공지(공개): 공지 목록·새 글 기준·읽음 기준 번호가 바뀌면 대상 DB(계정 또는 게스트)에 함께 씀 (5단계 그림자 쓰기)
+  }, [eventsScopeKey, state.homepage?.schedules, state.homepage?.scheduleFetchedAt, state.academicData?.applicationPeriods, state.academicData?.nonsubject, state.academicData?.studentRecord, state.profile?.dept]);
+  // 학교 공지(공개): 공지 목록·새 글 기준·읽음 기준 번호가 바뀌면 대상 DB(계정 또는 게스트)에 씀. 받은 시각만 바뀌어도 남김 (2시간 간격 판단)
   // 로그인 직후 첫 기록이면 게스트 DB 값을 먼저 옮겨 받는다
   useEffect(() => {
     if (!eventsScopeKey) return;
     const key = eventsScopeKey;
+    // 시작할 때 DB를 못 읽었으면 불완전한 화면 상태로 기존 학교 공지·baseline_no를 덮어쓰지 않음 (guestImportKey도 소비하지 않음)
+    if (dbLoadFailedKeyRef.current === key) return;
     // 계정 대상의 첫 실행에서 일치 여부와 관계없이 비운다: 로그인 직후 효과가 돌기 전에 로그아웃·전환되면
     // 남은 값이 나중에 게스트에서 오지 않은 로그인(계정 전환으로 복귀 등)에서 소비되지 않게
     const importFromGuest = key !== GUEST_SCOPE && guestImportKeyRef.current === key;
@@ -1396,10 +1450,11 @@ export const App: React.FC = () => {
       debugLog('db', '학교 공지 DB 기록 실패', { error: e?.name || 'error' })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eventsScopeKey, state.homepage?.notices, state.homepage?.lastSeenArtclNo, state.homepage?.readBaseline]);
+  }, [eventsScopeKey, state.homepage?.notices, state.homepage?.noticesFetchedAt, state.homepage?.lastSeenArtclNo, state.homepage?.readBaseline]);
   // 학사·학생 정보(개인): 로그인한 계정 DB에만 씀. 게스트면 shadowWriteAcademic이 건너뜀
   useEffect(() => {
     if (!eventsScopeKey || eventsScopeKey === GUEST_SCOPE) return;
+    if (dbLoadFailedKeyRef.current === eventsScopeKey) return;
     const st = stateRef.current;
     shadowWriteAcademic(eventsWriteUser(), st.academicData, st.profile, { isCurrent: eventsWriteGuard() }).catch(e =>
       debugLog('db', '학사 DB 기록 실패', { error: e?.name || 'error' })
@@ -1421,10 +1476,10 @@ export const App: React.FC = () => {
   }, [eventsScopeKey, alertCategoriesKey]);
   const eventsLive = useLive<ScheduleEventDbRow>(eventsAccount, 'events:schedule', SCHEDULE_EVENTS_SQL, [], SCHEDULE_EVENTS_TABLES);
   const agendaLive = useLive<AgendaDbRow>(eventsAccount, 'agenda:events', AGENDA_EVENTS_SQL, [], AGENDA_TABLES);
-  // DB를 쓸지: 이번 실행에서 물질화 성공 + 두 읽기 모두 성공 + 일정이 하나 이상
+  // DB를 쓸지: 기록에 실패하지 않았고 두 읽기 모두 성공 + 일정이 하나 이상 (배포 웹은 읽기가 실패해 메모리 계산)
   const useEventsDb =
     !!eventsAccount &&
-    eventsDbReadyKey === eventsScopeKey &&
+    eventsDbFailedKey !== eventsScopeKey &&
     eventsLive.status === 'ok' &&
     agendaLive.status === 'ok' &&
     (eventsLive.rows?.length ?? 0) > 0;
@@ -1801,14 +1856,7 @@ export const App: React.FC = () => {
             const prevCfg = configRef.current || config;
             const samePrevUser = !!prevCfg.userId && normalizeUserId(prevCfg.userId) === normalizeUserId(id);
             const switchingUser = !samePrevUser;
-            // 학교 공지·학사일정은 공개 정보라 남김 (로그인 전 보기에서 받은 것)
-            const fresh: AppStateData = { ...EMPTY_STATE, homepage: stateRef.current.homepage, schoolReads: stateRef.current.schoolReads, schoolReadFrom: stateRef.current.schoolReadFrom };
-            if (switchingUser) {
-              resetView();
-              setState(fresh);
-              stateRef.current = fresh;
-              await saveAppState(fresh);
-            }
+            if (switchingUser) resetView();
             closeGuestNews();
 
             // 2. 검증 성공 시에만 config 저장 및 상태 반영
@@ -1819,15 +1867,31 @@ export const App: React.FC = () => {
               rememberId: options?.rememberId ?? true,
               autoLogin: options?.autoLogin ?? true,
             });
-            const steps = prevCfg.setupDone ? [] : setupSteps(await getSystemStatus(), true, !switchingUser && !!stateRef.current.academicData);
+            // 이 계정 DB에 남은 캐시·읽음·알림 장부를 되살림 (비밀번호 거부 뒤 다시 로그인, 예전에 쓰던 계정).
+            // 옛 상태(hs_lms_state)가 남아 있으면 같은 아이디일 때만 이 계정으로 옮김
+            const loginEpoch = authEpochRef.current;
+            const restored = await restoreStateFromDb(updated, samePrevUser, () => authEpochRef.current === loginEpoch);
+            if (authEpochRef.current !== loginEpoch) return;
+            const steps = prevCfg.setupDone
+              ? []
+              : setupSteps(await getSystemStatus(), true, !!(restored?.academicData || (samePrevUser && stateRef.current.academicData)));
             await saveConfig(updated);
             setSetupSync('run');
             if (steps.length) setSetup({ steps, at: 0 });
             guestImportKeyRef.current = `u:${normalizeUserId(id)}`;
+            // 같은 아이디인데 화면이 DB보다 최신이면(DB 기록 실패) 화면 값을 이어 씀. 학교 소식은 로그인 전 보기에서 받은 것과 합침
+            const cur = stateRef.current;
+            const keepScreen = samePrevUser && (!restored || (cur.lastSyncAt || 0) > (restored.lastSyncAt || 0));
+            const nextState = withPublicState(keepScreen ? cur : restored ?? EMPTY_STATE, cur);
+            // 설정과 상태를 같은 틱에 바꿈: 효과가 이전 화면 값을 새 계정 DB에 쓰지 않게
             applyConfig(updated, true);
+            stateRef.current = nextState;
+            setState(nextState);
+            // 다른 계정으로 로그인할 때는 이전 계정의 네이티브 워커 이력(PREF_SEEN_ITEM_IDS·PREF_NOTIFIED)이 이관되지 않게 먼저 비움
+            if (switchingUser) await clearLmsSession();
             await activateNativeAccount();
             saveLmsSession();
-            prepareAccountLedger(stateRef.current);
+            prepareAccountLedger();
             setLoginNotice(null);
             // 계정 DB로: 로그인 전(게스트) 학교 공지 읽음·일정 알림을 넘겨받고, 그 계정의 읽음 기록을 불러옴
             {
@@ -1845,7 +1909,7 @@ export const App: React.FC = () => {
             await syncNotificationPrefs(updated);
 
             const startedAt = Date.now();
-            performSync(updated, switchingUser ? fresh : undefined)
+            performSync(updated, nextState)
               .catch(e => console.error('Initial sync error:', e))
               .finally(() => setSetupSync((stateRef.current.lastSyncAt ?? 0) >= startedAt ? 'done' : 'fail'));
           }}

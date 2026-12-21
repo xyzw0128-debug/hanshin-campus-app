@@ -64,8 +64,9 @@ const META_INSERT = 'INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)';
 
 // ---------- lg_seen ----------
 
+/** 오래전에 본 것부터 (목록 길이를 뒤에서부터 자르는 쪽이 최근 것을 남기게) */
 export async function getSeenKeys(db: LocalDbClient, account: AccountScope, kind: SeenKind): Promise<Set<string>> {
-  const rows = await db.query<{ item_key: string }>(account, 'SELECT item_key FROM lg_seen WHERE kind = ?', [kind]);
+  const rows = await db.query<{ item_key: string }>(account, 'SELECT item_key FROM lg_seen WHERE kind = ? ORDER BY last_seen_at, item_key', [kind]);
   return new Set(rows.map(r => r.item_key));
 }
 
@@ -96,6 +97,15 @@ export async function markSeen(
 
 export async function isSeeded(db: LocalDbClient, account: AccountScope, kind: SeenKind): Promise<boolean> {
   return (await db.query(account, 'SELECT value FROM meta WHERE key = ?', [seededMetaKey(kind)])).length > 0;
+}
+
+/**
+ * 화면 상태의 '이미 본 id' 목록(seenProgramIds·notifiedPeriodIds)으로 되살린다.
+ * undefined = 아직 한 번도 기준을 잡지 않음 → 다음에 받을 때는 알리지 않고 기록만. 빈 배열 = 기준은 잡았고 본 것이 없음.
+ */
+export async function readSeenList(db: LocalDbClient, account: AccountScope, kind: SeenKind): Promise<string[] | undefined> {
+  const [keys, seeded] = await Promise.all([getSeenKeys(db, account, kind), isSeeded(db, account, kind)]);
+  return seeded || keys.size ? [...keys] : undefined;
 }
 
 // ---------- 발송 선점 ----------
@@ -241,6 +251,9 @@ export async function importLegacyLedger(
     const hasCourseNotice = Array.from(noticeSet).some(isCourseNoticeId);
     if (hasCourseNotice || todoSet.size > 0) st.push({ sql: META_INSERT, params: [seededMetaKey(SEEN_KINDS.notice), String(now)] });
   }
+  // 비교과·신청 기간은 앱만 알린다: 목록이 있으면(빈 목록 포함) 기준을 잡은 것이므로 백그라운드 설정과 관계없이 표시
+  if (Array.isArray(legacy.seenProgramIds)) st.push({ sql: META_INSERT, params: [seededMetaKey(SEEN_KINDS.program), String(now)] });
+  if (Array.isArray(legacy.notifiedPeriodIds)) st.push({ sql: META_INSERT, params: [seededMetaKey(SEEN_KINDS.period), String(now)] });
   st.push({ sql: META_INSERT, params: [LEDGER_IMPORT_META_KEY, String(now)] });
   await db.batch(account, st);
   return { imported: true, rows };

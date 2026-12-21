@@ -4,7 +4,8 @@
 import type { AssignmentItem, Course, LectureItem, MaterialItem, NoticeItem } from '../../types';
 import { parseLectureDeadline } from '../../services/lmsScraper';
 import { isQuizItem } from '../../utils/lmsItems';
-import { parseNoticeDate } from '../../utils/date';
+import { deadlineStatus, parseNoticeDate } from '../../utils/date';
+import { sortAssignments, sortLectures, sortNotices } from '../../utils/lmsSort';
 import type { CacheTx } from '../cacheTx';
 import { guardHtmlCell, jsonCellFits, MAX_ATTACHMENTS_BYTES } from '../sizeGuard';
 import type { AccountScope, LocalDbClient, SqlValue } from '../types';
@@ -356,15 +357,112 @@ function parseJson<T>(text: unknown): T | null {
 
 /** 공지 목록 SQL. 큰 열(rc_course_notice_body.body_html)은 넣지 않는다: 한 행이 커져 CursorWindow(2MB)를 넘지 않게 */
 export const COURSE_NOTICE_LIST_SQL =
-  'SELECT notice_id, raw_json, title, author, is_urgent, summary_lines FROM rc_course_notice ORDER BY (posted_at IS NULL), posted_at DESC, notice_id';
+  'SELECT notice_id, raw_json, title, author, is_urgent, summary_lines FROM rc_course_notice ORDER BY (posted_at IS NULL), posted_at DESC, rowid';
 const NOTICE_BODY_SQL = 'SELECT notice_id, body_html FROM rc_course_notice_body';
 const NOTICE_ATTACHMENT_SQL = 'SELECT notice_id, attachments_json FROM rc_course_notice_body WHERE attachments_json IS NOT NULL';
 
-/** DB에서 LMS 화면 데이터를 되살린다 (사라진 할 일 제외). 순서는 id·게시일 기준이라 AppStateData 정렬과 다를 수 있다 */
-export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope): Promise<LmsSnapshot> {
+export interface TodoDbRow {
+  item_id: string;
+  course_id: string | null;
+  course_name: string;
+  kind: string;
+  title: string;
+  due_at: number | null;
+  submitted: number;
+  progress: number | null;
+  raw_json: string | null;
+}
+
+/** 할 일 목록 SQL. 정규 열이 기준이고 raw_json은 정규 열에 없는 값(배점·설명 등)만 채운다 */
+export const TODO_LIST_SQL =
+  'SELECT item_id, course_id, course_name, kind, title, due_at, submitted, progress, raw_json FROM rc_todo WHERE gone_at IS NULL ORDER BY rowid';
+
+/** ms → LMS가 쓰는 현지 시각 모양 'YYYY.MM.DD HH:mm:ss' (parseLectureDeadline이 같은 ms로 되돌림) */
+function lmsStamp(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+const dueOf = (r: TodoDbRow): number | null => (r.due_at === null || r.due_at === undefined ? null : finiteMs(Number(r.due_at)));
+
+/**
+ * rc_todo 행 → 과제·퀴즈. 워커(WorkerTodoSql.java)는 정규 열만 고치므로 정규 열이 raw_json보다 최신이다:
+ * 새로 넣은 행은 raw_json이 NULL이고, 제출 완료·마감 연장 행의 raw_json은 예전 값이다.
+ */
+export function assignmentFromTodoRow(r: TodoDbRow, nowMs: number): AssignmentItem {
+  const base = parseJson<AssignmentItem>(r.raw_json);
+  const isSubmitted = Number(r.submitted) === 1;
+  const due = dueOf(r);
+  const dueChanged = !base || (due !== null && assignmentDueAt(base) !== due);
+  const title = r.title || base?.title || '';
+  const item: AssignmentItem = {
+    ...(base ?? { scoreText: '배점 미공개', deadlineStr: '', deadlineDate: null, description: '' }),
+    id: r.item_id,
+    courseId: r.course_id ?? base?.courseId ?? '',
+    courseNm: r.course_name || base?.courseNm || '',
+    title,
+    isSubmitted,
+  } as AssignmentItem;
+  if (dueChanged && due !== null) {
+    item.deadlineDate = new Date(due).toISOString();
+    item.deadlineStr = lmsStamp(due);
+  }
+  if (!dueChanged && base && Boolean(base.isSubmitted) === isSubmitted) return item;
+  // 제출 상태나 마감이 바뀐 행: 거기서 나온 글자(배지·남은 시간·상태·설명)를 한꺼번에 다시 만든다 (lmsScraper parseTodoListHtml과 같은 문구)
+  const isQuiz = r.kind === 'quiz' || isQuizItem(item);
+  const status = deadlineStatus(item.deadlineDate ? new Date(item.deadlineDate).getTime() : NaN, isSubmitted, new Date(nowMs));
+  item.ddayBadgeText = status.badgeText;
+  item.badgeType = status.badgeType;
+  item.timeLeftText = status.timeLeftText;
+  item.statusInfo = isSubmitted ? '제출완료' : isQuiz ? (status.badgeText === '마감 지남' ? '마감됨' : '미응시') : '미제출';
+  item.description = isQuiz
+    ? `종료 시한: ${item.deadlineStr}\n유형: ${title.startsWith('[시험]') ? '시험' : '퀴즈'}`
+    : `마감 기한: ${item.deadlineStr}\n제출 상태: ${item.statusInfo}`;
+  return item;
+}
+
+/** rc_todo 행 → 온라인 강의 (정규 열 우선, 위와 같은 까닭) */
+export function lectureFromTodoRow(r: TodoDbRow): LectureItem {
+  const base = parseJson<LectureItem>(r.raw_json);
+  const isAttended = Number(r.submitted) === 1;
+  const rawProgress = r.progress !== null && r.progress !== undefined ? Number(r.progress) : (base?.progressPercent ?? 0);
+  // 워커 SQL_COMPLETE는 submitted = 1만 바꾸고 progress를 남길 수 있어, 출석 완료면 최소 100%로 맞춤
+  const progressPercent = isAttended ? Math.max(100, rawProgress) : rawProgress;
+  const due = dueOf(r);
+  const item = {
+    ...(base ?? { periodStr: '' }),
+    id: r.item_id,
+    courseId: r.course_id ?? base?.courseId ?? '',
+    courseNm: r.course_name || base?.courseNm || '',
+    title: r.title || base?.title || '',
+    isAttended,
+    progressPercent,
+  } as LectureItem;
+  if (due !== null && (!base || lectureDueAt(base) !== due)) item.periodStr = `~ ${lmsStamp(due)}`;
+  if (!base || Boolean(base.isAttended) !== isAttended || base.progressPercent !== progressPercent) {
+    item.statusInfo = isAttended ? '출석 완료' : progressPercent > 0 ? `진행중 (${progressPercent}%)` : '미수강';
+    item.timeStr = `${progressPercent}%`;
+  }
+  return item;
+}
+
+/** 마지막으로 LMS를 성공적으로 받은 시각. 한 번도 없으면 null (워커의 부분 갱신은 sync_state를 올리지 않는다) */
+export async function readLmsLastSyncAt(db: LocalDbClient, account: AccountScope): Promise<number | null> {
+  const rows = await db.query<{ at: number | null }>(
+    account,
+    "SELECT MAX(last_ok_at) AS at FROM sync_state WHERE source IN ('lms_courses', 'lms_todo', 'lms_portal_notices')"
+  );
+  const at = rows[0]?.at;
+  return at === null || at === undefined ? null : finiteMs(Number(at));
+}
+
+/** DB에서 LMS 화면 데이터를 되살린다 (사라진 할 일 제외). 정렬은 동기화 직후 화면과 같은 규칙 (utils/lmsSort) */
+export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope, nowMs: number = Date.now()): Promise<LmsSnapshot> {
   const [courseRows, todoRows, noticeRows, materialRows, bodyRows, attachmentRows] = await Promise.all([
-    db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_course ORDER BY course_id'),
-    db.query<{ kind: string; raw_json: string }>(account, 'SELECT kind, raw_json FROM rc_todo WHERE gone_at IS NULL ORDER BY item_id'),
+    // 과목·자료는 처음 받은 순서(= 학교 서버가 준 순서)로
+    db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_course ORDER BY rowid'),
+    db.query<TodoDbRow>(account, TODO_LIST_SQL),
     db.query<{
       notice_id: string;
       raw_json: string;
@@ -373,7 +471,7 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope):
       is_urgent: number;
       summary_lines: string | null;
     }>(account, COURSE_NOTICE_LIST_SQL),
-    db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_material ORDER BY material_id'),
+    db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_material ORDER BY rowid'),
     db.query<{ notice_id: string; body_html: string | null }>(account, NOTICE_BODY_SQL),
     db.query<{ notice_id: string; attachments_json: string | null }>(account, NOTICE_ATTACHMENT_SQL),
   ]);
@@ -383,10 +481,8 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope):
   const assignments: AssignmentItem[] = [];
   const lectures: LectureItem[] = [];
   for (const r of todoRows) {
-    const item = parseJson<any>(r.raw_json);
-    if (!item) continue;
-    if (r.kind === 'lecture') lectures.push(item as LectureItem);
-    else assignments.push(item as AssignmentItem);
+    if (r.kind === 'lecture') lectures.push(lectureFromTodoRow(r));
+    else assignments.push(assignmentFromTodoRow(r, nowMs));
   }
   const notices: NoticeItem[] = [];
   for (const r of noticeRows) {
@@ -403,5 +499,11 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope):
     } as NoticeItem);
   }
   const materials = materialRows.map(r => parseJson<MaterialItem>(r.raw_json)).filter(Boolean) as MaterialItem[];
-  return { courses, assignments, lectures, notices, materials };
+  return {
+    courses,
+    assignments: sortAssignments(assignments, nowMs),
+    lectures: sortLectures(lectures, nowMs),
+    notices: sortNotices(notices),
+    materials,
+  };
 }

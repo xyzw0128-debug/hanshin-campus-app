@@ -2,7 +2,7 @@
 // - 어느 DB에 쓸지: 로그인(아이디 + 비밀번호) 상태면 그 계정 DB, 아니면 게스트 DB
 // - 같은 계정의 읽기·쓰기는 계정 작업 줄(cacheTx enqueueAccountTask) 하나로 순서대로 → 로그아웃 파일 삭제가 이 작업들을 기다린다
 // - 작업 직전에 isCurrent()(로그인 세대가 그대로인지)를 확인해 로그아웃·계정 전환 뒤 늦은 쓰기가 다른 계정·지운 파일에 닿지 않게 한다
-// - DB를 쓸 수 없는 환경(배포 웹 등)에서는 실패를 삼키고 null/false: 화면은 기존 hs_lms_state·UserConfig 값으로 계속 동작
+// - DB를 쓸 수 없는 환경(배포 웹 등)에서는 실패를 삼키고 null/false: 화면은 메모리 상태·UserConfig 값으로 계속 동작
 import { getLocalDb } from '../db';
 import { accountScopeFor, GUEST_SCOPE, type AccountScope, type LocalDbClient } from '../db/types';
 import { enqueueAccountTask } from '../db/cacheTx';

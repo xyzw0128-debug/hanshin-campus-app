@@ -3,6 +3,7 @@ import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { UserConfig, AppStateData } from '../types';
 
 const CONFIG_KEY = 'hs_lms_config';
+/** v1.x 화면 상태. 읽어서 옮긴 뒤 지우기만 한다 (readLegacyAppState) */
 const STATE_KEY = 'hs_lms_state';
 
 // 하드웨어 보안 스토리지(Android KeyStore / iOS Keychain) 전용 키
@@ -153,20 +154,24 @@ export async function clearSecureStorage(): Promise<void> {
   }
 }
 
-export async function loadAppState(): Promise<AppStateData> {
+/**
+ * v1.x가 남긴 화면 상태(hs_lms_state). 2.0.0부터는 계정별 SQLite가 유일한 저장소라 새로 쓰지 않고,
+ * 업데이트 뒤 한 번 DB로 옮기고 지운다(services/appStateDb migrateLegacyStateIfNeeded). 없거나 읽을 수 없으면 null.
+ */
+export async function readLegacyAppState(): Promise<AppStateData | null> {
+  const { value } = await Preferences.get({ key: STATE_KEY });
+  if (!value) return null;
+  let parsed: unknown;
   try {
-    const { value } = await Preferences.get({ key: STATE_KEY });
-    if (!value) return DEFAULT_STATE;
-    return { ...DEFAULT_STATE, ...JSON.parse(value) };
+    parsed = JSON.parse(value);
   } catch (e) {
-    console.error('Failed to load app state', e);
-    return DEFAULT_STATE;
+    console.error('Failed to parse legacy app state', e);
+    return null;
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return { ...DEFAULT_STATE, ...(parsed as Partial<AppStateData>) };
 }
 
-export async function saveAppState(state: AppStateData): Promise<void> {
-  await Preferences.set({
-    key: STATE_KEY,
-    value: JSON.stringify(state),
-  });
+export async function removeLegacyAppState(): Promise<void> {
+  await Preferences.remove({ key: STATE_KEY });
 }

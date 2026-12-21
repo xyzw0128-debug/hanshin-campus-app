@@ -502,6 +502,48 @@ public class LocalDbInstrumentedTest {
         }
     }
 
+    /** 8단계: 활성 계정이 없으면 학교 새 글을 확인하지 않고, v1.x 번호는 계정 DB로 한 번 옮길 뿐 Prefs에 새로 쓰지 않는다 */
+    @Test
+    public void schoolPrefsAreImportOnly() throws Exception {
+        android.content.SharedPreferences p = ctx.getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        java.util.Map<String, ?> saved = new java.util.HashMap<>(p.getAll());
+        JSONArray sources = new JSONArray().put(new JSONObject().put("id", "24").put("name", "일반").put("kind", "k2"));
+        try {
+            p.edit().remove(LedgerDb.PREF_ACTIVE_ACCOUNT).remove(LedgerDb.PREF_LEGACY_SEEN_OWNER).remove(SchoolNoticeChecker.PREF_CHECKED_AT)
+                    .putString(SchoolNoticeChecker.PREF_SOURCES, sources.toString())
+                    .putString(SchoolNoticeChecker.PREF_SEEN, "{\"24\":90}")
+                    .putString(SchoolNoticeChecker.PREF_NOTIFIED, "{\"24\":100}").commit();
+            // 업데이트 뒤 아직 앱을 열지 않음: 네트워크 요청 없이 바로 끝남
+            SchoolNoticeChecker.run(ctx, true, 0L);
+            assertFalse(p.contains(SchoolNoticeChecker.PREF_CHECKED_AT));
+            assertEquals(0, SchoolNoticeChecker.seenForApp(ctx).length());
+
+            db.open(A);
+            LedgerDb.setActiveAccount(ctx, A);
+            SchoolNoticeChecker.configure(ctx, sources, new JSONObject().put("24", 120));
+            assertEquals(100L, SchoolNoticeChecker.seenForApp(ctx).getLong("24"));
+            assertFalse(p.contains(SchoolNoticeChecker.PREF_SEEN));
+            assertEquals("{\"24\":100}", p.getString(SchoolNoticeChecker.PREF_NOTIFIED, null));
+            assertEquals(120L, new JSONObject(p.getString(SchoolNoticeChecker.PREF_APP_SEEN, "{}")).getLong("24"));
+        } finally {
+            android.content.SharedPreferences.Editor e = p.edit().clear();
+            for (java.util.Map.Entry<String, ?> it : saved.entrySet()) {
+                Object v = it.getValue();
+                if (v instanceof String) e.putString(it.getKey(), (String) v);
+                else if (v instanceof Boolean) e.putBoolean(it.getKey(), (Boolean) v);
+                else if (v instanceof Integer) e.putInt(it.getKey(), (Integer) v);
+                else if (v instanceof Long) e.putLong(it.getKey(), (Long) v);
+                else if (v instanceof Float) e.putFloat(it.getKey(), (Float) v);
+                else if (v instanceof java.util.Set) {
+                    java.util.Set<String> set = new java.util.HashSet<>();
+                    for (Object o : (java.util.Set<?>) v) set.add(String.valueOf(o));
+                    e.putStringSet(it.getKey(), set);
+                }
+            }
+            e.commit();
+        }
+    }
+
     /** 7단계: 실제 SQLite에서 lg_school_baseline 기준 번호·첫 시딩·lg_notification_log 중복 차단을 검증 */
     @Test
     public void schoolBackgroundBaselineAndDedupe() throws Exception {
