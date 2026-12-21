@@ -19,3 +19,5 @@
 | 2026-12-18 | **5단계 커밋 완료** | `8247e09`, `26f8c0d`, `cc002a8` | 위 검증 결과 기준 커밋 및 `origin/feature/db-redesign` 푸시 | 6단계(공용 장부) 계획 수립 → 착수 |
 | 2026-12-18 | **5단계 요약**: 학교 공지·학사 그림자 쓰기, 게스트→계정 import, 재검증 H1·Neon 리뷰 반영 | `8247e09`, `cc002a8` | `build`(`479.60 kB`) · `test`(11스크립트, `test_school_academic` 10×3) · `testDebugUnitTest`(18/18) | 6단계 계획 |
 | 2026-12-20 | **Windows 세팅 후속 수정 3건**: hook 경로/`..`/node 폴백·차단, `test_hsctis_nexacro` `fileURLToPath`/UTF-8/CRLF, `npm audit fix` 5건 해결 | `1b19df7` | hook 24/24 · `tsc` · `test`(11스크립트) · `build` · `cap sync` · `testDebugUnitTest`(18/18) · `audit --omit=dev`(0건) | D4 반영 및 6단계 |
+| 2026-12-20 | **D4 확정**: 단일 저장소 `v1.x`(LMS) → `v2.0.0+`(종합 앱) A안 문서 반영 | `d38db19` | 문서 변경만 | 6단계 구현 착수 |
+| 2026-12-20 | **6단계 완료 + Carbon 교차 리뷰 보완 + 문서 트리 재편**: 공용 장부(`lg_*`), 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드, Carbon 리뷰(C0·H3·M4·L4·N2) 전부 수정, `docs/db-redesign/` 트리 분리(정보 손실 0%) | `f97b7a7` | `tsc` · `npm test`(12스크립트, `test_ledger` 27건) · `npm run build`(`dist/` 격리 확인) · `cap sync android` · `testDebugUnitTest --rerun`(30/30) 전수 통과 | 7단계(백그라운드 학교 새 글) 계획 수립 |

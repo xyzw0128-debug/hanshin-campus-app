@@ -9,7 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "pack:zip": "node scripts/package_clean_zip.mjs",
-    "test": "npx tsx tests/test_hsctis_nexacro.mjs && npx tsx tests/test_fixtures.mjs && node tests/test_safety_checks.mjs && node tests/check_sql_dialect.mjs && node tests/check_import_boundaries.mjs && npx tsx tests/test_local_db.mjs && npx tsx tests/test_remote_cache.mjs && npx tsx tests/test_user_state.mjs && npx tsx tests/test_events_agenda.mjs && npx tsx tests/test_school_academic.mjs && npx tsx tests/test_use_live.mjs && npx tsx tests/test_ledger.mjs && npx tsx tests/test_school_background.mjs && npx tsx tests/test_state_migration.mjs && npx tsx tests/test_public_collectors.mjs && npx tsx tests/test_new_collectors.mjs"
+    "test": "npx tsx tests/test_hsctis_nexacro.mjs && npx tsx tests/test_fixtures.mjs && node tests/test_safety_checks.mjs && node tests/check_sql_dialect.mjs && node tests/check_import_boundaries.mjs && npx tsx tests/test_local_db.mjs && npx tsx tests/test_remote_cache.mjs && npx tsx tests/test_user_state.mjs && npx tsx tests/test_events_agenda.mjs && npx tsx tests/test_school_academic.mjs && npx tsx tests/test_use_live.mjs && npx tsx tests/test_ledger.mjs && npx tsx tests/test_school_background.mjs && npx tsx tests/test_state_migration.mjs && npx tsx tests/test_public_collectors.mjs && npx tsx tests/test_new_collectors.mjs && npx tsx tests/test_v2_foundation.mjs"
   },
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "^6.0.1",

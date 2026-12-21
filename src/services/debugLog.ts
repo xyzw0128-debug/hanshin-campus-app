@@ -25,11 +25,36 @@ function timestamp(): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+const SENSITIVE_KEYS =
+  'JSESSIONID|WMONID|PHPSESSID|access_token|sso_token|SCOUTER|user_pwd|userPw|password|user_id|userId|studentNo|student_no|user_no|USER_ID|STD_NO';
+
+const COOKIE_ATTR_KEYS = new Set(['path', 'domain', 'expires', 'max-age', 'samesite']);
+
+function redactCookieHeaderValue(val: string): string {
+  return val.replace(/([A-Za-z0-9_.-]+)=([^;\s"'&,}]+)/g, (m, k: string) =>
+    COOKIE_ATTR_KEYS.has(k.toLowerCase()) ? m : `${k}=***`
+  );
+}
+
 export function redactSensitive(text: string): string {
-  return text
-    .replace(/(JSESSIONID|access_token|sso_token|SCOUTER|user_pwd|userPw|password)(["']?\s*[:=]\s*["']?)[^\s;&"',}]+/gi, '$1$2***')
-    .replace(/https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\/[^\s"']+/gi, 'https://discord.com/api/webhooks/***')
-    .replace(/(name="access_token"\s+value=")[^"]+/gi, '$1***');
+  return (
+    String(text ?? '')
+      // 1. JSON/객체 따옴표 감싼 값 전체 마스킹 (비밀번호 내 쉼표·세미콜론·공백 등 포함 시 뒤쪽 유출 방지 · M-3)
+      .replace(new RegExp(`(["']?(?:${SENSITIVE_KEYS})["']?\\s*[:=]\\s*)"(?:\\\\.|[^"\\\\])*"`, 'gi'), '$1"***"')
+      .replace(new RegExp(`(["']?(?:${SENSITIVE_KEYS})["']?\\s*[:=]\\s*)'(?:\\\\.|[^'\\\\])*'`, 'gi'), "$1'***'")
+      // 2. 따옴표 없는 key=value / key: value 마스킹
+      .replace(new RegExp(`((?:${SENSITIVE_KEYS})\\s*[:=]\\s*)[^\\s;&"',}]+`, 'gi'), '$1***')
+      // 3. Cookie / Set-Cookie 헤더 내부 모든 쿠키 값 마스킹 (키 이름은 유지해 디버깅·호환성 확보)
+      .replace(
+        /(["']?(?:set-cookie|cookie)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n,}]+)/gi,
+        (_m, prefix: string, val: string) => `${prefix}${redactCookieHeaderValue(val)}`
+      )
+      // 4. 디스코드 웹훅 주소 마스킹
+      .replace(/https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\/[^\s"']+/gi, 'https://discord.com/api/webhooks/***')
+      // 5. HTML input access_token 마스킹 (큰/작은따옴표, name↔value 속성 순서 무관)
+      .replace(/(name=["']access_token["'][^>]*\bvalue=["'])[^"']+/gi, '$1***')
+      .replace(/(value=["'])[^"']+(["'][^>]*\bname=["']access_token["'])/gi, '$1***$2')
+  );
 }
 
 function stringify(value: unknown): string {

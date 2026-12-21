@@ -92,12 +92,29 @@ export const CAMPUS_APPS: Record<string, CampusAppInfo> = {
   },
 };
 
+const PACKAGE_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
+
+/** 허용된 캠퍼스 앱 패키지 화이트리스트 (L-3) */
+export const ALLOWED_CAMPUS_PACKAGES: ReadonlySet<string> = new Set(
+  Object.values(CAMPUS_APPS).flatMap(app => [app.packageName, ...(app.fallbackPackages || [])])
+);
+
+export function isValidCampusPackage(packageName: string): boolean {
+  return PACKAGE_NAME_RE.test(packageName) && ALLOWED_CAMPUS_PACKAGES.has(packageName);
+}
+
 /**
- * 안드로이드 Intent URI 빌더 (웹 및 이전 호환용)
+ * 안드로이드 Intent URI 빌더 (웹 및 이전 호환용, 패키지명 화이트리스트·정규식 검증 · L-3)
  */
 export function buildIntentUri(packageName: string, fallbackUrl?: string): string {
-  const fallback = fallbackUrl || `https://play.google.com/store/apps/details?id=${packageName}`;
-  return `intent:#Intent;package=${packageName};S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
+  if (!isValidCampusPackage(packageName)) {
+    throw new Error(`허용되지 않은 앱 패키지명입니다: ${packageName}`);
+  }
+  const safeFallback =
+    fallbackUrl && /^https:\/\/play\.google\.com\/store\/apps\/details\?id=/.test(fallbackUrl)
+      ? fallbackUrl
+      : `https://play.google.com/store/apps/details?id=${encodeURIComponent(packageName)}`;
+  return `intent:#Intent;package=${encodeURIComponent(packageName)};S.browser_fallback_url=${encodeURIComponent(safeFallback)};end`;
 }
 
 /**
@@ -121,9 +138,14 @@ export async function launchCampusApp(appKeyOrPackage: 'attendance' | 'sugang' |
       CAMPUS_APPS[appKeyOrPackage] ||
       Object.values(CAMPUS_APPS).find(a => a.packageName === appKeyOrPackage || a.fallbackPackages?.includes(appKeyOrPackage));
 
-    const packageName = app ? app.packageName : appKeyOrPackage;
-    const fallbackPackages = app?.fallbackPackages || [];
-    const storeUrl = app ? app.storeUrl : `https://play.google.com/store/apps/details?id=${packageName}`;
+    if (!app) {
+      addLog(appKeyOrPackage, 'native_fail', t0, 'rejected unknown campus app');
+      return;
+    }
+
+    const packageName = app.packageName;
+    const fallbackPackages = (app.fallbackPackages || []).filter(isValidCampusPackage);
+    const storeUrl = app.storeUrl;
 
     const isNative = typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform && Capacitor.isNativePlatform();
 

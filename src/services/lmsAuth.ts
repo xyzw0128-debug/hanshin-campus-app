@@ -134,6 +134,14 @@ export class LmsAuthService {
       }
     }
 
+    // 새 SSO 로그인 진입 시 이전 계정의 정적 프로필·HTML 캐시를 즉시 비워 4단계 실패 시 잔존을 막는다 (H-1)
+    this.loggedIn = false;
+    this.loggedInUser = '';
+    this.userNo = '';
+    this.userName = '';
+    this.deptName = '';
+    this.cachedMainViewHtml = '';
+
     // SSO 로그인은 PC의 LMS 세션을 끊을 수 있으므로 호출 시점을 기록
     debugLog('auth', `SSO 로그인 수행 (force=${force})`, { net: networkType() });
 

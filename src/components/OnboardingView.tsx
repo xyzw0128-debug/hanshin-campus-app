@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
 import { isReleaseBuild } from '../services/buildPolicy';
+import { V2Icon } from './v2';
 
 interface OnboardingViewProps {
   onLogin: (userId: string, userPw: string, options?: { rememberId: boolean; autoLogin: boolean }) => Promise<void>;
@@ -9,10 +9,14 @@ interface OnboardingViewProps {
   initialRememberId?: boolean;
   /** 로그인 화면으로 돌아온 이유 (예: 저장된 비밀번호가 틀림) */
   notice?: string | null;
-  /** 로그인 없이 학교 소식(홈페이지 공지·학사일정) 보기 (docs/ia-redesign.md 2.2) */
+  /** 로그인 없이 공개 정보(학교 소식·학사일정·전화번호부) 둘러보기 */
   onBrowseNews?: () => void;
 }
 
+/**
+ * 한신대 통합 로그인 화면 (v2.0).
+ * 한신대 포털 아이디는 학번과 다른 학생도 있으므로 라벨은 항상 "아이디 / 비밀번호"를 사용한다(D5).
+ */
 export const OnboardingView: React.FC<OnboardingViewProps> = ({
   onLogin,
   isLoading,
@@ -21,7 +25,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   notice,
   onBrowseNews,
 }) => {
-  // 배포 앱: 로그인 옵션 숨김 (자동 로그인·아이디 저장은 항상 켜짐)
   const release = isReleaseBuild();
   const [userId, setUserId] = useState(initialUserId);
   const [userPw, setUserPw] = useState('');
@@ -47,50 +50,67 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
     try {
       setIsSubmitting(true);
-      // 자동 로그인은 저장된 아이디가 있어야 동작하므로 아이디 저장을 함께 적용
       await onLogin(
         trimmedId,
         userPw,
-        release ? { rememberId: true, autoLogin: true } : { rememberId: rememberId || autoLogin, autoLogin }
+        release
+          ? { rememberId: true, autoLogin: true }
+          : { rememberId: rememberId || autoLogin, autoLogin },
       );
-    } catch (err: any) {
-      setErrorMessage(
-        err?.message || '아이디 또는 비밀번호가 올바르지 않습니다. 다시 확인해주세요.'
-      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
+      setErrorMessage(msg || '아이디 또는 비밀번호가 올바르지 않습니다. 다시 확인해주세요.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const field = 'block w-full h-[52px] bg-transparent border-b-2 border-primary text-[19px] font-semibold text-on-surface placeholder:text-on-surface-muted placeholder:font-normal placeholder:text-body-l focus:outline-none disabled:opacity-50';
-
   return (
-    <div className="flex-1 overflow-y-auto no-scrollbar px-5 pt-8 pb-10 bg-surface-container">
-      <h1 className="text-[24px] leading-[32px] font-bold text-on-surface break-keep max-w-[250px]">과제 마감, 놓치지 않게 알려 줄게요</h1>
-      <p className="mt-2 text-body-m text-on-surface-muted break-keep">학교 포털 계정 하나로 LMS와 종합정보를 함께 불러와요.</p>
+    <div className="flex-1 overflow-y-auto no-scrollbar bg-bg text-ink px-5 pt-10 pb-10 flex flex-col">
+      <div className="self-center w-[60px] h-[60px] rounded-[18px] bg-accent text-on-accent grid place-items-center text-[26px] font-extrabold shadow-sm">
+        한
+      </div>
+      <h1 className="text-center text-[21px] leading-[28px] font-bold tracking-[-0.01em] mt-3.5">
+        한신대 통합 로그인
+      </h1>
+      <p className="text-center text-[13.5px] leading-[20px] text-ink-2 mt-1.5 mb-6 max-w-[300px] self-center">
+        포털 아이디와 비밀번호로 한 번 로그인하면 LMS · 종합정보 · 전자출결 · 이룸이 함께 연결돼요.
+      </p>
 
-      {notice && <div className="mt-4 p-4 bg-soon-container rounded-control text-body-m text-soon break-keep">{notice}</div>}
+      {notice && (
+        <div
+          role="status"
+          className="mb-4 px-3.5 py-3 rounded-surface bg-soon-soft text-soon-ink text-[13px] leading-[19px] flex gap-2 items-start"
+        >
+          <V2Icon name="warn" size={17} className="mt-0.5" />
+          <span>{notice}</span>
+        </div>
+      )}
 
-      <form onSubmit={handleSubmit} className="mt-8 space-y-8">
-        <label className="block text-body-m text-on-surface-muted">
-          아이디
-          <input
-            type="text"
-            autoComplete="username"
-            autoCapitalize="none"
-            placeholder="포털 아이디"
-            value={userId}
-            onChange={e => {
-              setUserId(e.target.value);
-              if (errorMessage) setErrorMessage(null);
-            }}
-            disabled={isBusy}
-            className={field}
-          />
+      <form onSubmit={handleSubmit} className="flex flex-col">
+        <label className="flex flex-col gap-1.5 mb-3">
+          <span className="text-[13px] font-semibold text-ink-2">아이디</span>
+          <div className="h-[50px] rounded-card bg-surface ring-1 ring-inset ring-line focus-within:ring-2 focus-within:ring-accent px-3.5 flex items-center">
+            <input
+              type="text"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="포털 아이디"
+              value={userId}
+              onChange={e => {
+                setUserId(e.target.value);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              disabled={isBusy}
+              className="w-full h-full bg-transparent border-0 outline-none text-[16px] text-ink placeholder:text-ink-3 disabled:opacity-50"
+            />
+          </div>
         </label>
-        <div className="relative">
-          <label className="block text-body-m text-on-surface-muted">
-            비밀번호
+
+        <label className="flex flex-col gap-1.5 mb-2">
+          <span className="text-[13px] font-semibold text-ink-2">비밀번호</span>
+          <div className="h-[50px] rounded-card bg-surface ring-1 ring-inset ring-line focus-within:ring-2 focus-within:ring-accent pl-3.5 pr-1 flex items-center">
             <input
               type={showPw ? 'text' : 'password'}
               autoComplete="current-password"
@@ -101,67 +121,99 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                 if (errorMessage) setErrorMessage(null);
               }}
               disabled={isBusy}
-              className={`${field} pr-12`}
+              className="flex-1 min-w-0 h-full bg-transparent border-0 outline-none text-[16px] text-ink placeholder:text-ink-3 disabled:opacity-50"
             />
-          </label>
+            <button
+              type="button"
+              onClick={() => setShowPw(v => !v)}
+              aria-label={showPw ? '비밀번호 숨기기' : '비밀번호 보기'}
+              className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink-3 active:bg-surface-2 shrink-0"
+            >
+              <V2Icon name={showPw ? 'eyeOff' : 'eye'} size={20} />
+            </button>
+          </div>
+        </label>
+
+        {/* 로그인 옵션 분리 (디버그 빌드 전용 — 배포 빌드는 항상 자동 로그인·아이디 저장 유지) */}
+        {!release && (
+          <div className="flex items-center gap-5 my-1">
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={autoLogin}
+              disabled={isBusy}
+              onClick={() => setAutoLogin(v => !v)}
+              className="inline-flex items-center gap-2 min-h-11 text-[14px] text-ink disabled:opacity-50"
+            >
+              <span
+                className={`w-[22px] h-[22px] rounded-[6px] grid place-items-center transition-colors ${
+                  autoLogin
+                    ? 'bg-accent text-on-accent'
+                    : 'ring-1 ring-inset ring-line-strong text-transparent'
+                }`}
+              >
+                <V2Icon name="check" size={14} strokeWidth={2.3} />
+              </span>
+              <span>자동 로그인</span>
+            </button>
+
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={rememberId || autoLogin}
+              disabled={isBusy || autoLogin}
+              onClick={() => setRememberId(v => !v)}
+              className="inline-flex items-center gap-2 min-h-11 text-[14px] text-ink disabled:opacity-50"
+            >
+              <span
+                className={`w-[22px] h-[22px] rounded-[6px] grid place-items-center transition-colors ${
+                  rememberId || autoLogin
+                    ? 'bg-accent text-on-accent'
+                    : 'ring-1 ring-inset ring-line-strong text-transparent'
+                }`}
+              >
+                <V2Icon name="check" size={14} strokeWidth={2.3} />
+              </span>
+              <span>아이디 저장</span>
+            </button>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mt-2 px-3.5 py-3 rounded-surface bg-urgent-soft text-urgent text-[13px] leading-[19px] flex gap-2 items-start"
+          >
+            <V2Icon name="warn" size={17} className="mt-0.5" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={isBusy}
+          className="mt-4 w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-55"
+        >
+          {isBusy && <V2Icon name="sync" size={17} className="animate-spin" />}
+          <span>{isBusy ? '로그인 확인 중이에요' : '로그인'}</span>
+        </button>
+
+        {onBrowseNews && (
           <button
             type="button"
-            onClick={() => setShowPw(!showPw)}
-            aria-label={showPw ? '비밀번호 숨기기' : '비밀번호 보기'}
-            className="absolute right-0 bottom-0.5 w-12 h-12 flex items-center justify-center text-on-surface-muted"
+            onClick={onBrowseNews}
+            disabled={isBusy}
+            className="mt-2 self-center min-h-11 px-3 text-[13.5px] font-semibold text-accent-ink inline-flex items-center gap-1 disabled:opacity-50"
           >
-            {showPw ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+            <span>로그인 없이 둘러보기</span>
+            <V2Icon name="chev" size={14} />
           </button>
-        </div>
-
-          {/* 로그인 옵션 분리: 아이디 저장 & 자동 로그인 유지 (디버그 빌드만) */}
-          {!release && (
-          <div className="flex items-center justify-between pt-1 px-0.5 text-xs text-on-surface-variant">
-            <label className="flex items-center gap-1.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberId || autoLogin}
-                onChange={e => setRememberId(e.target.checked)}
-                disabled={isBusy || autoLogin}
-                title={autoLogin ? '자동 로그인 사용 시 아이디는 항상 저장됩니다' : undefined}
-                className="w-3.5 h-3.5 rounded text-hs-700 dark:text-hs-500 focus:ring-hs-500 border-outline dark:bg-zinc-800"
-              />
-              <span className="font-semibold text-label-s">아이디 저장</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoLogin}
-                onChange={e => setAutoLogin(e.target.checked)}
-                disabled={isBusy}
-                className="w-3.5 h-3.5 rounded text-hs-700 dark:text-hs-500 focus:ring-hs-500 border-outline dark:bg-zinc-800"
-              />
-              <span className="font-semibold text-label-s">자동 로그인 유지</span>
-            </label>
-          </div>
-          )}
-
-        <div className="space-y-2">
-          {errorMessage && (
-            <p role="alert" className="p-3.5 bg-urgent-container rounded-control text-body-m text-urgent break-keep">
-              {errorMessage}
-            </p>
-          )}
-          <button type="submit" disabled={isBusy} className="w-full min-h-[52px] bg-primary text-on-primary text-body-l font-bold rounded-control disabled:opacity-50">
-            {isBusy ? '로그인 확인 중이에요' : '로그인'}
-          </button>
-          {onBrowseNews && (
-            <button type="button" onClick={onBrowseNews} disabled={isBusy} className="w-full min-h-12 text-body-l font-semibold text-primary disabled:opacity-50">
-              로그인 없이 학교 소식 보기
-            </button>
-          )}
-        </div>
+        )}
       </form>
 
-      <div className="mt-6 p-4 bg-surface-container-high rounded-control text-body-m text-on-surface break-keep">
-        <b className="block font-semibold">학생이 만든 비공식 앱이에요</b>
-        학교가 운영하지 않아요. 비밀번호는 이 휴대폰에만 암호화해서 저장하고, 학교 로그인에만 써요.
-      </div>
+      <p className="mt-auto pt-6 text-center text-[11.5px] leading-[17px] text-ink-3">
+        비밀번호는 이 기기의 암호화 저장소에만 보관되며 학교 로그인 서버에만 전송돼요.
+      </p>
     </div>
   );
 };

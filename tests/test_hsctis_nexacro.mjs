@@ -29,7 +29,7 @@ import {
 import {
   mergeDayTimetable,
   SUBJECT_PALETTE,
-} from '../src/components/AcademicView.js';
+} from '../src/utils/timetable.ts';
 // window를 흉내 내기 전에 불러와 둠 (브라우저면 뒤로가기 이벤트를 등록하는 모듈)
 import '../src/services/backNav.ts';
 import {
@@ -2070,7 +2070,7 @@ console.log('\nTest 33: Real timetable HAR parsing (ul72_0272017) & menu codes..
 {
   const { HsctisScraperService } = await import('../src/services/hsctisScraper.js');
   const { NexacroClient, parseDatasets } = await import('../src/services/nexacroClient.js');
-  const { mergeDayTimetable } = await import('../src/components/AcademicView.tsx');
+  const { mergeDayTimetable } = await import('../src/utils/timetable.ts');
 
   const harPath = harFile('hsctis.hs.ac.kr_Archive [26-10-04 19-00-00].har');
   if (fs.existsSync(harPath)) {
@@ -3633,7 +3633,6 @@ console.log('\nTest 56: New screens rules...');
 // ============================================================================
 console.log('\nTest 55: Design token contrast & urgency...');
 {
-  const { DEFAULT_GRAY, SHADES } = await import('../src/utils/themeColor.ts');
   const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const block = sel => {
     const m = css.match(new RegExp(`(^|\\n)${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`));
@@ -3642,33 +3641,29 @@ console.log('\nTest 55: Design token contrast & urgency...');
   };
   const rootVars = block(':root');
   const darkVars = block('.dark');
-  const hexRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
   const lum = ([r, g, b]) => {
     const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
   };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
-  // 글자/배경 짝과 최소 대비. 3:1 은 굵은 꼬리표·큰 숫자·테두리처럼 큰 글자나 그래픽에만
+  // 글자/배경 짝과 최소 대비 (v2 --rgb-* 시맨틱 토큰, 라이트·다크)
   const PAIRS = [
-    ['on-surface', 'surface', 4.5], ['on-surface', 'surface-container', 4.5], ['on-surface', 'surface-container-high', 4.5],
-    ['on-surface-variant', 'surface', 4.5], ['on-surface-variant', 'surface-container', 4.5], ['on-surface-variant', 'surface-container-high', 4.5],
-    ['on-surface-muted', 'surface', 4.5], ['on-surface-muted', 'surface-container', 4.5],
-    ['on-surface-muted', 'surface-container-high', 3],
-    ['on-primary', 'primary', 4.5], ['on-primary-container', 'primary-container', 4.5],
-    ['primary', 'surface', 4.5], ['primary', 'surface-container', 4.5], ['primary', 'primary-container', 4.5],
-    ['on-urgent', 'urgent', 4.5], ['urgent', 'urgent-container', 4.5], ['urgent', 'surface-container', 4.5],
-    ['on-soon', 'soon', 4.5], ['soon', 'soon-container', 4.5], ['soon', 'surface-container', 4.5],
-    ['on-done', 'done', 4.5], ['done', 'done-container', 4.5], ['done', 'surface-container', 4.5],
+    ['rgb-ink', 'rgb-bg', 4.5], ['rgb-ink', 'rgb-surface', 4.5], ['rgb-ink', 'rgb-surface-2', 4.5],
+    ['rgb-ink-2', 'rgb-bg', 4.5], ['rgb-ink-2', 'rgb-surface', 4.5], ['rgb-ink-2', 'rgb-surface-2', 4.5],
+    ['rgb-ink-3', 'rgb-bg', 4.5], ['rgb-ink-3', 'rgb-surface', 4.5], ['rgb-ink-3', 'rgb-surface-2', 3],
+    ['rgb-on-accent', 'rgb-accent', 4.5], ['rgb-accent-ink', 'rgb-accent-soft', 4.5],
+    ['rgb-accent', 'rgb-bg', 4.5], ['rgb-accent', 'rgb-surface', 4.5],
+    ['rgb-urgent', 'rgb-bg', 4.5], ['rgb-urgent', 'rgb-urgent-soft', 4.5],
+    ['rgb-soon-ink', 'rgb-bg', 4.5], ['rgb-soon-ink', 'rgb-soon-soft', 4.5],
+    ['rgb-ok', 'rgb-bg', 4.5], ['rgb-ok', 'rgb-ok-soft', 4.5],
+    ['rgb-info', 'rgb-bg', 4.5], ['rgb-info', 'rgb-info-soft', 4.5],
   ];
   const failures = [];
-  const zinc = Object.fromEntries(SHADES.map(sh => [`zinc-${sh}`, hexRgb(DEFAULT_GRAY[sh])]));
   for (const [mode, vars] of [['light', rootVars], ['dark', { ...rootVars, ...darkVars }]]) {
     const resolve = name => {
       const v = vars[name];
       assert.ok(v, `${mode}: --${name} 정의 없음`);
-      const ref = v.match(/^var\(--(zinc-\d+)\)$/);
-      if (ref) return zinc[ref[1]];
       const nums = v.replace(/\/\*.*?\*\//g, '').trim().split(/\s+/).map(Number);
       assert.ok(nums.length === 3 && nums.every(n => n >= 0 && n <= 255), `${mode}: --${name} 값 '${v}'`);
       return nums;
@@ -3679,8 +3674,6 @@ console.log('\nTest 55: Design token contrast & urgency...');
     }
   }
   assert.deepStrictEqual(failures, [], '대비 부족:\n' + failures.join('\n'));
-  // 기본 :root 회색은 DEFAULT_GRAY 와 같아야 함 (첫 화면 깜빡임 방지)
-  for (const sh of SHADES) assert.strictEqual(rootVars[`zinc-${sh}`], hexRgb(DEFAULT_GRAY[sh]).join(' '), `--zinc-${sh}`);
 
   const { urgencyOf } = await import('../src/utils/urgency.ts');
   const now = new Date(2026, 10, 29, 9).getTime();

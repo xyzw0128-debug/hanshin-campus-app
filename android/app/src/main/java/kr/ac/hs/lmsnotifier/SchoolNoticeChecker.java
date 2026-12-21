@@ -74,6 +74,25 @@ final class SchoolNoticeChecker {
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
     private static final Pattern CHARSET = Pattern.compile("(?i)charset=\"?([\\w.-]+)");
+    /** 브리지로 전달된 site·bbs·page 경로 조각 허용 패턴 (L-2) */
+    private static final Pattern SAFE_SEGMENT = Pattern.compile("^[A-Za-z0-9_]+$");
+    private static final int MAX_REDIRECTS = 3;
+
+    static boolean isSafeSegment(String value) {
+        return value != null && SAFE_SEGMENT.matcher(value).matches();
+    }
+
+    static boolean isAllowedRedirectUrl(URL url) {
+        if (url == null || !"https".equalsIgnoreCase(url.getProtocol())) return false;
+        String host = url.getHost();
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return "www.hs.ac.kr".equals(h)
+                || "hslib.hs.ac.kr".equals(h)
+                || "swuniv.hs.ac.kr".equals(h)
+                || "job.hs.ac.kr".equals(h)
+                || "him.hs.ac.kr".equals(h);
+    }
 
     /** 단위 테스트용 의존성 주입 인터페이스 */
     interface Fetcher {
@@ -514,11 +533,15 @@ final class SchoolNoticeChecker {
             case "k2": {
                 String site = src.optString("site", "kor");
                 String bbs = src.optString("bbs", id);
+                if (!isSafeSegment(site) || !isSafeSegment(bbs)) return new ArrayList<>();
                 return SchoolNoticeParser.parseBoardList(
                         get(HOMEPAGE + "/bbs/" + site + "/" + bbs + "/artclList.do?page=1&row=" + K2_ROWS), id);
             }
-            case "hslib":
-                return SchoolNoticeParser.parseHslib(get(HSLIB + "/sb/" + src.optString("page", "default_notice") + "_list.mir"), id);
+            case "hslib": {
+                String page = src.optString("page", "default_notice");
+                if (!isSafeSegment(page)) return new ArrayList<>();
+                return SchoolNoticeParser.parseHslib(get(HSLIB + "/sb/" + page + "_list.mir"), id);
+            }
             case "swNotice":
                 return SchoolNoticeParser.parseSwNotice(get(SW + "/bbs/board.php?bo_table=07_01"), id);
             case "swProgram":
@@ -550,50 +573,76 @@ final class SchoolNoticeChecker {
     }
 
     private static String request(String method, String url, String form) throws java.io.IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            conn.setRequestMethod(method);
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", USER_AGENT);
-            conn.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9");
-            if (form != null) {
-                byte[] body = form.getBytes(StandardCharsets.UTF_8);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
-                conn.setRequestProperty("X-Requested-With", "XMLHttpRequest");
-                conn.setRequestProperty("Origin", JOB);
-                conn.setRequestProperty("Referer", JOB + "/");
-                conn.setFixedLengthStreamingMode(body.length);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body);
-                }
+        URL currentUrl = new URL(url);
+        String curMethod = method;
+        String curForm = form;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (!isAllowedRedirectUrl(currentUrl)) {
+                throw new java.io.IOException("blocked host");
             }
-            int code = conn.getResponseCode();
-            if (code >= 400) throw new java.io.IOException("HTTP " + code);
-            Charset cs = StandardCharsets.UTF_8;
-            String type = conn.getContentType();
-            Matcher m = CHARSET.matcher(type == null ? "" : type);
-            if (m.find()) {
-                try {
-                    cs = Charset.forName(m.group(1));
-                } catch (IllegalArgumentException ignored) {
+            HttpURLConnection conn = (HttpURLConnection) currentUrl.openConnection();
+            try {
+                conn.setRequestMethod(curMethod);
+                // 자동 리다이렉트를 끄고 허용된 학교 HTTPS 호스트만 수동 추적 (L-2)
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", USER_AGENT);
+                conn.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9");
+                if (curForm != null && !"GET".equalsIgnoreCase(curMethod)) {
+                    byte[] body = curForm.getBytes(StandardCharsets.UTF_8);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+                    conn.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+                    conn.setRequestProperty("Origin", JOB);
+                    conn.setRequestProperty("Referer", JOB + "/");
+                    conn.setFixedLengthStreamingMode(body.length);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(body);
+                    }
                 }
-            }
-            try (InputStream is = conn.getInputStream()) {
-                ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                byte[] chunk = new byte[8192];
-                int n;
-                while ((n = is.read(chunk)) > 0) {
-                    buf.write(chunk, 0, n);
-                    if (buf.size() > MAX_BODY_BYTES) throw new java.io.IOException("response too large");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty() || hop == MAX_REDIRECTS) {
+                        throw new java.io.IOException("HTTP " + code);
+                    }
+                    URL nextUrl = new URL(currentUrl, loc);
+                    if (!isAllowedRedirectUrl(nextUrl)) {
+                        throw new java.io.IOException("blocked redirect");
+                    }
+                    if (code == 303 || ((code == 301 || code == 302) && "POST".equalsIgnoreCase(curMethod))) {
+                        curMethod = "GET";
+                        curForm = null;
+                    }
+                    currentUrl = nextUrl;
+                    continue;
                 }
-                return new String(buf.toByteArray(), cs);
+                if (code >= 400) throw new java.io.IOException("HTTP " + code);
+                Charset cs = StandardCharsets.UTF_8;
+                String type = conn.getContentType();
+                Matcher m = CHARSET.matcher(type == null ? "" : type);
+                if (m.find()) {
+                    try {
+                        cs = Charset.forName(m.group(1));
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
+                try (InputStream is = conn.getInputStream()) {
+                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    int n;
+                    while ((n = is.read(chunk)) > 0) {
+                        buf.write(chunk, 0, n);
+                        if (buf.size() > MAX_BODY_BYTES) throw new java.io.IOException("response too large");
+                    }
+                    return new String(buf.toByteArray(), cs);
+                }
+            } finally {
+                conn.disconnect();
             }
-        } finally {
-            conn.disconnect();
         }
+        throw new java.io.IOException("too many redirects");
     }
 
     private static SharedPreferences prefs(Context context) {

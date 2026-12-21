@@ -186,11 +186,11 @@ public class BackgroundSyncWorker extends Worker {
                 cookie = altCookie;
             }
         }
+        String savedCookieCopy = SessionCookieStore.read(prefs);
         if (cookie == null || !cookie.contains("JSESSIONID")) {
-            // 앱 종료 시 CookieManager의 세션 쿠키가 삭제되므로 보관해 둔 사본 사용
-            String savedCookie = prefs.getString(PREF_SESSION_COOKIE, null);
-            if (savedCookie != null && savedCookie.contains("JSESSIONID")) {
-                cookie = savedCookie;
+            // 앱 종료 시 CookieManager의 세션 쿠키가 삭제되므로 KeyStore 암호화 보관 사본 사용 (L-2)
+            if (savedCookieCopy != null && savedCookieCopy.contains("JSESSIONID")) {
+                cookie = savedCookieCopy;
                 cookieSource = "saved copy";
             }
         }
@@ -212,7 +212,7 @@ public class BackgroundSyncWorker extends Worker {
         DebugLog.log(context, "worker", "session cookie: "
                 + (cookie != null && cookie.contains("JSESSIONID") ? "found via " + cookieSource + " " + DebugLog.sessionTag(cookie) : "none")
                 + " | header " + (manualCookieHeader ? "manual" : "via app")
-                + " | saved " + DebugLog.sessionTag(prefs.getString(PREF_SESSION_COOKIE, null))
+                + " | saved " + DebugLog.sessionTag(savedCookieCopy)
                 + " on " + prefs.getString(PREF_SESSION_NET, "?")
                 + " | now " + DebugLog.network(context)
                 + " | ok " + minutesAgo(prefs.getLong(PREF_SESSION_OK_AT, 0L)) + " ago");
@@ -566,8 +566,7 @@ public class BackgroundSyncWorker extends Worker {
                 if (!before.equals(after)) DebugLog.log(context, "worker", "server set new session " + before + " -> " + after);
                 if (refreshed != null && refreshed.contains("JSESSIONID")) {
                     result.refreshedCookie = refreshed;
-                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit().putString(PREF_SESSION_COOKIE, refreshed).apply();
+                    SessionCookieStore.save(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), refreshed);
                 }
             }
         } finally {

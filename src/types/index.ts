@@ -109,7 +109,8 @@ export interface UserConfig {
   hideGrades?: boolean; // 성적 화면 평점 가리기
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   setupDone?: boolean; // 로그인 뒤 처음 설정(알림·절전·시간표)을 마침 (components/SetupView.tsx)
-  subjectTheme?: 'clear' | 'soft' | 'vivid' | 'one' | 'gray'; // 시간표·과목 색 (utils/subjectTheme.ts, 기본 clear)
+  subjectTheme?: 'gibon' | 'songrim' | 'danpung' | 'bada' | 'meok' | 'clear' | 'soft' | 'vivid' | 'one' | 'gray'; // 시간표·과목 팔레트 5종 (구 clear/soft/vivid/one/gray 자동 매핑)
+  courseColorOverrides?: Record<string, number>; // 과목별 개별 색 오버라이드 (course_id 또는 정규화 과목명 → 0~7)
   schoolBoardAlerts?: string[]; // 켠 학교 새 글 출처 id (data/schoolSources.ts). 기본 없음 = 모두 꺼짐
   schoolBoardSubscribed?: string[]; // 목록에 표시할 학교 출처 id (알림은 끄고 목록만 구독 가능. 미설정 시 schoolBoardAlerts를 따름)
   schoolDeptAuto?: string; // 학적으로 찾아 자동으로 켠 학과 게시판 id (쉼표로). 학생이 끈 뒤 다시 켜지 않게 (deptSourcesToEnable)

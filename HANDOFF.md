@@ -8,10 +8,10 @@
 
 ## 1. 현재 위치
 
-- **브랜치**: `main` (원격 `origin`: `https://github.com/xyzw0128-debug/hanshin-campus-app.git`, `legacy/v1-lms`·`v1.4.0` 태그 동결, `feature/db-redesign` 병합 완료)
-- **최근 커밋**: `feature/db-redesign` → `main` 병합 (`84ee452`)
-- **워킹트리 상태**: **v2.0.0 UI 전 1단계(데이터 수집기 보강) 구현 + Opus 독립 교차 리뷰(C0·H1·M7·L7·N4) 전부 반영 완료 (커밋 대기)**.
-- **다음 할 일**: 1단계 수집기 보강 커밋 → **2단계(`feature/v2-ui-redesign`) 조합 시안 수정판 기준 UI 전면 재구성**(`schoolBoardSubscribed` 토글·전화번호부·당해학기 성적·이룸 마일리지·도서관 대출/반납·ID/PW 로그인 화면 포함, 식단표 이미지 제외) → 실계정 `v1.4.0 → v2.0.0` 덮어쓰기 검증 → `v2.0.0` 릴리스 APK 배포.
+- **브랜치**: `feature/v2-ui-redesign` (기준 `main` `74c5992`, `origin/main` 푸시 완료)
+- **최근 커밋**: `74c5992` (`feat(v2): 1단계 데이터 수집기 보강 및 Opus 교차 리뷰 반영`)
+- **워킹트리 상태**: 2단계 UI 전면 재구성([`docs/v2-ui-redesign.md`](docs/v2-ui-redesign.md)) **U0 ~ U5 완료** + **Opus 독립 교차 리뷰(C0·H1·M9·L14·N5) 전면 반영** + **`lmsTest36`(API 36) 에뮬레이터 라이트/다크 실확인**(오류 0건) + **Carbon High 보안 전용 독립 리뷰(C0·H1·M4·L3·I1) 전수 반영(H-1 인증 싱글턴/쿠키 일괄 초기화, M-1 `openExternal`/학교 호스트/릴리스 URL 검증, M-2 로그아웃·계정 전환 개인 설정·배포 아이디 정리, M-3 알림/디버그 로그 파기·`redactSensitive` 강화, M-4 프로덕션 CSP 강화, L-1 개발 프록시 리다이렉트·쿠키 격리, L-2 KeyStore AES-256-GCM 세션 쿠키 암호화·`SchoolNoticeChecker` 검증, L-3 캠퍼스 앱 화이트리스트)** 및 회귀 테스트 통과(메인 번들 **`324.41 kB`**, JUnit **44/44**, 커밋 대기).
+- **다음 할 일**: 사용자 확인 후 `feature/v2-ui-redesign` 커밋 → `main` 병합·푸시 → (사용자 확인 시) 실계정 `v1.4.0 → v2.0.0` 덮어쓰기 검증 → 서명된 `v2.0.0` 릴리스 APK 빌드 및 GitHub Release 배포.
 
 ---
 
@@ -79,8 +79,8 @@
 
 | 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
 | --- | --- | --- | --- | --- |
-| 2026-12-20 | **D4 확정**: 단일 저장소 `v1.x`(LMS) → `v2.0.0+`(종합 앱) A안 문서 반영 | `d38db19` | 문서 변경만 | 6단계 구현 착수 |
-| 2026-12-20 | **6단계 완료 + Carbon 교차 리뷰 보완 + 문서 트리 재편**: 공용 장부(`lg_*`), 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드, Carbon 리뷰(C0·H3·M4·L4·N2) 전부 수정, `docs/db-redesign/` 트리 분리(정보 손실 0%) | `f97b7a7` | `tsc` · `npm test`(12스크립트, `test_ledger` 27건) · `npm run build`(`dist/` 격리 확인) · `cap sync android` · `testDebugUnitTest --rerun`(30/30) 전수 통과 | **7단계(백그라운드 학교 새 글) 계획 수립** |
 | 2026-12-21 | **7단계 완료 + Opus 교차 리뷰 보완 + 저장소·v1.4.0 정리**: D3(`lib/academic` 제외), `SchoolNoticeChecker` DB 이전, Opus 리뷰 반영, 실험 파일·스킬·원격 브랜치 17개 정리, `v1.4.0` APK/Release·`legacy/v1-lms` 동결·`hanshin-campus-app` 리네임 | `8a26dda`, `4ef275a`, `87cc57f` | `build`(`487.15 kB`) · `test`(13스크립트) · `cap sync` · `testDebugUnitTest`(40/40) · `v1.4.0` APK(`1.58 MB`) 빌드·릴리스 완료 | **8단계(정리 · `v2.0.0` 전환) 착수** |
 | 2026-12-21 | **8단계 완료 + 교차 리뷰 + `lmsTest36`(API 36) 에뮬레이터 검증 + `main` 병합**: `hs_lms_state` 제거·1회 이관(`appStateDb`), 워커 `rc_todo` 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0`(`한신대 앱`) 전환, Carbon 리뷰 반영, 분업 규칙 고정, 에뮬레이터 실측 및 `main` 병합 완료 | `dae7618`, `9c276d3` | `build`(`501.79 kB`) · `test`(14스크립트, `test_state_migration` 17건) · JUnit(40/40) · **에뮬레이터(API 36) `LocalDbInstrumentedTest` 13/13 · `bmgr` 백업 차단 · `hs_lms_state` 자동 이관·삭제(`68ms`) 통과** | **v2.0.0 수집기 보강(1단계) → UI 전면 재구성(2단계)** |
-| 2026-12-21 | **v2.0.0 1단계(데이터 수집기 보강) 완료 + Opus 독립 교차 리뷰 반영**: 교내 전화번호부(`4986/4987`), 학교 공지 본문·첨부·3줄 요약, 출처 구독/알림 2단 분리, LMS 첨부 링크(`rc_course_notice_body` 영속화), HSCTIS `1483` 당해학기 성적, 이룸 누적 마일리지, 도서관(`hslib`) SSO 쿠키 재사용 대출/반납, Opus 리뷰(H1 계정전환 세션 격리·M1~M7·L1~L7·N1~N4) 전부 반영 | *(워킹트리)* | `npm test`(16스크립트: `test_public_collectors` 6건·`test_new_collectors` 7건 포함) · `npm run build` · `cap sync android` 통과 | 1단계 커밋 → **2단계 UI 전면 재구성 로드맵 & 구현** |
+| 2026-12-21 | **v2.0.0 1단계(데이터 수집기 보강) 커밋·푸시 + 2단계 UI 로드맵 수립**: 1단계 `main` 커밋(`74c5992`)·임시 파일 정리·`feature/v2-ui-redesign` 분기, [`docs/v2-ui-redesign.md`](docs/v2-ui-redesign.md) U0~U5 로드맵 작성 | `74c5992` | `npm test`(16스크립트) · `npm run build` · `cap sync android` 통과 | **U0(새 디자인 토큰·5탭 뼈대·SVG 키트) 착수** |
+| 2026-12-21 | **2단계 UI 전면 재구성 U0 ~ U5 완료 + Opus 독립 교차 리뷰 반영 + 에뮬레이터(API 36) 검증**: v2 5탭(`오늘·학습·수업·캠퍼스·나`)·게스트·ID/PW 로그인·온보딩·운영 배너·당해학기 성적 `1483`·학업 점검·졸업 진단·조건부 도서관·전화번호부·`us_item_flag`/`us_course_link`·구 UI 6파일/`--zinc-*` 제거·코드 스플리팅(`321.50 kB`)·Opus 리뷰(C0·H1·M9·L14·N5) 전면 반영 | *(워킹트리)* | `npm run build`(`321.50 kB`, 경고 0건) · `npm test`(17스위트) · `cap sync` · JUnit(40/40) · `assembleDebug` · **`lmsTest36` 라이트/다크 실확인(오류 0건)** | **Carbon High 보안 전용 리뷰** |
+| 2026-12-22 | **Carbon High 보안 전용 독립 리뷰(C0·H1·M4·L3·I1) 전수 반영**: H-1 인증 싱글턴/쿠키 일괄 초기화, M-1 `openExternal`/학교 호스트/릴리스 URL 검증, M-2 로그아웃·계정 전환 개인 설정·배포 아이디 삭제, M-3 알림/디버그 로그 파기·`redactSensitive` 강화, M-4 프로덕션 CSP 강화, L-1 개발 프록시 격리, L-2 KeyStore AES-256-GCM 세션 쿠키 암호화·`SchoolNoticeChecker` 검증, L-3 캠퍼스 앱 화이트리스트 + 회귀 테스트 추가 | *(워킹트리)* | `npm run build`(`324.41 kB`, 인라인 스크립트 0건) · `npm test`(17스위트, Block 8 보안 회귀 포함) · `cap sync` · JUnit(44/44) · `assembleDebug` 통과 | **사용자 확인 후 커밋 · `main` 병합 · `v2.0.0` 릴리스 APK 빌드** |

@@ -6,7 +6,16 @@ import { normalizeSubjectName } from './timetable';
  * 괄호·띄어쓰기·대소문자를 무시하고 같은 이름 → 교수 이름으로 고르기 → 한쪽이 다른 쪽을 포함하는 과목이 하나뿐일 때.
  * 확실하지 않으면 null: 다른 과목의 할 일을 보여 주는 것보다 '못 찾음'이 낫다.
  */
-export function matchCourse(subject: { subjectNm: string; profNm?: string }, courses: Course[]): Course | null {
+export function matchCourse(
+  subject: { subjectNm: string; profNm?: string },
+  courses: Course[],
+  links?: Record<string, string>,
+): Course | null {
+  const linkedId = links?.[subject.subjectNm];
+  if (linkedId) {
+    const found = courses.find(c => c.course_id === linkedId);
+    if (found) return found;
+  }
   const name = normalizeSubjectName(subject.subjectNm);
   if (!name) return null;
   const prof = (subject.profNm || '').replace(/\s+/g, '');

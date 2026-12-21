@@ -64,7 +64,7 @@ const LogTools: React.FC = () => {
           <button onClick={refresh} className="text-label-s font-bold text-primary flex items-center gap-1">
             <RefreshCw className="w-3 h-3" /> 새로고침
           </button>
-          <pre className="max-h-96 overflow-auto p-2 bg-zinc-900 text-zinc-100 rounded-lg text-[9px] leading-snug whitespace-pre-wrap break-all">
+          <pre className="max-h-96 overflow-auto p-2 bg-surface-2 text-ink rounded-lg text-[9px] leading-snug whitespace-pre-wrap break-all">
             {logText}
           </pre>
         </div>

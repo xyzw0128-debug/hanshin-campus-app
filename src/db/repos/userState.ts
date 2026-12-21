@@ -217,6 +217,65 @@ export async function getCourseLinks(db: LocalDbClient, account: AccountScope, s
   return rows.map(r => ({ system: String(r.system), externalId: String(r.external_id), courseId: String(r.course_id), setAt: Number(r.set_at) || 0 }));
 }
 
+// ---------- us_item_flag (할 일·일정 수동 완료 / 숨김) ----------
+
+export const ITEM_FLAG_KINDS = {
+  todo: 'todo',
+} as const;
+export type ItemFlagKind = (typeof ITEM_FLAG_KINDS)[keyof typeof ITEM_FLAG_KINDS] | string;
+
+export type ItemFlagValue = 'done' | 'hidden';
+
+export interface ItemFlags {
+  done: string[];
+  hidden: string[];
+}
+
+export function itemFlagStatements(
+  kind: ItemFlagKind,
+  itemKey: string,
+  flag: ItemFlagValue,
+  on: boolean,
+  now: number
+): SqlStatement[] {
+  if (isBlank(kind) || isBlank(itemKey)) return [];
+  if (!on) {
+    return [{ sql: 'DELETE FROM us_item_flag WHERE kind = ? AND item_key = ? AND flag = ?', params: [kind, itemKey, flag] }];
+  }
+  return [
+    { sql: 'INSERT OR IGNORE INTO us_item_flag (kind, item_key, flag, set_at) VALUES (?, ?, ?, ?)', params: [kind, itemKey, flag, now] },
+    { sql: 'UPDATE us_item_flag SET set_at = ? WHERE kind = ? AND item_key = ? AND flag = ?', params: [now, kind, itemKey, flag] },
+  ];
+}
+
+export async function setItemFlag(
+  db: LocalDbClient,
+  account: AccountScope,
+  kind: ItemFlagKind,
+  itemKey: string,
+  flag: ItemFlagValue,
+  on: boolean,
+  now = Date.now()
+): Promise<void> {
+  const st = itemFlagStatements(kind, itemKey, flag, on, now);
+  if (st.length) await db.batch(account, st);
+}
+
+export async function getItemFlags(db: LocalDbClient, account: AccountScope, kind: ItemFlagKind): Promise<ItemFlags> {
+  const rows = await db.query<{ item_key: string; flag: string }>(
+    account,
+    'SELECT item_key, flag FROM us_item_flag WHERE kind = ? ORDER BY item_key',
+    [kind]
+  );
+  const done: string[] = [];
+  const hidden: string[] = [];
+  for (const r of rows) {
+    if (r.flag === 'done') done.push(String(r.item_key));
+    else if (r.flag === 'hidden') hidden.push(String(r.item_key));
+  }
+  return { done, hidden };
+}
+
 // ---------- 스냅샷 · 레거시 import · 공개 상태 옮기기 ----------
 
 /** 화면 상태(AppStateData·UserConfig)에 그대로 넣을 수 있는 모양 */

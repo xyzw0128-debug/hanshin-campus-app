@@ -3,6 +3,7 @@ package kr.ac.hs.lmsnotifier;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
@@ -106,9 +107,9 @@ public class BackgroundSyncPlugin extends Plugin {
         String cookie = CookieManager.getInstance().getCookie(BackgroundSyncWorker.LMS_BASE);
         boolean saved = cookie != null && cookie.contains("JSESSIONID");
         if (saved) {
-            // 로그인·동기화 성공 직후에만 호출되므로 세션 정상 시각도 기록하고, 동기화 멈춤 알림을 해제
+            // 로그인·동기화 성공 직후에만 호출되므로 세션 쿠키를 KeyStore 암호화 저장하고 정상 시각·멈춤 알림 갱신 (L-2)
+            SessionCookieStore.save(prefs, cookie);
             prefs.edit()
-                    .putString(BackgroundSyncWorker.PREF_SESSION_COOKIE, cookie)
                     .putLong(BackgroundSyncWorker.PREF_SESSION_OK_AT, System.currentTimeMillis())
                     .putString(BackgroundSyncWorker.PREF_SESSION_NET, DebugLog.network(getContext()))
                     .apply();
@@ -129,7 +130,7 @@ public class BackgroundSyncPlugin extends Plugin {
         SharedPreferences prefs = getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
         CookieManager cm = CookieManager.getInstance();
         String current = cm.getCookie(BackgroundSyncWorker.LMS_BASE);
-        String saved = prefs.getString(BackgroundSyncWorker.PREF_SESSION_COOKIE, null);
+        String saved = SessionCookieStore.read(prefs);
         boolean restored = false;
         if ((current == null || !current.contains("JSESSIONID")) && saved != null && saved.contains("JSESSIONID")) {
             for (String pair : saved.split(";")) {
@@ -167,6 +168,11 @@ public class BackgroundSyncPlugin extends Plugin {
                 .apply();
         SchoolNoticeChecker.clearPrefs(getContext(), true);
         DeadlineReminders.clear(getContext());
+        // 로그아웃·비밀번호 거부 시 상태표시줄에 남은 기존 알림도 함께 제거 (M-3)
+        try {
+            NotificationManagerCompat.from(getContext()).cancelAll();
+        } catch (Exception ignored) {
+        }
         DebugLog.log(getContext(), "plugin", "clearSession");
         call.resolve();
     }

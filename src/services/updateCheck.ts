@@ -40,10 +40,26 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/** GitHub 공식 저장소 릴리스 URL만 허용 (M-1) */
+export function isSafeReleaseUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'https:' && u.hostname === 'github.com' && u.pathname.startsWith(`/${GITHUB_REPO}/`);
+  } catch {
+    return false;
+  }
+}
+
 function readCache(): { checkedAt: number; latest: UpdateInfo | null } | null {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { checkedAt: number; latest: UpdateInfo | null };
+    if (parsed?.latest && !isSafeReleaseUrl(parsed.latest.url)) {
+      parsed.latest = { ...parsed.latest, url: RELEASES_PAGE };
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -68,7 +84,8 @@ async function fetchLatestRelease(): Promise<UpdateInfo | null> {
     data = await res.json();
   }
   if (!data?.tag_name || data.draft || data.prerelease) return null;
-  return { version: String(data.tag_name).replace(/^v/i, ''), url: data.html_url || RELEASES_PAGE };
+  const safeUrl = isSafeReleaseUrl(data.html_url) ? data.html_url : RELEASES_PAGE;
+  return { version: String(data.tag_name).replace(/^v/i, ''), url: safeUrl };
 }
 
 /**

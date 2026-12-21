@@ -91,11 +91,19 @@ public final class DebugLog {
     }
 
     private static final Pattern JSESSIONID = Pattern.compile("JSESSIONID=([^;\\s]+)");
+    private static final Pattern SENSITIVE_KV = Pattern.compile(
+            "(?i)(JSESSIONID|WMONID|PHPSESSID|access_token|sso_token|SCOUTER|user_pwd|userPw|password|user_id|userId|studentNo|student_no|user_no|set-cookie|cookie)([\"']?\\s*[:=]\\s*[\"']?)[^\\s;&\"',}\\r\\n]+");
+
+    /** 네이티브 로그 기록 전 민감 쿠키·토큰·비밀번호 마스킹 (M-3) */
+    static String redact(String message) {
+        if (message == null) return "";
+        return SENSITIVE_KV.matcher(message).replaceAll("$1$2***");
+    }
 
     public static synchronized void log(Context context, String source, String message) {
         if (context == null || !isEnabled(context)) return;
         String time = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA).format(new Date());
-        String line = time + " [native:" + source + "] " + message + "\n";
+        String line = time + " [native:" + source + "] " + redact(message) + "\n";
         Log.d(TAG, line.trim());
         try {
             File file = new File(context.getFilesDir(), FILE_NAME);

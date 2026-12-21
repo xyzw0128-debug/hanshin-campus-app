@@ -63,7 +63,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             className={`flex-1 py-2.5 text-xs font-bold rounded-xl ${
               chunkError
                 ? 'bg-primary text-on-primary'
-                : 'bg-zinc-200 dark:bg-zinc-800 text-on-surface-variant'
+                : 'bg-surface-2 text-ink-2'
             }`}
           >
             앱 다시 불러오기

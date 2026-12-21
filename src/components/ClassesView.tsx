@@ -12,6 +12,7 @@ import { lectureAttendance } from '../utils/lectureAttendance';
 import { CLASS_STATUS_LABEL, matchClassAttendance } from '../utils/classAttendance';
 import { useNow } from '../hooks/useNow';
 import { Card, EmptyBox, Fold, Section } from './ui';
+import { CourseColorPicker } from './v2/LearnView';
 
 const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -145,14 +146,18 @@ export const CourseDetail: React.FC<{
   courseId: string;
   readNoticeIds: Set<string>;
   colors: Map<string, number>;
+  courseLinks?: Record<string, string>;
+  subjectTheme?: string;
+  isDark?: boolean;
+  onSelectCourseColor?: (courseId: string, colorIndex: number) => void;
   onOpenAssignment: (a: AssignmentItem) => void;
   onOpenNotice: (n: NoticeItem) => void;
-}> = ({ state, courseId, readNoticeIds, colors, onOpenAssignment, onOpenNotice }) => {
+}> = ({ state, courseId, readNoticeIds, colors, courseLinks, subjectTheme, isDark, onSelectCourseColor, onOpenAssignment, onOpenNotice }) => {
   const course = state.courses.find(c => c.course_id === courseId);
   const slots = useMemo(() => {
-    const mine = (state.academicData?.timetable || []).filter(t => !t.unscheduled && matchCourse(t, state.courses)?.course_id === courseId);
+    const mine = (state.academicData?.timetable || []).filter(t => !t.unscheduled && matchCourse(t, state.courses, courseLinks)?.course_id === courseId);
     return [1, 2, 3, 4, 5, 6].flatMap(d => mergeDayTimetable(mine.filter(t => t.dayOfWeek === d)));
-  }, [state.academicData?.timetable, state.courses, courseId]);
+  }, [state.academicData?.timetable, state.courses, courseLinks, courseId]);
   const courseLectures = useMemo(() => state.lectures.filter(l => l.courseId === courseId), [state.lectures, courseId]);
   const classRecord = useMemo(
     () => matchClassAttendance(course, state.academicData?.classAttendance?.courses),
@@ -202,6 +207,17 @@ export const CourseDetail: React.FC<{
           <EmptyBox text="올라온 자료가 없어요." />
         )}
       </Section>
+      {onSelectCourseColor && (
+        <div className="pb-4">
+          <CourseColorPicker
+            course={course}
+            currentIndex={colors.get(course.course_id) ?? 0}
+            subjectTheme={subjectTheme}
+            isDark={isDark}
+            onSelect={idx => onSelectCourseColor(course.course_id, idx)}
+          />
+        </div>
+      )}
     </div>
   );
 };

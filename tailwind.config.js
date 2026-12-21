@@ -1,5 +1,5 @@
-/** 색 역할: index.css 의 'R G B' 변수를 읽어 bg-primary/10 같은 투명도 표기가 동작하게 */
-const role = name => `rgb(var(--${name}) / <alpha-value>)`;
+/** 색 역할: index.css 의 --rgb-* 변수를 읽어 bg-accent/15 같은 투명도 표기가 동작하게 */
+const rgb = name => `rgb(var(--rgb-${name}) / <alpha-value>)`;
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -11,61 +11,101 @@ export default {
   theme: {
     extend: {
       colors: {
-        // 회색은 CSS 변수(R G B)로: 기본값은 src/index.css, 디자인 실험 화면(utils/designLab.ts)에서 바꿔 볼 수 있음
-        zinc: Object.fromEntries(
-          ['50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950']
-            .map(s => [s, `rgb(var(--zinc-${s}) / <alpha-value>)`]),
-        ),
-        // 색 역할 (docs/design-tokens.md 3.2). 값과 라이트/다크 전환은 src/index.css
-        surface: { DEFAULT: role('surface'), container: role('surface-container'), 'container-high': role('surface-container-high') },
-        outline: { DEFAULT: role('outline'), variant: role('outline-variant') },
-        'on-surface': { DEFAULT: role('on-surface'), variant: role('on-surface-variant'), muted: role('on-surface-muted') },
-        primary: { DEFAULT: role('primary'), container: role('primary-container') },
-        'on-primary': { DEFAULT: role('on-primary'), container: role('on-primary-container') },
-        urgent: { DEFAULT: role('urgent'), container: role('urgent-container') },
-        soon: { DEFAULT: role('soon'), container: role('soon-container') },
-        done: { DEFAULT: role('done'), container: role('done-container') },
-        'on-urgent': role('on-urgent'),
-        'on-soon': role('on-soon'),
-        'on-done': role('on-done'),
+        // v2 시맨틱 컬러 (src/index.css :root / .dark)
+        bg: rgb('bg'),
+        surface: {
+          DEFAULT: rgb('surface'),
+          2: rgb('surface-2'),
+          // 구 UI 전환 호환 alias (U5에서 제거)
+          container: rgb('bg'),
+          'container-high': rgb('surface-2'),
+        },
+        line: {
+          DEFAULT: rgb('line'),
+          strong: rgb('line-strong'),
+        },
+        raise: rgb('raise'),
+        ink: {
+          DEFAULT: rgb('ink'),
+          2: rgb('ink-2'),
+          3: rgb('ink-3'),
+        },
+        accent: {
+          DEFAULT: rgb('accent'),
+          soft: rgb('accent-soft'),
+          ink: rgb('accent-ink'),
+        },
+        'on-accent': rgb('on-accent'),
+        soon: {
+          DEFAULT: rgb('soon'),
+          ink: rgb('soon-ink'),
+          soft: rgb('soon-soft'),
+          container: rgb('soon-soft'),
+        },
+        urgent: {
+          DEFAULT: rgb('urgent'),
+          soft: rgb('urgent-soft'),
+          container: rgb('urgent-soft'),
+        },
+        ok: {
+          DEFAULT: rgb('ok'),
+          soft: rgb('ok-soft'),
+        },
+        info: {
+          DEFAULT: rgb('info'),
+          soft: rgb('info-soft'),
+        },
+
+        // 하위 화면(학사·알림설정·위젯 등) 호환 alias
+        outline: { DEFAULT: rgb('line-strong'), variant: rgb('line') },
+        'on-surface': { DEFAULT: rgb('ink'), variant: rgb('ink-2'), muted: rgb('ink-3') },
+        primary: { DEFAULT: rgb('accent'), container: rgb('accent-soft') },
+        'on-primary': { DEFAULT: rgb('on-accent'), container: rgb('accent-ink') },
+        done: { DEFAULT: rgb('ok'), container: rgb('ok-soft') },
+        'on-urgent': rgb('on-accent'),
+        'on-soon': rgb('on-accent'),
+        'on-done': rgb('on-accent'),
         hs: {
-          50: '#F6EEFB',
-          100: '#EBD9F6',
-          200: '#D9B8EE',
-          300: '#B67CF0',
-          400: '#A35CE0',
-          500: '#7A1FB8',
-          600: '#6A0FA3',
-          700: '#5C088C',
-          800: '#490772',
-          900: '#36055A',
-          950: '#230338',
+          50: '#EDE9FE',
+          100: '#DDD6FE',
+          200: '#C4B5FD',
+          300: '#A78BFA',
+          400: '#8B5CF6',
+          500: '#7C3AED',
+          600: '#6D28D9',
+          700: '#5B35B5',
+          800: '#4C2A9E',
+          900: '#3B1F7A',
+          950: '#140F24',
         },
       },
-      // 카드(rounded-2xl)와 버튼·입력창(rounded-xl) 모서리도 CSS 변수로
       borderRadius: {
-        xl: 'var(--radius-control)',
-        '2xl': 'var(--radius-card)',
-        card: 'var(--radius-card)',
-        control: 'var(--radius-control)',
-        chip: 'var(--radius-chip)',
-        sheet: 'var(--radius-sheet)',
+        surface: 'var(--r-surface)',
+        card: 'var(--r-card)',
+        control: 'var(--r-surface)',
+        chip: 'var(--r-chip)',
+        sheet: 'var(--r-sheet)',
+        xl: 'var(--r-surface)',
+        '2xl': 'var(--r-card)',
       },
-      // 글자 단계 (docs/design-tokens.md 3.3). 꼬리표만 12px, 나머지는 13px 이상, 본문 15px
+      boxShadow: {
+        sheet: 'var(--shadow-sheet)',
+        nav: 'var(--shadow-nav)',
+      },
       fontSize: {
+        display: ['22px', { lineHeight: '28px', fontWeight: '700', letterSpacing: '-0.01em' }],
         num: ['26px', { lineHeight: '32px', fontWeight: '700' }],
-        'title-l': ['20px', { lineHeight: '28px', fontWeight: '700' }],
-        'title-m': ['16px', { lineHeight: '22px', fontWeight: '700' }],
-        'body-l': ['15px', { lineHeight: '23px' }],
+        'title-l': ['20px', { lineHeight: '28px', fontWeight: '700', letterSpacing: '-0.01em' }],
+        'title-m': ['17px', { lineHeight: '24px', fontWeight: '600', letterSpacing: '-0.005em' }],
+        'body-l': ['15px', { lineHeight: '22px' }],
         'body-m': ['14px', { lineHeight: '20px' }],
         'body-s': ['13px', { lineHeight: '18px' }],
-        'label-m': ['12px', { lineHeight: '17px', fontWeight: '500' }],
-        'label-s': ['11px', { lineHeight: '15px', fontWeight: '600' }],
-        // 아직 단계 이름으로 바꾸지 않은 화면도 같은 크기로
-        xs: ['12px', { lineHeight: '17px' }],
+        'label-m': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-s': ['11px', { lineHeight: '14px', fontWeight: '600' }],
+        xs: ['12px', { lineHeight: '16px' }],
         sm: ['14px', { lineHeight: '20px' }],
       },
     },
   },
   plugins: [],
-}
+};

@@ -146,5 +146,29 @@ function hashCode(s: string): number {
   return h;
 }
 
-/** 외부 링크를 기기 브라우저로 엶 (Capacitor는 앱 밖 주소를 시스템 브라우저로 넘김) */
-export const openExternal = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
+const INTERNAL_HOST_RE = /^(?:localhost|.*\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[?::1\]?)$/i;
+
+/**
+ * 외부 브라우저로 열 수 있는 안전한 절대 URL만 허용 (M-1):
+ * - http:/https: 프로토콜만 허용 (javascript:/data:/blob:/file:/intent:/content:/tel: 등 차단)
+ * - Capacitor 앱 내부 오리진(localhost/loopback) 차단
+ */
+export function sanitizeExternalUrl(raw: string): string {
+  const cleaned = String(raw || '').replace(/[\x00-\x1f\x7f]/g, '').trim();
+  if (!cleaned) return '';
+  try {
+    const u = new URL(cleaned);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    if (!u.hostname || INTERNAL_HOST_RE.test(u.hostname)) return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
+/** 외부 링크를 기기 브라우저로 엶 (단일 관문 스킴/호스트 검증 후 실행) */
+export const openExternal = (url: string) => {
+  const safe = sanitizeExternalUrl(url);
+  if (!safe) return null;
+  return window.open(safe, '_blank', 'noopener,noreferrer');
+};

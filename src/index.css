@@ -28,74 +28,126 @@
   src: url('./assets/fonts/Pretendard-Bold.subset.woff2') format('woff2');
 }
 
-/* 디자인 토큰 기본값. 회색은 'R G B' 형식(Tailwind 투명도 표기용).
-   회색은 utils/themeColor.ts 의 DEFAULT_GRAY 와 같아야 한다.
-   디자인 실험 화면(개발용)이 html 요소에 덮어쓴다. */
+/* ============================================================================
+   한신대 앱 v2.0 디자인 토큰 (라이트 / 다크)
+   - RGB 채널(--rgb-*)은 Tailwind 투명도 표기(bg-accent/15 등)와 CSS 색 변수(--accent)의 단일 진실 원천
+   - 짝의 명도 대비는 npm test(Test 55 · test_v2_foundation)가 라이트·다크로 자동 검사한다.
+   ============================================================================ */
 :root {
-  --zinc-50: 244 244 246;
-  --zinc-100: 238 239 242;
-  --zinc-200: 229 231 234;
-  --zinc-300: 203 207 213;
-  --zinc-400: 163 169 178;
-  --zinc-500: 98 107 119;
-  --zinc-600: 78 87 99;
-  --zinc-700: 61 68 78;
-  --zinc-800: 38 40 45;
-  --zinc-900: 24 25 28;
-  --zinc-950: 15 14 18;
-  --radius-card: 16px;
-  --radius-control: 12px;
-  --radius-chip: 8px;
-  --radius-sheet: 20px;
+  --font-sans: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --r-surface: 10px;
+  --r-card: 12px;
+  --r-chip: 6px;
+  --r-sheet: 20px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.32, 1.28, 0.5, 1);
 
-  /* 색 역할 (docs/design-tokens.md 3.2). 회색 역할은 --zinc-* 를 가리킨다.
-     강조색은 학교 보라(primary) 하나, 나머지는 의미 색(urgent·soon·done)만.
-     짝의 명도 대비는 npm test 가 라이트·다크로 검사한다. */
-  --surface: var(--zinc-50);
-  --surface-container: 255 255 255;
-  --surface-container-high: var(--zinc-100);
-  --outline: var(--zinc-300);
-  --outline-variant: var(--zinc-200);
-  --on-surface: var(--zinc-900);
-  --on-surface-variant: var(--zinc-600);
-  --on-surface-muted: var(--zinc-500);
-  --primary: 92 8 140;               /* hs-700 */
-  --on-primary: 255 255 255;
-  --primary-container: 246 238 251;  /* hs-50 */
-  --on-primary-container: 73 7 114;  /* hs-800 */
-  --urgent: 185 28 28;               /* red-700 */
-  --on-urgent: 255 255 255;
-  --urgent-container: 254 242 242;   /* red-50 */
-  --soon: 180 83 9;                  /* amber-700 */
-  --on-soon: 255 255 255;
-  --soon-container: 255 251 235;     /* amber-50 */
-  --done: 4 120 87;                  /* emerald-700 */
-  --on-done: 255 255 255;
-  --done-container: 236 253 245;     /* emerald-50 */
+  /* v2 라이트 시맨틱 채널 (R G B) */
+  --rgb-bg: 255 255 255;            /* #FFFFFF */
+  --rgb-surface: 244 244 249;       /* #F4F4F9 */
+  --rgb-surface-2: 232 233 241;     /* #E8E9F1 */
+  --rgb-line: 229 230 238;          /* #E5E6EE */
+  --rgb-line-strong: 205 208 221;   /* #CDD0DD */
+  --rgb-raise: 255 255 255;         /* #FFFFFF */
+  --rgb-ink: 17 19 26;              /* #11131A */
+  --rgb-ink-2: 75 80 99;            /* #4B5063 */
+  --rgb-ink-3: 102 109 131;         /* #666D83 (흰·서피스 배경 모두 4.5:1 이상) */
+
+  --rgb-accent: 91 53 181;          /* #5B35B5 */
+  --rgb-accent-soft: 237 233 254;   /* #EDE9FE */
+  --rgb-on-accent: 255 255 255;     /* #FFFFFF */
+  --rgb-accent-ink: 76 42 158;      /* #4C2A9E */
+
+  --rgb-soon: 217 119 6;            /* #D97706 */
+  --rgb-soon-ink: 163 90 5;         /* #A35A05 */
+  --rgb-soon-soft: 253 241 220;     /* #FDF1DC */
+
+  --rgb-urgent: 212 22 65;          /* #D41641 (배경·소프트 모두 4.5:1 이상) */
+  --rgb-urgent-soft: 255 232 236;   /* #FFE8EC */
+
+  --rgb-ok: 10 120 84;              /* #0A7854 (배경·소프트 모두 4.5:1 이상) */
+  --rgb-ok-soft: 226 245 236;       /* #E2F5EC */
+
+  --rgb-info: 32 88 216;            /* #2058D8 (배경·소프트 모두 4.5:1 이상) */
+  --rgb-info-soft: 230 238 253;     /* #E6EEFD */
+
+  /* v2 CSS 직접 참조 토큰 */
+  --bg: rgb(var(--rgb-bg));
+  --surface: rgb(var(--rgb-surface));
+  --surface-2: rgb(var(--rgb-surface-2));
+  --line: rgb(var(--rgb-line));
+  --line-strong: rgb(var(--rgb-line-strong));
+  --raise: rgb(var(--rgb-raise));
+  --ink: rgb(var(--rgb-ink));
+  --ink-2: rgb(var(--rgb-ink-2));
+  --ink-3: rgb(var(--rgb-ink-3));
+  --accent: rgb(var(--rgb-accent));
+  --accent-soft: rgb(var(--rgb-accent-soft));
+  --on-accent: rgb(var(--rgb-on-accent));
+  --accent-ink: rgb(var(--rgb-accent-ink));
+  --soon: rgb(var(--rgb-soon));
+  --soon-ink: rgb(var(--rgb-soon-ink));
+  --soon-soft: rgb(var(--rgb-soon-soft));
+  --urgent: rgb(var(--rgb-urgent));
+  --urgent-soft: rgb(var(--rgb-urgent-soft));
+  --ok: rgb(var(--rgb-ok));
+  --ok-soft: rgb(var(--rgb-ok-soft));
+  --info: rgb(var(--rgb-info));
+  --info-soft: rgb(var(--rgb-info-soft));
+
+  /* 졸업 학점 영역 색 + 레이어·그림자 */
+  --area-1: #5B35B5;
+  --area-2: #2563EB;
+  --area-3: #0B805A;
+  --area-4: #C0841A;
+  --sheet: #FFFFFF;
+  --nav: rgba(255, 255, 255, 0.94);
+  --scrim: rgba(12, 14, 22, 0.42);
+  --knob: #FFFFFF;
+  --shadow-sheet: 0 -10px 40px rgba(15, 18, 30, 0.16);
+  --shadow-nav: 0 -1px 0 #E5E6EE, 0 -8px 24px rgba(15, 18, 30, 0.05);
 }
 
 .dark {
-  --surface: var(--zinc-950);
-  --surface-container: var(--zinc-900);
-  --surface-container-high: var(--zinc-800);
-  --outline: var(--zinc-700);
-  --outline-variant: var(--zinc-800);
-  --on-surface: var(--zinc-50);
-  --on-surface-variant: var(--zinc-300);
-  --on-surface-muted: var(--zinc-400);
-  --primary: 182 124 240;            /* hs-300 */
-  --on-primary: 35 3 56;             /* hs-950 */
-  --primary-container: 35 3 56;      /* hs-950 */
-  --on-primary-container: 235 217 246; /* hs-100 */
-  --urgent: 248 113 113;             /* red-400 */
-  --on-urgent: 69 10 10;             /* red-950 */
-  --urgent-container: 69 10 10;      /* red-950 */
-  --soon: 252 211 77;                /* amber-300 */
-  --on-soon: 69 26 3;                /* amber-950 */
-  --soon-container: 69 26 3;         /* amber-950 */
-  --done: 52 211 153;                /* emerald-400 */
-  --on-done: 2 44 34;                /* emerald-950 */
-  --done-container: 2 44 34;         /* emerald-950 */
+  /* v2 다크 시맨틱 채널 (R G B) */
+  --rgb-bg: 13 15 21;               /* #0D0F15 */
+  --rgb-surface: 22 25 35;          /* #161923 */
+  --rgb-surface-2: 31 35 49;        /* #1F2331 */
+  --rgb-line: 38 43 59;             /* #262B3B */
+  --rgb-line-strong: 54 60 81;      /* #363C51 */
+  --rgb-raise: 43 48 66;            /* #2B3042 */
+  --rgb-ink: 243 244 248;           /* #F3F4F8 */
+  --rgb-ink-2: 194 199 214;         /* #C2C7D6 */
+  --rgb-ink-3: 139 146 168;         /* #8B92A8 */
+
+  --rgb-accent: 167 139 250;        /* #A78BFA */
+  --rgb-accent-soft: 42 33 70;      /* #2A2146 */
+  --rgb-on-accent: 20 15 36;        /* #140F24 */
+  --rgb-accent-ink: 196 181 253;    /* #C4B5FD */
+
+  --rgb-soon: 251 191 36;           /* #FBBF24 */
+  --rgb-soon-ink: 251 191 36;       /* #FBBF24 */
+  --rgb-soon-soft: 51 40 14;        /* #33280E */
+
+  --rgb-urgent: 251 113 133;        /* #FB7185 */
+  --rgb-urgent-soft: 58 23 34;      /* #3A1722 */
+
+  --rgb-ok: 52 211 153;             /* #34D399 */
+  --rgb-ok-soft: 15 46 36;          /* #0F2E24 */
+
+  --rgb-info: 96 165 250;           /* #60A5FA */
+  --rgb-info-soft: 20 36 63;        /* #14243F */
+
+  --area-1: #A78BFA;
+  --area-2: #60A5FA;
+  --area-3: #34D399;
+  --area-4: #FBBF24;
+  --sheet: #161923;
+  --nav: rgba(13, 15, 21, 0.94);
+  --scrim: rgba(0, 0, 0, 0.58);
+  --knob: #F3F4F8;
+  --shadow-sheet: 0 -10px 40px rgba(0, 0, 0, 0.55);
+  --shadow-nav: 0 -1px 0 #262B3B, 0 -8px 24px rgba(0, 0, 0, 0.3);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -107,16 +159,29 @@
 }
 
 body {
-  font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.015em;
+  background-color: var(--bg);
+  color: var(--ink);
+  word-break: keep-all;
+  overflow-wrap: break-word;
   -webkit-tap-highlight-color: transparent;
 }
 
-::selection {
-  background-color: #5C088C;
-  color: #ffffff;
+svg text {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
+::selection {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ============================================================================
+   애니메이션 · 공용 모션
+   ============================================================================ */
 .bottom-sheet {
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s;
 }
@@ -131,23 +196,171 @@ body {
   transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* 동기화 진행 막대 (상단 얇은 막대가 좌→우로 반복 이동) */
 @keyframes syncbar {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }
 }
 
-/* 과목 색: 번호는 utils/timetable.ts 의 colorIndex, 묶음은 설정(subjectTheme). 가장 가까운 data-subject-theme 을 따름 */
-:root, [data-subject-theme='soft'] { --s0: #fbd9d3; --s1: #ffe9c7; --s2: #eeeebb; --s3: #d5ecd9; --s4: #e6dff7; --s5: #d4e8f5; --s6: #ffdfc6; --s7: #f3d9ec; --s-ink: #191f28; }
-.dark, .dark [data-subject-theme='soft'] { --s0: #54291f; --s1: #4d3a17; --s2: #42421a; --s3: #1f4229; --s4: #37295a; --s5: #1b3d50; --s6: #55331a; --s7: #4a2541; --s-ink: #f1f2f4; }
-[data-subject-theme='clear'] { --s0: #ff9d8c; --s1: #ffc55c; --s2: #cbd24e; --s3: #77d18c; --s4: #b7a0f7; --s5: #78c1f5; --s6: #ffa765; --s7: #ee97d4; --s-ink: #191f28; }
-.dark[data-subject-theme='clear'], .dark [data-subject-theme='clear'] { --s0: #e58474; --s1: #dfa844; --s2: #b0b63f; --s3: #5fb574; --s4: #a089e2; --s5: #5fa8dc; --s6: #e08d4e; --s7: #d17fb8; --s-ink: #14171c; }
-[data-subject-theme='vivid'] { --s0: #b4443a; --s1: #9c5a0c; --s2: #75690f; --s3: #2f7440; --s4: #6b4bb5; --s5: #2c68ad; --s6: #a84d12; --s7: #97417f; --s-ink: #fff; }
-[data-subject-theme='one'] { --s0: rgb(var(--primary) / 0.16); --s1: rgb(var(--primary) / 0.16); --s2: rgb(var(--primary) / 0.16); --s3: rgb(var(--primary) / 0.16); --s4: rgb(var(--primary) / 0.16); --s5: rgb(var(--primary) / 0.16); --s6: rgb(var(--primary) / 0.16); --s7: rgb(var(--primary) / 0.16); --s-ink: rgb(var(--on-surface)); }
-[data-subject-theme='gray'] { --s0: rgb(var(--surface-container-high)); --s1: rgb(var(--surface-container-high)); --s2: rgb(var(--surface-container-high)); --s3: rgb(var(--surface-container-high)); --s4: rgb(var(--surface-container-high)); --s5: rgb(var(--surface-container-high)); --s6: rgb(var(--surface-container-high)); --s7: rgb(var(--surface-container-high)); --s-ink: rgb(var(--on-surface)); }
+@keyframes v2ViewIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.v2-view-in {
+  animation: v2ViewIn 0.26s var(--ease);
+}
+
+@keyframes v2GrowX {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.v2-grow-x {
+  transform-origin: left;
+  animation: v2GrowX 0.7s var(--ease) both;
+}
+
+@keyframes v2PulseRing {
+  0% { transform: scale(0.5); opacity: 0.8; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+.v2-live-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--accent);
+  display: inline-block;
+  flex: none;
+}
+.v2-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--accent);
+  opacity: 0;
+  animation: v2PulseRing 2s var(--ease) infinite;
+}
+
+@keyframes v2PeekArc {
+  to { stroke-dashoffset: 0; }
+}
+.v2-peek-holding .v2-peek-arc {
+  animation: v2PeekArc 3s linear forwards;
+}
+
+/* 가로 칩 목록 오른쪽 페이드 마스크 */
+.v2-chips-fade {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+/* 모션 축소 환경 대응 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .v2-peek-holding .v2-peek-arc {
+    animation: none;
+    stroke-dashoffset: 28;
+  }
+}
+
+/* ============================================================================
+   과목 색 팔레트 5종 (기본 · 송림 · 단풍 · 바다 · 먹선)
+   - 번호는 utils/subjectTheme.ts 의 colorIndex (0~7), 채플은 8
+   - 구 테마명(clear/soft/vivid/one/gray)도 동일 팔레트로 매핑해 하위 호환 유지
+   ============================================================================ */
+/* 1) 기본 (gibon, 구 clear) */
+:root,
+[data-subject-theme='gibon'],
+[data-subject-theme='clear'] {
+  --s0: #2563EB; --s1: #0D9488; --s2: #5B35B5; --s3: #D97706;
+  --s4: #E11D48; --s5: #15803D; --s6: #64748B; --s7: #0891B2;
+  --s-ink: #ffffff;
+}
+.dark,
+.dark [data-subject-theme='gibon'],
+.dark[data-subject-theme='gibon'],
+.dark [data-subject-theme='clear'],
+.dark[data-subject-theme='clear'] {
+  --s0: #60A5FA; --s1: #2DD4BF; --s2: #A78BFA; --s3: #FBBF24;
+  --s4: #FB7185; --s5: #4ADE80; --s6: #94A3B8; --s7: #22D3EE;
+  --s-ink: #10121A;
+}
+
+/* 2) 송림 (songrim, 구 soft) */
+[data-subject-theme='songrim'],
+[data-subject-theme='soft'] {
+  --s0: #B0573D; --s1: #3F6B8C; --s2: #2F7C7A; --s3: #5E7F3E;
+  --s4: #7D4F78; --s5: #A06F22; --s6: #5D6670; --s7: #8C7A4E;
+  --s-ink: #ffffff;
+}
+.dark [data-subject-theme='songrim'],
+.dark[data-subject-theme='songrim'],
+.dark [data-subject-theme='soft'],
+.dark[data-subject-theme='soft'] {
+  --s0: #E58C70; --s1: #84B0D2; --s2: #6CC2BE; --s3: #9BC173;
+  --s4: #C291BC; --s5: #DDAE5C; --s6: #A2ACB6; --s7: #C9B784;
+  --s-ink: #10121A;
+}
+
+/* 3) 단풍 (danpung, 구 vivid) */
+[data-subject-theme='danpung'],
+[data-subject-theme='vivid'] {
+  --s0: #B4462E; --s1: #C17A1C; --s2: #8E5A3C; --s3: #9C3D54;
+  --s4: #6F6A2E; --s5: #A35F1F; --s6: #6E625A; --s7: #7E4A2E;
+  --s-ink: #ffffff;
+}
+.dark [data-subject-theme='danpung'],
+.dark[data-subject-theme='danpung'],
+.dark [data-subject-theme='vivid'],
+.dark[data-subject-theme='vivid'] {
+  --s0: #F08A6E; --s1: #EDB05A; --s2: #D09B78; --s3: #E07F97;
+  --s4: #BAB46A; --s5: #E39A5A; --s6: #B3A79E; --s7: #C38A6A;
+  --s-ink: #10121A;
+}
+
+/* 4) 바다 (bada, 구 one) */
+[data-subject-theme='bada'],
+[data-subject-theme='one'] {
+  --s0: #2D5F8A; --s1: #2F7C8C; --s2: #3D5A9C; --s3: #2E7A62;
+  --s4: #5A5F9A; --s5: #3E7FA8; --s6: #56657A; --s7: #4A6E7E;
+  --s-ink: #ffffff;
+}
+.dark [data-subject-theme='bada'],
+.dark[data-subject-theme='bada'],
+.dark [data-subject-theme='one'],
+.dark[data-subject-theme='one'] {
+  --s0: #7DB0DE; --s1: #6CC4D4; --s2: #8CA7E8; --s3: #6CC9A8;
+  --s4: #A3A8E4; --s5: #84C2E6; --s6: #A0AEC2; --s7: #93B6C6;
+  --s-ink: #10121A;
+}
+
+/* 5) 먹선 (meok, 구 gray) */
+[data-subject-theme='meok'],
+[data-subject-theme='gray'] {
+  --s0: #3A3F3C; --s1: #5A615D; --s2: #1F5E4A; --s3: #7A817D;
+  --s4: #4A504D; --s5: #666D69; --s6: #8A918D; --s7: #2F3532;
+  --s-ink: #ffffff;
+}
+.dark [data-subject-theme='meok'],
+.dark[data-subject-theme='meok'],
+.dark [data-subject-theme='gray'],
+.dark[data-subject-theme='gray'] {
+  --s0: #D3D8D5; --s1: #AEB6B1; --s2: #62C9A0; --s3: #8E9691;
+  --s4: #C0C7C2; --s5: #9EA6A1; --s6: #7B837E; --s7: #E0E4E1;
+  --s-ink: #10121A;
+}
+
 /* 카드 안 구분선: 양옆을 16px 띄움 */
-.inset-lines > * + * { background: linear-gradient(rgb(var(--outline-variant)), rgb(var(--outline-variant))) no-repeat 16px 0 / calc(100% - 32px) 1px; }
-.subj-8 { background-color: rgb(var(--surface-container-high)); color: rgb(var(--on-surface)); }
+.inset-lines > * + * {
+  background: linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px;
+}
+
+/* 과목 색 유틸리티 (시간표·과목 점 공용) */
+.subj-8 { background-color: var(--surface-2); color: var(--ink); }
 .subj-0 { background-color: var(--s0); color: var(--s-ink); }
 .subj-1 { background-color: var(--s1); color: var(--s-ink); }
 .subj-2 { background-color: var(--s2); color: var(--s-ink); }

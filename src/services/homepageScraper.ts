@@ -31,9 +31,9 @@ export const HOMEPAGE_BOARDS: { id: string; name: string; menuId: string }[] = B
  * 바깥 기사(언론 보도)는 그 기사 주소, K2Web이 아닌 사이트는 목록에서 만든 url을 그대로.
  */
 export function noticeViewUrl(n: { boardId: string; artclNo: string; url?: string; extUrl?: string }): string {
-  if (n.extUrl) return n.extUrl;
+  if (n.extUrl) return toAbsoluteUrl(n.extUrl, HOMEPAGE_BASE);
   const src = sourceById(n.boardId);
-  if (src && src.kind !== 'k2') return n.url || ''; // K2Web이 아니면 목록에서 만든 주소만 쓸 수 있음
+  if (src && src.kind !== 'k2') return toAbsoluteUrl(n.url || '', HOMEPAGE_BASE); // K2Web이 아니면 검증된 목록 주소만 허용
   // 모르는 게시판: 'site/bbs' 또는 번호만(kor). layout=unknown이면 서버가 알맞은 화면으로 302
   const [site, bbs] = src?.site ? [src.site, src.bbs!] : n.boardId.includes('/') ? n.boardId.split('/') : ['kor', n.boardId];
   const path = `/bbs/${site}/${bbs}/${n.artclNo}/artclView.do`;
@@ -379,6 +379,18 @@ export function upcomingScheduleDeadlines(data: HomepageData | undefined, nowMs:
 
 const MAX_DETAIL_HTML_CHARS = 2_000_000;
 
+/** 학교 공식 도메인(*.hs.ac.kr)의 http/https 주소인지 확인 (비-K2Web 본문 요청 CSP 우회 방어 · M-1) */
+export function isAllowedSchoolHost(href: string): boolean {
+  try {
+    const u = new URL(href);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'hs.ac.kr' || h.endsWith('.hs.ac.kr');
+  } catch {
+    return false;
+  }
+}
+
 /** HTML 엔티티·제어문자 제거 후 http/https 절대 URL만 허용 (javascript:/data:/file:/intent: 및 탭 우회 차단) */
 export function toAbsoluteUrl(raw: string, base: string): string {
   const unescaped = (raw || '')
@@ -511,7 +523,7 @@ export async function fetchSchoolNoticeDetail(
       summaryLines: [],
       attachments: [],
       images: [],
-      url: toAbsoluteUrl(notice.extUrl, HOMEPAGE_BASE) || viewUrl,
+      url: toAbsoluteUrl(notice.extUrl, HOMEPAGE_BASE),
     };
   }
   const src = sourceById(notice.boardId);
@@ -527,10 +539,10 @@ export async function fetchSchoolNoticeDetail(
     return parseK2NoticeDetail(html, { ...notice, url: viewUrl });
   }
 
-  // 비-K2Web 외부 기관 공지: 원문 URL에서 본문·첨부 best-effort 추출 (실패 시 원문 링크 폴백)
+  // 비-K2Web 외부 기관 공지: 허용된 학교 도메인(*.hs.ac.kr)일 때만 본문·첨부 best-effort 추출 (실패 시 검증된 원문 링크 폴백)
   try {
     const targetUrl = toAbsoluteUrl(notice.url || viewUrl, HOMEPAGE_BASE);
-    if (!targetUrl) throw new Error('잘못된 공지 주소');
+    if (!targetUrl || !isAllowedSchoolHost(targetUrl)) throw new Error('허용되지 않은 공지 주소');
     const resp = await HttpClient.get({ url: targetUrl, headers });
     if (resp.status && resp.status >= 400) throw new Error(`HTTP ${resp.status}`);
     const html = typeof resp.data === 'string' ? resp.data : '';
@@ -574,7 +586,7 @@ export async function fetchSchoolNoticeDetail(
       summaryLines: [],
       attachments: [],
       images: [],
-      url: notice.url || viewUrl,
+      url: toAbsoluteUrl(notice.url || '', HOMEPAGE_BASE) || viewUrl,
     };
   }
 }

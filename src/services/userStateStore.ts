@@ -9,11 +9,20 @@ import { enqueueAccountTask } from '../db/cacheTx';
 import {
   applyReadChanges,
   carryPublicUserState,
+  deleteCourseLink,
+  getCourseLinks,
+  getItemFlags,
   importLegacyUserState,
   readFromInitStatements,
   readUserStateSnapshot,
   READ_KINDS,
+  setCourseLink,
+  setItemFlag,
   setScheduleAlertOverride,
+  type CourseLink,
+  type ItemFlagKind,
+  type ItemFlags,
+  type ItemFlagValue,
   type LegacyUserState,
   type PublicUserState,
   type ReadChange,
@@ -101,6 +110,47 @@ export async function persistReadChanges(t: UserStateTarget, changes: ReadChange
 
 export async function persistScheduleAlertOverride(t: UserStateTarget, scheduleId: string, on: boolean): Promise<boolean> {
   return (await run(t, '일정 알림 쓰기', async (db, account, now) => (await setScheduleAlertOverride(db, account, scheduleId, on, now), true))) === true;
+}
+
+export async function loadItemFlags(t: UserStateTarget, kind: ItemFlagKind): Promise<ItemFlags | null> {
+  return run(t, '항목 표시 읽기', async (db, account) => {
+    if (account === GUEST_SCOPE) return { done: [], hidden: [] };
+    return getItemFlags(db, account, kind);
+  });
+}
+
+export async function persistItemFlag(
+  t: UserStateTarget,
+  kind: ItemFlagKind,
+  itemKey: string,
+  flag: ItemFlagValue,
+  on: boolean
+): Promise<boolean> {
+  return (await run(t, '항목 표시 쓰기', async (db, account, now) => (await setItemFlag(db, account, kind, itemKey, flag, on, now), true))) === true;
+}
+
+export async function loadCourseLinks(t: UserStateTarget, system?: string): Promise<CourseLink[] | null> {
+  return run(t, '과목 연결 읽기', async (db, account) => {
+    if (account === GUEST_SCOPE) return [];
+    return getCourseLinks(db, account, system);
+  });
+}
+
+export async function persistCourseLink(
+  t: UserStateTarget,
+  system: string,
+  externalId: string,
+  courseId: string
+): Promise<boolean> {
+  return (await run(t, '과목 연결 쓰기', async (db, account, now) => (await setCourseLink(db, account, system, externalId, courseId, now), true))) === true;
+}
+
+export async function removeCourseLink(
+  t: UserStateTarget,
+  system: string,
+  externalId: string
+): Promise<boolean> {
+  return (await run(t, '과목 연결 삭제', async (db, account) => (await deleteCourseLink(db, account, system, externalId), true))) === true;
 }
 
 /** 공개 상태만 대상 DB에 맞춤 (로그아웃 때 게스트 DB로) */

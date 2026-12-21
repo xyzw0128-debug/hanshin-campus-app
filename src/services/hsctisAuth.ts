@@ -2,7 +2,7 @@ import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
 import { LmsAuthService } from './lmsAuth';
 import { debugLog, networkType } from './debugLog';
-import { parseDatasets } from './nexacroClient';
+import { NexacroClient, parseDatasets } from './nexacroClient';
 import { parseStudentRecord } from '../utils/studentRecord';
 import type { StudentRecord } from '../types';
 
@@ -48,6 +48,7 @@ export class HsctisAuthService {
     this.studentRecord = null;
     this.currentAccessToken = '';
     this.jsessionId = '';
+    NexacroClient.clearMenuCache();
     await HttpClient.clearSession();
   }
 
@@ -73,6 +74,15 @@ export class HsctisAuthService {
     if (this.loggedIn && this.loggedInUser === userId && !force) {
       return true;
     }
+
+    // 새 종합정보 SSO 로그인 진입 시 이전 계정의 정적 학번·학적 요약을 즉시 비운다 (H-1)
+    this.loggedIn = false;
+    this.loggedInUser = '';
+    this.studentNo = '';
+    this.studentName = '';
+    this.studentRecord = null;
+    this.currentAccessToken = '';
+    this.jsessionId = '';
 
     // 종합정보도 같은 SSO로 로그인하므로, LMS 세션이 이 직후 끊기는지 확인할 수 있게 시점을 기록
     debugLog('auth', `종합정보 SSO 로그인 수행 (force=${force})`, { net: networkType() });
