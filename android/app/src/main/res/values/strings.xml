@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">한신대 LMS</string>
-    <string name="title_activity_main">한신대 LMS</string>
+    <string name="app_name">한신대 앱</string>
+    <string name="title_activity_main">한신대 앱</string>
     <string name="package_name">kr.ac.hs.lmsnotifier</string>
     <string name="custom_url_scheme">kr.ac.hs.lmsnotifier</string>
     <!-- 런처 바로가기 (res/xml/shortcuts.xml) -->

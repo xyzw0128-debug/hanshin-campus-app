@@ -3,17 +3,18 @@ import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { UserConfig, AppStateData } from '../types';
 
 const CONFIG_KEY = 'hs_lms_config';
+/** v1.x 화면 상태. 읽어서 옮긴 뒤 지우기만 한다 (readLegacyAppState) */
 const STATE_KEY = 'hs_lms_state';
 
 // 하드웨어 보안 스토리지(Android KeyStore / iOS Keychain) 전용 키
 const SEC_KEY_PW = 'sec_user_pw';
-const SEC_KEY_GEMINI = 'sec_gemini_api_key';
+// 예전 버전의 Gemini API 키 자리. Gemini 요약을 없앴으므로 읽지 않고, 남아 있으면 지우기만 한다
+const SEC_KEY_LEGACY_GEMINI = 'sec_gemini_api_key';
 const SEC_KEY_DISCORD = 'sec_discord_webhook_url';
 
 export const DEFAULT_CONFIG: UserConfig = {
   userId: '',
   userPw: '',
-  geminiApiKey: '',
   discordWebhookUrl: '',
   pushNotificationsEnabled: true,
   ddayReminderEnabled: true,
@@ -21,7 +22,6 @@ export const DEFAULT_CONFIG: UserConfig = {
   syncIntervalMinutes: 30,
   autoLogin: true,
   rememberId: true,
-  useGeminiSummary: true,
   backgroundSyncEnabled: true,
   newAssignmentAlert: true,
   newNoticeAlert: true,
@@ -43,39 +43,36 @@ export const DEFAULT_STATE: AppStateData = {
 export async function loadConfig(): Promise<UserConfig> {
   try {
     const { value } = await Preferences.get({ key: CONFIG_KEY });
-    const raw: UserConfig = value ? { ...DEFAULT_CONFIG, ...JSON.parse(value) } : { ...DEFAULT_CONFIG };
+    const parsed = value ? JSON.parse(value) : {};
+    // 예전 기기에 남은 Gemini 필드(geminiApiKey·useGeminiSummary)는 버린다
+    const hadLegacyGemini = parsed && ('geminiApiKey' in parsed || 'useGeminiSummary' in parsed);
+    if (hadLegacyGemini) {
+      delete parsed.geminiApiKey;
+      delete parsed.useGeminiSummary;
+    }
+    const raw: UserConfig = { ...DEFAULT_CONFIG, ...parsed };
 
     // 1. Android KeyStore 기반 하드웨어 보안 스토리지에서 민감 정보 병렬 로드
     let userPw = '';
-    let geminiApiKey = '';
     let discordWebhookUrl = '';
 
     try {
-      const [pwData, geminiData, discordData] = await Promise.all([
+      const [pwData, discordData] = await Promise.all([
         SecureStorage.get(SEC_KEY_PW),
-        SecureStorage.get(SEC_KEY_GEMINI),
         SecureStorage.get(SEC_KEY_DISCORD),
       ]);
       if (typeof pwData === 'string') userPw = pwData;
-      if (typeof geminiData === 'string') geminiApiKey = geminiData;
       if (typeof discordData === 'string') discordWebhookUrl = discordData;
     } catch (e) {
       console.warn('SecureStorage read exception', e);
     }
 
     // 2. 레거시 마이그레이션: 만약 SecureStorage에 없고 이전 Preferences에 남아있던 경우 이관
-    let needReSave = false;
+    let needReSave = hadLegacyGemini;
     if (!userPw && raw.userPw) {
       userPw = raw.userPw.startsWith('enc:') ? '' : raw.userPw;
       if (userPw) {
         await SecureStorage.set(SEC_KEY_PW, userPw);
-      }
-      needReSave = true;
-    }
-    if (!geminiApiKey && raw.geminiApiKey) {
-      geminiApiKey = raw.geminiApiKey.startsWith('enc:') ? '' : raw.geminiApiKey;
-      if (geminiApiKey) {
-        await SecureStorage.set(SEC_KEY_GEMINI, geminiApiKey);
       }
       needReSave = true;
     }
@@ -87,13 +84,17 @@ export async function loadConfig(): Promise<UserConfig> {
       needReSave = true;
     }
 
+    if (hadLegacyGemini) {
+      // 예전 Gemini 키가 보안 저장소에 남아 있으면 지운다 (실패해도 앱 동작과 무관)
+      await SecureStorage.remove(SEC_KEY_LEGACY_GEMINI).catch(() => {});
+    }
+
     if (needReSave) {
       await Preferences.set({
         key: CONFIG_KEY,
         value: JSON.stringify({
           ...raw,
           userPw: '',
-          geminiApiKey: '',
           discordWebhookUrl: '',
         }),
       });
@@ -103,7 +104,6 @@ export async function loadConfig(): Promise<UserConfig> {
     return {
       ...raw,
       userPw: userPw || '',
-      geminiApiKey: geminiApiKey || '',
       discordWebhookUrl: discordWebhookUrl || '',
     };
   } catch (e) {
@@ -114,12 +114,11 @@ export async function loadConfig(): Promise<UserConfig> {
 
 export async function saveConfig(config: UserConfig): Promise<void> {
   try {
-    // 1. 비밀번호, API 키, Discord Webhook은 Android KeyStore 하드웨어 보안 스토리지에 병렬 격리 저장
+    // 1. 비밀번호, Discord Webhook은 Android KeyStore 하드웨어 보안 스토리지에 병렬 격리 저장
     // autoLogin이 false인 경우 보안 스토리지에서 비밀번호 삭제 (자동 로그인 해제)
     const shouldSavePw = config.autoLogin !== false && !!config.userPw;
     await Promise.all([
       shouldSavePw ? SecureStorage.set(SEC_KEY_PW, config.userPw) : SecureStorage.remove(SEC_KEY_PW),
-      config.geminiApiKey ? SecureStorage.set(SEC_KEY_GEMINI, config.geminiApiKey) : SecureStorage.remove(SEC_KEY_GEMINI),
       config.discordWebhookUrl ? SecureStorage.set(SEC_KEY_DISCORD, config.discordWebhookUrl) : SecureStorage.remove(SEC_KEY_DISCORD),
     ]);
 
@@ -130,7 +129,6 @@ export async function saveConfig(config: UserConfig): Promise<void> {
       ...config,
       userId: keepUserId ? config.userId : '',
       userPw: '',
-      geminiApiKey: '',
       discordWebhookUrl: '',
     };
 
@@ -148,7 +146,7 @@ export async function clearSecureStorage(): Promise<void> {
   try {
     await Promise.all([
       SecureStorage.remove(SEC_KEY_PW),
-      SecureStorage.remove(SEC_KEY_GEMINI),
+      SecureStorage.remove(SEC_KEY_LEGACY_GEMINI),
       SecureStorage.remove(SEC_KEY_DISCORD),
     ]);
   } catch (e) {
@@ -156,20 +154,24 @@ export async function clearSecureStorage(): Promise<void> {
   }
 }
 
-export async function loadAppState(): Promise<AppStateData> {
+/**
+ * v1.x가 남긴 화면 상태(hs_lms_state). 2.0.0부터는 계정별 SQLite가 유일한 저장소라 새로 쓰지 않고,
+ * 업데이트 뒤 한 번 DB로 옮기고 지운다(services/appStateDb migrateLegacyStateIfNeeded). 없거나 읽을 수 없으면 null.
+ */
+export async function readLegacyAppState(): Promise<AppStateData | null> {
+  const { value } = await Preferences.get({ key: STATE_KEY });
+  if (!value) return null;
+  let parsed: unknown;
   try {
-    const { value } = await Preferences.get({ key: STATE_KEY });
-    if (!value) return DEFAULT_STATE;
-    return { ...DEFAULT_STATE, ...JSON.parse(value) };
+    parsed = JSON.parse(value);
   } catch (e) {
-    console.error('Failed to load app state', e);
-    return DEFAULT_STATE;
+    console.error('Failed to parse legacy app state', e);
+    return null;
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  return { ...DEFAULT_STATE, ...(parsed as Partial<AppStateData>) };
 }
 
-export async function saveAppState(state: AppStateData): Promise<void> {
-  await Preferences.set({
-    key: STATE_KEY,
-    value: JSON.stringify(state),
-  });
+export async function removeLegacyAppState(): Promise<void> {
+  await Preferences.remove({ key: STATE_KEY });
 }

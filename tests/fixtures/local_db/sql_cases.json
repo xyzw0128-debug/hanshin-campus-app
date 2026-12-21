@@ -1,0 +1,401 @@
+{
+  "_comment": "LocalDb SQL 규칙 공용 사례. TS(src/db/sqlUtils.ts·migrations.ts·types.ts, tests/test_local_db.mjs)와 Java(LocalDbSql.java, LocalDbUtilsTest)가 같은 결과를 내야 한다",
+  "split": [
+    {
+      "sql": "SELECT 1; SELECT 2;",
+      "expected": [
+        "SELECT 1",
+        "SELECT 2"
+      ]
+    },
+    {
+      "sql": "SELECT 1;\n-- 주석; 안의 세미콜론\nSELECT 2",
+      "expected": [
+        "SELECT 1",
+        "SELECT 2"
+      ]
+    },
+    {
+      "sql": "SELECT 'it''s ; ok' /* x; y */ FROM t;",
+      "expected": [
+        "SELECT 'it''s ; ok'   FROM t"
+      ]
+    },
+    {
+      "sql": "SELECT \"a;b\", `c;d`, [e;f] FROM t",
+      "expected": [
+        "SELECT \"a;b\", `c;d`, [e;f] FROM t"
+      ]
+    },
+    {
+      "sql": "  ;; -- 빈 문장만\n ; /* */ ",
+      "expected": []
+    },
+    {
+      "sql": "SELECT '-- 문자열 안 주석 표시', '/* 이것도 */' FROM t",
+      "expected": [
+        "SELECT '-- 문자열 안 주석 표시', '/* 이것도 */' FROM t"
+      ]
+    },
+    {
+      "sql": "INSERT INTO t VALUES ('끝나지 않은 문자열; …",
+      "expected": [
+        "INSERT INTO t VALUES ('끝나지 않은 문자열; …"
+      ]
+    }
+  ],
+  "readOnly": [
+    {
+      "sql": "SELECT * FROM v_agenda WHERE due_at BETWEEN ? AND ?",
+      "expected": true
+    },
+    {
+      "sql": "  select 1 ;  ",
+      "expected": true
+    },
+    {
+      "sql": "-- 앞 주석\nSELECT 1",
+      "expected": true
+    },
+    {
+      "sql": "WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+      "expected": true
+    },
+    {
+      "sql": "SELECT REPLACE(title, 'a', 'b') FROM rc_todo",
+      "expected": true
+    },
+    {
+      "sql": "SELECT 'DELETE FROM t' AS s",
+      "expected": true
+    },
+    {
+      "sql": "SELECT \"update\" FROM t",
+      "expected": true
+    },
+    {
+      "sql": "PRAGMA user_version",
+      "expected": true
+    },
+    {
+      "sql": "PRAGMA main.user_version",
+      "expected": true
+    },
+    {
+      "sql": "PRAGMA table_info(rc_todo)",
+      "expected": true
+    },
+    {
+      "sql": "PRAGMA table_info('rc_todo')",
+      "expected": true
+    },
+    {
+      "sql": "PRAGMA user_version = 5",
+      "expected": false
+    },
+    {
+      "sql": "PRAGMA journal_mode = DELETE",
+      "expected": false
+    },
+    {
+      "sql": "PRAGMA foreign_keys(1)",
+      "expected": false
+    },
+    {
+      "sql": "PRAGMA optimize",
+      "expected": false
+    },
+    {
+      "sql": "SELECT 1; DELETE FROM t",
+      "expected": false
+    },
+    {
+      "sql": "SELECT 1; SELECT 2",
+      "expected": false
+    },
+    {
+      "sql": "DELETE FROM t",
+      "expected": false
+    },
+    {
+      "sql": "INSERT INTO t VALUES (1)",
+      "expected": false
+    },
+    {
+      "sql": "WITH x AS (SELECT 1) DELETE FROM t",
+      "expected": false
+    },
+    {
+      "sql": "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+      "expected": false
+    },
+    {
+      "sql": "ATTACH DATABASE 'x.db' AS x",
+      "expected": false
+    },
+    {
+      "sql": "",
+      "expected": false
+    },
+    {
+      "sql": "-- 주석만",
+      "expected": false
+    },
+    {
+      "sql": "EXPLAIN SELECT 1",
+      "expected": false
+    }
+  ],
+  "mutated": [
+    {
+      "statements": [
+        "INSERT OR IGNORE INTO rc_todo(item_id) VALUES (?)",
+        "UPDATE rc_todo SET title = ? WHERE item_id = ?"
+      ],
+      "expected": [
+        "rc_todo"
+      ]
+    },
+    {
+      "statements": [
+        "insert into \"Lg_Seen\" values (1)",
+        "DELETE FROM main.rc_event WHERE 1",
+        "UPDATE OR ROLLBACK [us_read] SET read_at = 1"
+      ],
+      "expected": [
+        "lg_seen",
+        "rc_event",
+        "us_read"
+      ]
+    },
+    {
+      "statements": [
+        "REPLACE INTO meta VALUES ('a', 'b')",
+        "INSERT OR REPLACE INTO sync_state(source) VALUES ('x')"
+      ],
+      "expected": [
+        "meta",
+        "sync_state"
+      ]
+    },
+    {
+      "statements": [
+        "CREATE TABLE IF NOT EXISTS foo (a)",
+        "DROP TABLE IF EXISTS bar",
+        "ALTER TABLE baz ADD COLUMN c",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix ON qux(a)"
+      ],
+      "expected": [
+        "bar",
+        "baz",
+        "foo",
+        "qux"
+      ]
+    },
+    {
+      "statements": [
+        "INSERT INTO rc_todo VALUES (1)",
+        "CREATE VIEW v AS SELECT 1"
+      ],
+      "expected": [
+        "*"
+      ]
+    },
+    {
+      "statements": [
+        "DROP INDEX ix"
+      ],
+      "expected": [
+        "*"
+      ]
+    },
+    {
+      "statements": [
+        "WITH x AS (SELECT 1) DELETE FROM t"
+      ],
+      "expected": [
+        "*"
+      ]
+    },
+    {
+      "statements": [],
+      "expected": []
+    }
+  ],
+  "batchOk": [
+    {
+      "sql": "INSERT OR IGNORE INTO lg_seen(kind, item_key) VALUES (?, ?)",
+      "ok": true
+    },
+    {
+      "sql": "UPDATE rc_todo SET title = ? WHERE item_id = ?;",
+      "ok": true
+    },
+    {
+      "sql": "DELETE FROM rc_todo WHERE scope = ? AND sync_gen <> ?",
+      "ok": true
+    },
+    {
+      "sql": "INSERT INTO t VALUES (1); DELETE FROM t",
+      "ok": false
+    },
+    {
+      "sql": "SELECT 1",
+      "ok": false
+    },
+    {
+      "sql": "PRAGMA user_version = 9",
+      "ok": false
+    },
+    {
+      "sql": "BEGIN",
+      "ok": false
+    },
+    {
+      "sql": "COMMIT",
+      "ok": false
+    },
+    {
+      "sql": "ATTACH DATABASE 'x' AS y",
+      "ok": false
+    },
+    {
+      "sql": "WITH x AS (SELECT 1) DELETE FROM t",
+      "ok": false
+    },
+    {
+      "sql": "INSERT OR ROLLBACK INTO rc_todo(item_id) VALUES (?)",
+      "ok": false
+    },
+    {
+      "sql": "UPDATE OR ROLLBACK rc_todo SET title = ?",
+      "ok": false
+    },
+    {
+      "sql": "",
+      "ok": false
+    }
+  ],
+  "migrationSort": [
+    {
+      "names": [
+        "002_b.sql",
+        "001_init.sql",
+        "README.md",
+        "003_c-d.sql"
+      ],
+      "expected": [
+        "001_init.sql",
+        "002_b.sql",
+        "003_c-d.sql"
+      ]
+    },
+    {
+      "names": [
+        "01_x.sql",
+        "001_init.sql",
+        "001_init.sql.bak"
+      ],
+      "expected": [
+        "001_init.sql"
+      ]
+    },
+    {
+      "names": [],
+      "expected": []
+    },
+    {
+      "names": [
+        "001_init.sql",
+        "003_c.sql"
+      ],
+      "error": true
+    },
+    {
+      "names": [
+        "001_init.sql",
+        "001_again.sql"
+      ],
+      "error": true
+    },
+    {
+      "names": [
+        "002_b.sql"
+      ],
+      "error": true
+    },
+    {
+      "names": [
+        "000_zero.sql",
+        "001_init.sql"
+      ],
+      "error": true
+    }
+  ],
+  "accountFile": [
+    {
+      "account": "guest",
+      "index": 1,
+      "expected": "hs_app_guest.db"
+    },
+    {
+      "account": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "index": 1,
+      "expected": "hs_app_ba7816bf.db"
+    },
+    {
+      "account": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "index": 2,
+      "expected": "hs_app_ba7816bf_2.db"
+    },
+    {
+      "account": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "index": 3,
+      "expected": "hs_app_ba7816bf_3.db"
+    }
+  ],
+  "accountHash": [
+    {
+      "userId": "abc",
+      "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "userId": "  ABC \n",
+      "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "userId": "\u00A0abc\uFEFF",
+      "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "userId": "\uFEFF\u3000ABC\u2028\u00A0",
+      "expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    }
+  ],
+  "validAccount": [
+    {
+      "account": "guest",
+      "expected": true
+    },
+    {
+      "account": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "expected": true
+    },
+    {
+      "account": "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+      "expected": false
+    },
+    {
+      "account": "ba7816bf",
+      "expected": false
+    },
+    {
+      "account": "../../etc/passwd",
+      "expected": false
+    },
+    {
+      "account": "",
+      "expected": false
+    }
+  ]
+}

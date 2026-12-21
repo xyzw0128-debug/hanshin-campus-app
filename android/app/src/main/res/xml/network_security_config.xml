@@ -6,4 +6,20 @@
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <!--
+      학교 사이트 중 www·hslib·job.hs.ac.kr은 중간 인증서(Sectigo Public Server Authentication CA DV R36)를 빼고
+      사이트 인증서만 보낸다. 안드로이드는 중간 인증서를 받아 오지 않아서, 같은 프로세스가 전체 체인을 보내는
+      사이트(LMS·SSO 등)에 먼저 접속하지 않았으면 연결을 거부함 (2026-12-12 에뮬레이터: 로그인 전 학교 소식, 워커).
+      그래서 그 세 곳에만 그 중간 인증서를 함께 믿는다 (로그인이 오가는 lms·sso·hsctis는 시스템 인증서만). 파일은 lms.hs.ac.kr이 보낸 것으로 시스템 루트(Root R46)로 검증함.
+      SHA-256 8C:54:C3:34:B6:6B:A4:E4:26:77:2A:F4:A3:F9:13:6C:19:A1:AE:C7:29:FD:B2:8C:53:5C:07:A5:A4:EF:22:E0, 2036-03-21 만료
+    -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">www.hs.ac.kr</domain>
+        <domain includeSubdomains="false">hslib.hs.ac.kr</domain>
+        <domain includeSubdomains="false">job.hs.ac.kr</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/sectigo_dv_r36" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>

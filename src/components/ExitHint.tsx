@@ -25,7 +25,7 @@ export const ExitHint: React.FC<{ bottomClass?: string }> = ({ bottomClass = 'bo
   if (!visible) return null;
   return (
     <div className={`fixed inset-x-0 ${bottomClass} flex justify-center z-50 pointer-events-none px-4`}>
-      <div className="toast-anim px-4 py-2 rounded-full bg-zinc-900/90 dark:bg-zinc-700/95 text-white text-xs font-semibold shadow-lg">
+      <div className="toast-anim px-4 py-2 rounded-full bg-zinc-900/90 dark:bg-zinc-700/95 text-white text-xs font-semibold">
         뒤로 버튼을 한 번 더 누르면 종료돼요
       </div>
     </div>

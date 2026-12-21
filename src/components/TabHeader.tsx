@@ -11,9 +11,9 @@ export const HeaderTitleRow: React.FC<{
   subtitle?: React.ReactNode;
   children?: React.ReactNode;
 }> = ({ title, subtitle, children }) => (
-  <div className="flex items-center gap-2 min-h-[60px] py-2">
+  <div className="flex items-center gap-2 min-h-14 py-1">
     <div className="flex-1 min-w-0">
-      <h1 className="text-title-l font-black text-on-surface tracking-tight truncate">{title}</h1>
+      <h1 className="text-title-l text-on-surface tracking-tight truncate">{title}</h1>
       {subtitle && (
         <p className="text-label-m text-on-surface-muted truncate">{subtitle}</p>
       )}
@@ -34,7 +34,7 @@ export const HeaderIconButton: React.FC<{
     disabled={disabled}
     aria-label={label}
     className={`min-w-12 min-h-12 flex items-center justify-center rounded-full hover:bg-surface-container-high disabled:opacity-60 ${
-      active ? 'text-primary' : 'text-on-surface-muted'
+      active ? 'text-primary' : 'text-on-surface'
     }`}
   >
     {children}
@@ -59,7 +59,7 @@ export function HeaderTabs<T extends string>({
   onChange: (id: T) => void;
 }) {
   return (
-    <div role="tablist" className="flex -mx-2">
+    <div role="tablist" className="flex gap-5 overflow-x-auto no-scrollbar">
       {tabs.map(t => {
         const on = t.id === active;
         return (
@@ -68,7 +68,7 @@ export function HeaderTabs<T extends string>({
             role="tab"
             aria-selected={on}
             onClick={() => onChange(t.id)}
-            className={`relative flex-1 flex items-center justify-center gap-1 min-h-12 text-body-s whitespace-nowrap transition-colors ${
+            className={`relative flex-shrink-0 flex items-center gap-1.5 min-h-12 text-body-m whitespace-nowrap transition-colors ${
               on ? 'font-bold text-primary' : 'font-semibold text-on-surface-muted'
             }`}
           >
@@ -78,7 +78,7 @@ export function HeaderTabs<T extends string>({
                 {t.badge > 99 ? '99+' : t.badge}
               </span>
             )}
-            {on && <span className="absolute bottom-0 inset-x-3 h-[3px] rounded-t-full bg-primary" />}
+            {on && <span className="absolute bottom-0 inset-x-0 h-0.5 bg-primary" />}
           </button>
         );
       })}

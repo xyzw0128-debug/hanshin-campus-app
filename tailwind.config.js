@@ -51,16 +51,19 @@ export default {
         chip: 'var(--radius-chip)',
         sheet: 'var(--radius-sheet)',
       },
-      // 글자 단계 (docs/design-tokens.md 3.3). 최소 11px, 본문 14px
+      // 글자 단계 (docs/design-tokens.md 3.3). 꼬리표만 12px, 나머지는 13px 이상, 본문 15px
       fontSize: {
-        num: ['28px', { lineHeight: '34px', fontWeight: '800' }],
+        num: ['26px', { lineHeight: '32px', fontWeight: '700' }],
         'title-l': ['20px', { lineHeight: '28px', fontWeight: '700' }],
         'title-m': ['16px', { lineHeight: '22px', fontWeight: '700' }],
-        'body-l': ['16px', { lineHeight: '24px' }],
+        'body-l': ['15px', { lineHeight: '23px' }],
         'body-m': ['14px', { lineHeight: '20px' }],
         'body-s': ['13px', { lineHeight: '18px' }],
-        'label-m': ['12px', { lineHeight: '16px', fontWeight: '500' }],
-        'label-s': ['11px', { lineHeight: '14px', fontWeight: '600' }],
+        'label-m': ['12px', { lineHeight: '17px', fontWeight: '500' }],
+        'label-s': ['11px', { lineHeight: '15px', fontWeight: '600' }],
+        // 아직 단계 이름으로 바꾸지 않은 화면도 같은 크기로
+        xs: ['12px', { lineHeight: '17px' }],
+        sm: ['14px', { lineHeight: '20px' }],
       },
     },
   },

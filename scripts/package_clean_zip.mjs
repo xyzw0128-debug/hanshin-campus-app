@@ -22,6 +22,7 @@ const excludePatterns = [
   '*/tests/*',
   '*/.git/*',
   '*/.worktrees/*',
+  '*/.localdb/*', // 개발 서버 LocalDb(개인 학적·과제 데이터)
   '*.apk',
   '*.aab',
   '*.keystore',

@@ -1,15 +1,15 @@
 /**
- * 디자인 실험 (개발용, 배포 앱에는 메뉴가 없음): 테마 색 위에 회색 색 코드와 모서리 값을 덮어써 본다.
+ * 디자인 실험 (개발용, 배포 앱에는 메뉴가 없음): 기본 회색 위에 색 코드와 모서리 값을 덮어써 본다.
  * tailwind.config.js 의 zinc 단계와 rounded-xl·rounded-2xl 이 CSS 변수를 읽으므로 변수만 바꾸면 앱 전체에 반영된다.
- * 값은 이 기기 localStorage 에만 저장. 마음에 드는 값은 themeColor.ts 의 목록이나 index.css 기본값으로 옮긴다.
+ * 값은 이 기기 localStorage 에만 저장. 마음에 드는 값은 themeColor.ts 나 index.css 기본값으로 옮긴다.
  */
-import { applyGray, applyThemeColor, GrayScale, isHexScale, loadThemeColor } from './themeColor';
+import { applyGray, DEFAULT_GRAY, GrayScale, isHexScale } from './themeColor';
 
 export const DEFAULT_CARD_RADIUS = 16; // rounded-2xl
 export const DEFAULT_CONTROL_RADIUS = 12; // rounded-xl
 
 export interface DesignLabSettings {
-  /** null 이면 테마 색 그대로 */
+  /** null 이면 기본 회색 그대로 */
   customGray: GrayScale | null;
   cardRadius: number;
   controlRadius: number;
@@ -51,7 +51,7 @@ export function saveDesignLab(settings: DesignLabSettings): void {
   }
 }
 
-/** 실험 값을 지우고 테마 색·기본 모서리로 */
+/** 실험 값을 지우고 기본 회색·기본 모서리로 */
 export function resetDesignLab(): DesignLabSettings {
   try {
     localStorage.removeItem(STORAGE_KEY);
@@ -62,15 +62,8 @@ export function resetDesignLab(): DesignLabSettings {
   return DEFAULT_DESIGN_LAB;
 }
 
-/** 테마 색을 새로 고르면 덮어쓴 회색은 버린다 (모서리는 유지) */
-export function clearCustomGray(): void {
-  const s = loadDesignLab();
-  if (s.customGray) saveDesignLab({ ...s, customGray: null });
-}
-
 export function applyDesignLab(settings: DesignLabSettings): void {
-  if (settings.customGray) applyGray(settings.customGray);
-  else applyThemeColor(loadThemeColor());
+  applyGray(settings.customGray ?? DEFAULT_GRAY);
   const root = document.documentElement.style;
   root.setProperty('--radius-card', `${settings.cardRadius}px`);
   root.setProperty('--radius-control', `${settings.controlRadius}px`);

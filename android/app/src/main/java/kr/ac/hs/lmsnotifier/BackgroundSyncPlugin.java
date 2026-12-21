@@ -16,8 +16,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 
@@ -54,6 +52,14 @@ public class BackgroundSyncPlugin extends Plugin {
                     .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                     .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
                     .apply();
+            String account = LedgerDb.activeAccount(context);
+            if (account != null) {
+                try {
+                    LedgerDb.clearSeeded(LedgerDb.store(context, account));
+                } catch (org.json.JSONException | RuntimeException e) {
+                    DebugLog.log(context, "plugin", "clearSeeded failed: " + e.getClass().getSimpleName());
+                }
+            }
         } else if (BackgroundSyncWorker.isTestInterval(context, intervalMinutes)) {
             // 디버그 빌드 테스트 모드: 주기 작업 대신 n분 뒤 1회 실행을 워커가 계속 이어서 예약
             wm.cancelUniqueWork(UNIQUE_WORK_NAME);
@@ -147,7 +153,7 @@ public class BackgroundSyncPlugin extends Plugin {
     }
 
     /**
-     * 로그아웃 시 보관 중인 세션 쿠키와 알림 이력 삭제
+     * 로그아웃 시 보관 중인 세션 쿠키와 알림 이력 삭제, 활성 계정 해제(마감 알람 취소)
      */
     @PluginMethod
     public void clearSession(PluginCall call) {
@@ -157,46 +163,11 @@ public class BackgroundSyncPlugin extends Plugin {
                 .remove(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS)
                 .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                 .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
+                .putString(LedgerDb.PREF_LEGACY_SEEN_OWNER, "")
                 .apply();
+        SchoolNoticeChecker.clearPrefs(getContext(), true);
         DeadlineReminders.clear(getContext());
         DebugLog.log(getContext(), "plugin", "clearSession");
-        call.resolve();
-    }
-
-    /**
-     * 백그라운드 워커가 이미 알린 항목 ID 목록 (포그라운드 중복 알림 방지용)
-     */
-    @PluginMethod
-    public void getSeenItems(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> seen = prefs.getStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new HashSet<>());
-        JSObject ret = new JSObject();
-        ret.put("ids", new JSArray(seen));
-        call.resolve(ret);
-    }
-
-    /**
-     * 포그라운드 동기화에서 확인한 항목 ID를 워커의 알림 이력에 병합 (워커 중복 알림 방지용).
-     * 앱은 과제·강의·퀴즈와 과목 공지 ID를 함께 넘기므로 공지도 확인한 것으로 표시
-     */
-    @PluginMethod
-    public void markItemsSeen(PluginCall call) {
-        JSArray ids = call.getArray("ids");
-        SharedPreferences prefs = getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
-        Set<String> seen = new HashSet<>(prefs.getStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new HashSet<>()));
-        if (ids != null) {
-            JSONArray arr = ids;
-            for (int i = 0; i < arr.length(); i++) {
-                String id = arr.optString(i, "");
-                if (!id.isEmpty()) seen.add(id);
-            }
-        }
-        prefs.edit()
-                .putStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, seen)
-                .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, true)
-                .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, true)
-                .apply();
-        DebugLog.log(getContext(), "plugin", "markItemsSeen +" + (ids != null ? ids.length() : 0) + " (total " + seen.size() + ")");
         call.resolve();
     }
 
@@ -214,28 +185,67 @@ public class BackgroundSyncPlugin extends Plugin {
     }
 
     /**
-     * 마감 알림 목록 전체 교체 (앱 동기화 결과). 워커는 이 목록을 이어서 고침 → DeadlineReminders
-     * items: [{ id, kind: assignment|quiz|lecture, courseNm, title, deadlineStr, deadlineMs }]
-     * checkedAt: 방금 학교 서버에서 받아 온 목록이면 그 시각(ms, 위젯의 "확인" 시각), 저장된 목록으로 다시 예약만 하면 생략
+     * 학교 새 글 알림을 켠 출처와 앱이 본 글 번호 전달 → SchoolNoticeChecker
+     * sources: [{ id, name, kind, site, bbs, page }], lastSeen: { 출처 id: 가장 큰 글 번호 } (워커 쪽 값과 큰 값을 씀)
      */
     @PluginMethod
-    public void syncReminders(PluginCall call) {
-        JSArray arr = call.getArray("items");
-        java.util.List<DeadlineReminders.Item> items = new java.util.ArrayList<>();
-        if (arr != null) {
-            for (int i = 0; i < arr.length(); i++) {
-                org.json.JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                DeadlineReminders.Item it = DeadlineReminders.Item.fromJson(o);
-                if (!it.id.isEmpty() && it.deadlineMs > 0) items.add(it);
+    public void setSchoolAlerts(PluginCall call) {
+        JSArray sources = call.getArray("sources");
+        // 글 번호는 JSON에서 Long으로 올 수 있어 JSONObject로 직접 읽음
+        org.json.JSONObject lastSeen = call.getData().optJSONObject("lastSeen");
+        SchoolNoticeChecker.configure(getContext(), sources != null ? sources : new JSONArray(), lastSeen);
+        call.resolve();
+    }
+
+    /** 워커가 본(알린) 출처별 가장 큰 글 번호. 앱은 이 번호 이하의 새 글을 다시 알리지 않음 */
+    @PluginMethod
+    public void getSchoolSeen(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("seen", SchoolNoticeChecker.seenForApp(getContext()));
+        call.resolve(ret);
+    }
+
+    /**
+     * 지금 로그인한 계정(아이디 SHA-256 64자리) 또는 null(로그아웃). 워커·마감 알람·위젯이 이 계정 DB를 직접 읽는다.
+     * 로그아웃은 LocalDb.deleteAccount보다 먼저 null로 부를 것
+     */
+    @PluginMethod
+    public void setActiveAccount(PluginCall call) {
+        String account = call.getData().isNull("account") ? null : call.getString("account", "");
+        if (account != null && !LedgerDb.isAccountHash(account)) {
+            call.reject("account는 64자리 hex 해시 또는 null이어야 합니다");
+            return;
+        }
+        DeadlineReminders.switchAccount(getContext(), account); // 알람을 다시 맞추고 위젯도 다시 그림
+        if (account != null) {
+            // v1.x 워커가 이미 알린 항목·학교 공지 이력을 앱의 첫 동기화(또는 비밀번호 거부 정리) 전에 장부로 1회 옮김
+            try {
+                LedgerDb.importLegacyWorkerSeenOnce(getContext(), account);
+            } catch (org.json.JSONException | RuntimeException e) {
+                DebugLog.log(getContext(), "plugin", "legacy worker seen import failed: " + e.getClass().getSimpleName());
+            }
+            try {
+                LedgerDb.importLegacySchoolOnce(getContext(), account);
+            } catch (org.json.JSONException | RuntimeException e) {
+                DebugLog.log(getContext(), "plugin", "legacy school import failed: " + e.getClass().getSimpleName());
             }
         }
+        DebugLog.log(getContext(), "plugin", "setActiveAccount " + (account != null ? "set" : "none"));
+        call.resolve();
+    }
+
+    /**
+     * 마감 알림 설정을 저장하고 v_agenda대로 다시 예약(위젯 포함). 앱이 rc_todo·rc_event·us_*를 고친 뒤에 부른다
+     * checkedAt: 방금 학교 서버에서 받아 온 목록이면 그 시각(ms, 위젯의 "확인" 시각), 다시 예약만 하면 생략
+     */
+    @PluginMethod
+    public void refreshReminders(PluginCall call) {
         // 밀리초 시각은 JSON에서 Long으로 와서 getDouble/getInt로 읽히지 않음
         long checkedAt = call.getData().optLong("checkedAt", 0L);
-        DeadlineReminders.replaceAll(getContext(), items,
+        int count = DeadlineReminders.applySettings(getContext(),
                 call.getBoolean("enabled", true), call.getBoolean("dayBefore", true), call.getBoolean("threeHours", true), checkedAt);
         JSObject ret = new JSObject();
-        ret.put("count", items.size());
+        ret.put("count", count);
         call.resolve(ret);
     }
 
@@ -270,6 +280,7 @@ public class BackgroundSyncPlugin extends Plugin {
     public void recordSessionKicked(PluginCall call) {
         getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putLong(BackgroundSyncWorker.PREF_SESSION_KICKED_AT, System.currentTimeMillis()).apply();
+        DeadlineWidgetProvider.refreshAll(getContext()); // 위젯에 "확인 못 함" 표시
         DebugLog.log(getContext(), "plugin", "app got kicked page (session "
                 + DebugLog.sessionTag(CookieManager.getInstance().getCookie(BackgroundSyncWorker.LMS_BASE))
                 + ", net " + DebugLog.network(getContext()) + ")");
@@ -288,7 +299,7 @@ public class BackgroundSyncPlugin extends Plugin {
     @PluginMethod
     public void shareText(PluginCall call) {
         String text = call.getString("text", "");
-        String title = call.getString("title", "LMS 디버그 로그");
+        String title = call.getString("title", "한신대 앱 디버그 로그");
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, title);

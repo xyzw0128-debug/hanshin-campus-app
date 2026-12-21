@@ -38,6 +38,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 public class BackgroundSyncWorker extends Worker {
     private static final String TAG = "BackgroundSyncWorker";
@@ -78,7 +80,7 @@ public class BackgroundSyncWorker extends Worker {
     }
 
     public static final String CHANNEL_ID = "lms_background_sync";
-    public static final String CHANNEL_NAME = "LMS 백그라운드 알림";
+    public static final String CHANNEL_NAME = "한신대 앱 알림";
 
     // 백그라운드 확인이 멈췄을 때(다른 곳 로그인·로그인 만료) 한 번 알리는 알림. 다시 로그인하면 사라짐
     public static final String STATUS_CHANNEL_ID = "lms_sync_status";
@@ -131,6 +133,15 @@ public class BackgroundSyncWorker extends Worker {
         Context context = getApplicationContext();
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int interval = prefs.getInt(PREF_INTERVAL_MINUTES, 30);
+        // 학교 새 글: 공개 사이트라 LMS 세션이 없거나 만료돼도 확인 (알림을 켠 출처가 있을 때만)
+        if (prefs.getBoolean(PREF_ENABLED, true)) {
+            try {
+                long schoolInterval = isTestInterval(context, interval) ? interval * 60_000L : SchoolNoticeChecker.INTERVAL_MS;
+                SchoolNoticeChecker.run(context, prefs.getBoolean(PREF_NOTIFY_PUSH, true), schoolInterval);
+            } catch (Exception e) {
+                DebugLog.log(context, "school", "check error: " + e.getClass().getSimpleName());
+            }
+        }
         if (prefs.getBoolean(PREF_ENABLED, true) && isTestInterval(context, interval)) {
             // 실행 중인 자기 자신을 취소하지 않도록 APPEND_OR_REPLACE로 다음 실행을 이어 붙임
             scheduleTestRun(context, interval, ExistingWorkPolicy.APPEND_OR_REPLACE);
@@ -147,6 +158,15 @@ public class BackgroundSyncWorker extends Worker {
         DebugLog.log(context, "worker", "doWork start (enabled=" + enabled + ", attempt=" + getRunAttemptCount() + ")");
         if (!enabled) {
             Log.d(TAG, "Background sync is disabled in settings. Skipping.");
+            return Result.success();
+        }
+
+        // 로그인한 계정 DB가 있어야 새 항목 판단·기록을 할 수 있음. 없으면 파일을 만들지 않고 건너뜀
+        // (로그아웃, 또는 이 버전으로 업데이트한 뒤 아직 앱을 열지 않음)
+        String account = LedgerDb.activeAccount(context);
+        if (account == null || !LocalDbHelper.get(context).exists(account)) {
+            DebugLog.log(context, "worker", "skipped: " + (account == null ? "no active account" : "no account db"));
+            updateStatus(context, "계정 정보 없음 (앱 실행 필요)", 0);
             return Result.success();
         }
 
@@ -208,6 +228,8 @@ public class BackgroundSyncWorker extends Worker {
         //    proceedable: 기간 내 미완료 / incomplete: 기한이 지난 미완료 / complete: 완료
         String html;
         int httpCode;
+        // 요청을 보낸 시각: 그 뒤 앱이 동기화해 쓴 행은 덮어쓰지 않으려고 (WorkerTodoSql)
+        long pendingAt = System.currentTimeMillis();
         try {
             // 2-1. "내 강의" 메뉴 진입 후 할 일 목록: 브라우저·앱과 같은 순서
             //      (2026-10-05에 doTodoList만 부르면 500이라 넣었으나, 그때의 500도 위의 Cookie 헤더 중복 때문이었을 가능성이 큼)
@@ -304,6 +326,7 @@ public class BackgroundSyncWorker extends Worker {
         // 4-1. 완료 목록(complete): 과목 공지(tab9)는 이 목록에만 오고, 제출·수강을 마친 항목의 마감 알림을 지우는 데 씀
         //      실패해도 할 일 확인은 그대로 진행 (공지·완료 반영만 이번 회차에서 건너뜀)
         List<TodoItem> completeItems = null;
+        long completeAt = System.currentTimeMillis();
         try {
             HttpResult complete = send(context, "POST", TODO_URL, TODO_REFERER, cookie, "to_do_type=complete");
             DebugLog.log(context, "worker", "doTodoList(complete) HTTP " + complete.code);
@@ -324,67 +347,40 @@ public class BackgroundSyncWorker extends Worker {
         boolean itemAlertOn = pushOn && prefs.getBoolean(PREF_NOTIFY_ITEMS, true);
         boolean noticeAlertOn = pushOn && prefs.getBoolean(PREF_NOTIFY_NOTICES, true);
 
-        // 5. SharedPreferences의 seen ID 추적 및 알림 발송 (알림을 꺼 둬도 본 것으로 기록해 나중에 켰을 때 몰아서 오지 않게)
-        boolean hasSeeded = prefs.getBoolean(PREF_HAS_SEEDED, false);
-        Set<String> seenIds = prefs.getStringSet(PREF_SEEN_ITEM_IDS, null);
-        seenIds = seenIds != null ? new HashSet<>(seenIds) : new HashSet<>();
-
-        List<TodoItem> newItems = new ArrayList<>();
-        for (TodoItem item : pendingItems) {
-            if (!seenIds.contains(item.id)) {
-                newItems.add(item);
-            }
+        // 확인하는 사이 로그아웃·계정 전환이 있었으면 버림 (다른 계정 DB에 쓰지 않게)
+        if (!account.equals(LedgerDb.activeAccount(context))) {
+            DebugLog.log(context, "worker", "account changed during check: result dropped");
+            return Result.success();
         }
 
-        if (!hasSeeded) {
-            // 첫 번째 백그라운드 실행: 알림 폭탄 방지를 위해 기존 미완료 항목 ID 시딩만 수행
-            for (TodoItem item : pendingItems) {
-                seenIds.add(item.id);
+        // 5. 계정 DB에 반영: 할 일(rc_todo) 부분 갱신, 새 항목·새 과목 공지 알림(lg_seen + lg_notification_log 선점)
+        LedgerDb.Store db = LedgerDb.store(context, account);
+        try {
+            LedgerDb.importLegacyWorkerSeenOnce(context, account);
+            JSONArray st = WorkerTodoSql.statements(pendingItems, pendingAt, completeItems, completeAt);
+            if (st.length() > 0) DebugLog.log(context, "worker", "rc_todo rows changed: " + db.batch(st));
+            DeadlineReminders.setCheckedAt(context, account, now);
+
+            List<TodoItem> newItems = claimNew(context, account, db, LedgerDb.KIND_TODO, pendingItems, itemAlertOn, now);
+            if (!newItems.isEmpty() && account.equals(LedgerDb.activeAccount(context))) sendNotification(context, newItems);
+            // 과목 공지는 완료 목록의 tab9. 그 요청이 실패했으면 이번 회차는 건너뜀
+            if (completeItems != null) {
+                List<TodoItem> notices = new ArrayList<>();
+                for (TodoItem item : completeItems) {
+                    if ("tab9".equals(item.tab)) notices.add(item);
+                }
+                List<TodoItem> newNotices = claimNew(context, account, db, LedgerDb.KIND_NOTICE, notices, noticeAlertOn, now);
+                if (!newNotices.isEmpty() && account.equals(LedgerDb.activeAccount(context))) sendNoticeNotification(context, newNotices);
             }
-            prefs.edit().putBoolean(PREF_HAS_SEEDED, true).apply();
-            Log.i(TAG, "First background run: seeded " + pendingItems.size() + " items without notification.");
-            DebugLog.log(context, "worker", "first run: seeded " + pendingItems.size() + " items (no notification)");
-        } else if (!newItems.isEmpty()) {
-            // 이후 실행: 신규 발견된 미완료 할일에 대해서만 알림 발송
-            if (itemAlertOn) sendNotification(context, newItems);
-            for (TodoItem item : newItems) {
-                seenIds.add(item.id);
-            }
-            StringBuilder ids = new StringBuilder();
-            for (TodoItem item : newItems) ids.append(item.id).append(", ");
-            DebugLog.log(context, "worker", (itemAlertOn ? "notified " : "seen (alert off) ") + newItems.size() + " new items: " + ids);
+        } catch (JSONException | RuntimeException e) {
+            // 본 것으로 기록하지 못했으면 다음 회차에 다시 판단한다 (이미 보낸 것은 발송 장부가 막음)
+            DebugLog.log(context, "worker", "db error: " + e.getClass().getSimpleName());
         }
 
-        // 5-1. 새 과목 공지 (완료 목록의 tab9). 공지를 처음 확인하는 회차(업데이트 직후 포함)는 기록만 하고 알리지 않음
-        if (completeItems != null) {
-            List<TodoItem> notices = new ArrayList<>();
-            for (TodoItem item : completeItems) {
-                if ("tab9".equals(item.tab)) notices.add(item);
-            }
-            boolean noticesSeeded = prefs.getBoolean(PREF_NOTICES_SEEDED, false);
-            List<TodoItem> newNotices = new ArrayList<>();
-            for (TodoItem n : notices) {
-                if (!seenIds.contains(n.id)) newNotices.add(n);
-                seenIds.add(n.id);
-            }
-            if (!noticesSeeded) {
-                prefs.edit().putBoolean(PREF_NOTICES_SEEDED, true).apply();
-                DebugLog.log(context, "worker", "notices first run: seeded " + notices.size());
-            } else if (!newNotices.isEmpty()) {
-                if (noticeAlertOn) sendNoticeNotification(context, newNotices);
-                DebugLog.log(context, "worker", (noticeAlertOn ? "notified " : "seen (alert off) ") + newNotices.size() + " new notices");
-            }
+        // 6. 마감 알람과 위젯을 방금 고친 DB대로 다시 맞춤 (계정이 바뀌었으면 건드리지 않음)
+        if (account.equals(LedgerDb.activeAccount(context))) {
+            DeadlineReminders.reschedule(context);
         }
-        prefs.edit().putStringSet(PREF_SEEN_ITEM_IDS, seenIds).apply();
-
-        // 6. 마감 알림 갱신: 완료 목록에 오른 항목은 지우고, 처음 보는 진행 중 항목은 예약 (앱을 열지 않아도 맞춰짐)
-        Set<String> completedIds = new HashSet<>();
-        if (completeItems != null) {
-            for (TodoItem item : completeItems) {
-                if (!"tab9".equals(item.tab)) completedIds.add(item.id);
-            }
-        }
-        DeadlineReminders.applyWorkerResult(context, pendingItems, completedIds, now);
 
         String statusMsg = pendingItems.isEmpty()
                 ? "정상 동기화됨 (미완료 항목 없음)"
@@ -392,6 +388,31 @@ public class BackgroundSyncWorker extends Worker {
         updateStatus(context, statusMsg, pendingItems.size());
 
         return Result.success();
+    }
+
+    /**
+     * 처음 보는 항목 중 알려도 되는 것. 목록은 모두 본 것으로 기록한다(알림을 꺼 둬도 기록해 나중에 켰을 때 몰아서 오지 않게).
+     * 이 계정에서 처음 확인하는 회차는 알림 폭탄을 막으려고 기록만 한다.
+     */
+    private static List<TodoItem> claimNew(Context context, String account, LedgerDb.Store db, String kind, List<TodoItem> items, boolean alertOn, long now)
+            throws JSONException {
+        boolean seeded = LedgerDb.isSeeded(db, kind);
+        Set<String> seen = LedgerDb.getSeenKeys(db, kind);
+        List<TodoItem> claimed = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
+        int fresh = 0;
+        for (TodoItem item : items) {
+            if (!ids.add(item.id) || seen.contains(item.id)) continue;
+            fresh++;
+            if (seeded && alertOn && account.equals(LedgerDb.activeAccount(context))
+                    && LedgerDb.claimNotification(db, LedgerDb.newItemNotifKey(kind, item.id), kind, CHANNEL_ID, now, LedgerDb.SENT_BY_WORKER)) {
+                claimed.add(item);
+            }
+        }
+        LedgerDb.markSeen(db, kind, ids, now);
+        if (!seeded) DebugLog.log(context, "worker", kind + " first run: seeded " + ids.size() + " (no notification)");
+        else if (fresh > 0) DebugLog.log(context, "worker", kind + " new " + fresh + ", notify " + claimed.size() + " (alert " + (alertOn ? "on" : "off") + ")");
+        return claimed;
     }
 
     /**
@@ -422,12 +443,10 @@ public class BackgroundSyncWorker extends Worker {
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(
-                    STATUS_CHANNEL_ID, STATUS_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription("백그라운드 확인이 멈췄을 때 알려 줍니다");
-            nm.createNotificationChannel(channel);
-        }
+        NotificationChannel channel = new NotificationChannel(
+                STATUS_CHANNEL_ID, STATUS_CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription("백그라운드 확인이 멈췄을 때 알려 줍니다");
+        nm.createNotificationChannel(channel);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -438,7 +457,7 @@ public class BackgroundSyncWorker extends Worker {
         // 누르면 홈으로 (멈춤 안내와 "다시 로그인" 버튼이 있는 화면)
         Intent intent = MainActivity.openIntent(context, "home", null);
         PendingIntent pendingIntent = PendingIntent.getActivity(context, SYNC_STOPPED_NOTIFICATION_ID, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0));
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int iconRes = R.drawable.ic_stat_notify; // 상태 표시줄용 흑백 아이콘 (컬러 앱 아이콘은 흰 동그라미로 보임)
 
         try {
@@ -590,7 +609,7 @@ public class BackgroundSyncWorker extends Worker {
         StringBuilder idSeed = new StringBuilder();
         for (TodoItem item : newItems) idSeed.append(item.id).append('|');
         int notifId = idSeed.toString().hashCode() & 0x7FFFFFFF;
-        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대학교 LMS 백그라운드 할일 알림",
+        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대 앱 백그라운드 알림",
                 notifId, title, contentText, target, itemId);
     }
 
@@ -608,7 +627,7 @@ public class BackgroundSyncWorker extends Worker {
         }
         StringBuilder idSeed = new StringBuilder("notice|");
         for (TodoItem n : notices) idSeed.append(n.id).append('|');
-        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대학교 LMS 백그라운드 할일 알림",
+        DeadlineReminders.post(context, CHANNEL_ID, CHANNEL_NAME, "한신대 앱 백그라운드 알림",
                 idSeed.toString().hashCode() & 0x7FFFFFFF, title, text, "news:notices", notices.size() == 1 ? first.id : null);
     }
 
@@ -623,5 +642,6 @@ public class BackgroundSyncWorker extends Worker {
                 .putString(PREF_LAST_STATUS, status)
                 .putInt(PREF_ITEMS_COUNT, itemsCount)
                 .apply();
+        DeadlineWidgetProvider.refreshAll(context); // 확인이 멈췄으면 위젯에도 표시
     }
 }

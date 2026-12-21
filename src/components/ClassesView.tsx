@@ -1,48 +1,24 @@
 import React, { useMemo } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw, RotateCw, Search, Settings } from 'lucide-react';
-import { AcademicData, AppStateData, AssignmentItem, Course, NoticeItem } from '../types';
-import { HeaderIconButton, HeaderTabs, HeaderTitleRow } from './TabHeader';
-import { EmptyBox, NoticeList, TodoList } from './LmsView';
-import { hasAcademicData } from './AcademicHub';
-import { isActiveAssignment, isActiveLecture } from '../utils/lmsItems';
-import { formatSyncTime } from '../utils/date';
+import { ArrowLeft, RefreshCw, Search, Settings } from 'lucide-react';
+import { AppStateData, AssignmentItem, ClassAttendance, ClassAttendStatus, Course, LectureItem, NoticeItem } from '../types';
+import { HeaderIconButton, HeaderTitleRow } from './TabHeader';
+import { matchCourse } from '../utils/courseMatch';
+import { mergeDayTimetable } from '../utils/timetable';
+import { openExternal } from '../services/appShell';
+import { LMS_BASE } from '../services/lmsAuth';
+import { CourseNotices, LinkRow } from './NewsInbox';
+import { TodoAgenda } from './TodoAgenda';
+import { lectureAttendance } from '../utils/lectureAttendance';
+import { CLASS_STATUS_LABEL, matchClassAttendance } from '../utils/classAttendance';
 import { useNow } from '../hooks/useNow';
-import type { ClassesSub } from '../utils/navHistory';
+import { Card, EmptyBox, Fold, Section } from './ui';
 
-/** 과목 상세의 하위 화면 */
-export type CourseTab = 'todo' | 'notices';
+const DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
 
-export const CLASSES_SECTIONS: Array<{ id: ClassesSub; label: string }> = [
-  { id: 'timetable', label: '시간표' },
-  { id: 'courses', label: '과목' },
-];
-
-export const COURSE_TABS: Array<{ id: CourseTab; label: string }> = [
-  { id: 'todo', label: '할 일' },
-  { id: 'notices', label: '공지' },
-];
-
-/** 과목별로 묶은 LMS 항목 (항목의 courseId = 과목의 course_id) */
-function itemsOf(state: AppStateData, courseId: string) {
-  return {
-    assignments: state.assignments.filter(a => a.courseId === courseId),
-    lectures: state.lectures.filter(l => l.courseId === courseId),
-    notices: state.notices.filter(n => n.courseId === courseId),
-  };
-}
-
-/**
- * 수업 상단 바. 과목 상세를 열었으면 [‹ 과목명] + [할 일 | 공지],
- * 아니면 제목 · 갱신 시각 · 새로고침(시간표 = 종합정보, 과목 = LMS) · 설정 + [시간표 | 과목]
- */
+/** 수업 상단 바. 과목 상세를 열었으면 [‹ 과목명], 아니면 [수업] + 시간표 새로고침(종합정보) */
 export const ClassesHeader: React.FC<{
-  state: AppStateData;
-  section: ClassesSub;
-  onSectionChange: (s: ClassesSub) => void;
   course: Course | null;
   courseId: string | null;
-  courseTab: CourseTab;
-  onCourseTabChange: (t: CourseTab) => void;
   onCloseCourse: () => void;
   isAcademicLoading: boolean;
   onRefreshAcademic: () => void;
@@ -50,138 +26,182 @@ export const ClassesHeader: React.FC<{
   onSync: () => void;
   onOpenSettings: () => void;
   onOpenSearch: () => void;
-  readNoticeIds: Set<string>;
-}> = props => {
-  const { state, section, courseId, course } = props;
-  const nowMs = useNow().getTime();
-
-  if (courseId && section === 'courses') {
-    const unread = state.notices.filter(n => n.courseId === courseId && !props.readNoticeIds.has(n.id)).length;
-    return (
-      <>
-        <div className="flex items-center gap-1 min-h-[60px] py-2 -ml-2">
-          <button onClick={props.onCloseCourse} aria-label="과목 목록으로" className="p-2 rounded-xl text-zinc-600 dark:text-zinc-300">
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-base font-black text-zinc-900 dark:text-white tracking-tight truncate">
-              {course?.course_nm || '과목'}
-            </h1>
-            {course?.prof_nm && (
-              <p className="text-[11px] leading-4 font-semibold text-zinc-500 dark:text-zinc-400 truncate">{course.prof_nm}</p>
-            )}
-          </div>
-          <HeaderIconButton label="통합 검색" onClick={props.onOpenSearch}>
-            <Search className="w-5 h-5" />
-          </HeaderIconButton>
-          <HeaderIconButton label="설정" onClick={props.onOpenSettings}>
-            <Settings className="w-5 h-5" />
-          </HeaderIconButton>
-        </div>
-        <HeaderTabs
-          tabs={COURSE_TABS.map(t => ({ ...t, badge: t.id === 'notices' ? unread : undefined }))}
-          active={props.courseTab}
-          onChange={props.onCourseTabChange}
-        />
-      </>
-    );
-  }
-
-  const isTimetable = section === 'timetable';
-  const academic: AcademicData | undefined = state.academicData;
-  const subtitle = isTimetable
-    ? hasAcademicData(academic)
-      ? `최종 갱신 ${academic.lastUpdated || '-'}`
-      : undefined
-    : state.lastSyncAt
-    ? `${formatSyncTime(state.lastSyncAt, new Date(nowMs))} 동기화`
-    : state.lastSyncTime || undefined;
-  return (
+}> = p => {
+  const common = (
     <>
-      <HeaderTitleRow title="수업" subtitle={subtitle}>
-        <HeaderIconButton label="통합 검색" onClick={props.onOpenSearch}>
-          <Search className="w-5 h-5" />
+      {p.courseId ? (
+        <HeaderIconButton label="LMS 새로고침" onClick={p.onSync} disabled={p.isSyncing}>
+          <RefreshCw className={`w-5 h-5 ${p.isSyncing ? 'animate-spin' : ''}`} />
         </HeaderIconButton>
-        {isTimetable ? (
-          <HeaderIconButton label="시간표 새로고침" onClick={props.onRefreshAcademic} disabled={props.isAcademicLoading}>
-            <RefreshCw className={`w-5 h-5 ${props.isAcademicLoading ? 'animate-spin' : ''}`} />
-          </HeaderIconButton>
-        ) : (
-          <HeaderIconButton label="LMS 새로고침" onClick={props.onSync} disabled={props.isSyncing}>
-            <RotateCw className={`w-5 h-5 ${props.isSyncing ? 'animate-spin' : ''}`} />
-          </HeaderIconButton>
-        )}
-        <HeaderIconButton label="설정" onClick={props.onOpenSettings}>
+      ) : (
+        <HeaderIconButton label="시간표 새로고침" onClick={p.onRefreshAcademic} disabled={p.isAcademicLoading}>
+          <RefreshCw className={`w-5 h-5 ${p.isAcademicLoading ? 'animate-spin' : ''}`} />
+        </HeaderIconButton>
+      )}
+      <HeaderIconButton label="통합 검색" onClick={p.onOpenSearch}>
+        <Search className="w-5 h-5" />
+      </HeaderIconButton>
+      {!p.courseId && (
+        <HeaderIconButton label="설정" onClick={p.onOpenSettings}>
           <Settings className="w-5 h-5" />
         </HeaderIconButton>
-      </HeaderTitleRow>
-      <HeaderTabs tabs={CLASSES_SECTIONS} active={section} onChange={props.onSectionChange} />
+      )}
     </>
   );
-};
-
-/** 수업 > 과목: 수강 과목 목록 (과목명 · 교수 · 남은 할 일 · 안 읽은 공지) */
-export const CourseList: React.FC<{
-  state: AppStateData;
-  readNoticeIds: Set<string>;
-  onOpenCourse: (courseId: string) => void;
-}> = ({ state, readNoticeIds, onOpenCourse }) => {
-  const nowMs = useNow().getTime();
-  const rows = useMemo(
-    () =>
-      state.courses.map(c => {
-        const { assignments, lectures, notices } = itemsOf(state, c.course_id);
-        return {
-          course: c,
-          pending:
-            assignments.filter(a => isActiveAssignment(a, nowMs)).length +
-            lectures.filter(l => isActiveLecture(l, nowMs)).length,
-          unread: notices.filter(n => !readNoticeIds.has(n.id)).length,
-        };
-      }),
-    [state, readNoticeIds, nowMs]
-  );
-
-  if (rows.length === 0) return <EmptyBox text="LMS 동기화를 진행해주세요." />;
+  if (!p.courseId) return <HeaderTitleRow title="수업">{common}</HeaderTitleRow>;
   return (
-    <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
-      {rows.map(({ course, pending, unread }) => (
-        <button
-          key={`${course.course_id}_${course.class_no}`}
-          onClick={() => onOpenCourse(course.course_id)}
-          className="w-full flex items-center gap-3 px-4 py-3.5 text-left active:bg-zinc-50 dark:active:bg-zinc-800/60"
-        >
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-zinc-900 dark:text-white leading-snug break-keep">{course.course_nm}</div>
-            <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mt-0.5 flex gap-2">
-              {course.prof_nm && <span>{course.prof_nm}</span>}
-              {pending > 0 && <span className="text-red-600 dark:text-red-400">할 일 {pending}</span>}
-              {unread > 0 && <span className="text-hs-700 dark:text-hs-300">안 읽은 공지 {unread}</span>}
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-zinc-400 flex-shrink-0" />
-        </button>
-      ))}
+    <div className="flex items-center min-h-14 py-1 -ml-4">
+      <HeaderIconButton label="시간표로" onClick={p.onCloseCourse}>
+        <ArrowLeft className="w-6 h-6" />
+      </HeaderIconButton>
+      <h1 className="flex-1 min-w-0 text-title-l text-on-surface truncate">{p.course?.course_nm || '과목'}</h1>
+      <div className="flex items-center -mr-1.5">{common}</div>
     </div>
   );
 };
 
-/** 과목 상세: 그 과목의 할 일(과제·퀴즈·강의 섞어서) 또는 공지 */
+/** 온라인 강의 출석: LMS 진도 100%를 들음으로 센 요약. 온라인 강의가 있는 과목에만 붙임 */
+const OnlineAttendance: React.FC<{ lectures: LectureItem[] }> = ({ lectures }) => {
+  const nowMs = useNow().getTime();
+  const a = useMemo(() => lectureAttendance(lectures, nowMs), [lectures, nowMs]);
+  const cell = (label: string, n: number, tone?: string) => (
+    <div className="flex-1 py-3 text-center">
+      <p className={`text-num ${tone || 'text-on-surface'}`}>{n}</p>
+      <p className="text-body-s text-on-surface-muted">{label}</p>
+    </div>
+  );
+  return (
+    <Section title="온라인 출석" note={a.rate === null ? undefined : `마감 지난 강의 ${a.rate}% 들음`}>
+      <div className="bg-surface-container border border-outline-variant rounded-card">
+        <div className="flex divide-x divide-outline-variant">
+          {cell('들음', a.attended)}
+          {cell('놓침', a.missed, a.missed > 0 ? 'text-urgent' : undefined)}
+          {cell('남음', a.remaining)}
+        </div>
+        <p className="px-4 py-2.5 border-t border-outline-variant text-body-s text-on-surface-muted break-keep">
+          LMS 학습 진도가 100%인 강의를 들음으로 셌어요. 실제 출석 인정은 교수님 출석부와 다를 수 있어요.
+        </p>
+      </div>
+    </Section>
+  );
+};
+
+const STATUS_TONE: Partial<Record<ClassAttendStatus, string>> = { absent: 'text-urgent', late: 'text-soon', early: 'text-soon' };
+const hhmm = (v: string) => (/^\d{4}$/.test(v) ? `${v.slice(0, 2)}:${v.slice(2)}` : v);
+const ymd = (v: string) => {
+  if (!/^\d{8}$/.test(v)) return v;
+  const d = new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8));
+  if (d.getMonth() !== +v.slice(4, 6) - 1 || d.getDate() !== +v.slice(6, 8)) return v; // 없는 날짜는 원문 그대로
+  return `${d.getMonth() + 1}월 ${d.getDate()}일(${DAY_NAMES[d.getDay()]})`;
+};
+const clock = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** 강의실 출석: 전자출결 과목별 횟수 + 주차별 기록(펼치기). 종합정보 새로고침 때 함께 받음 */
+const ClassAttendanceSection: React.FC<{ record: ClassAttendance; fetchedAt: number }> = ({ record, fetchedAt }) => {
+  const cell = (label: string, n: number, tone?: string) => (
+    <div className="flex-1 py-3 text-center">
+      <p className={`text-num ${n > 0 && tone ? tone : 'text-on-surface'}`}>{n}</p>
+      <p className="text-body-s text-on-surface-muted">{label}</p>
+    </div>
+  );
+  // 지난 수업과 휴강만 (아직 안 한 수업은 출결이 비어 있음)
+  const weeks = (record.weeks || []).filter(w => w.status !== null);
+  return (
+    <Section title="강의실 출석" note={`전자출결 ${clock(fetchedAt)} 기준`}>
+      <div className="space-y-2">
+        <div className="bg-surface-container border border-outline-variant rounded-card flex divide-x divide-outline-variant">
+          {cell('출석', record.attend)}
+          {cell('지각', record.late, 'text-soon')}
+          {cell('조퇴', record.early, 'text-soon')}
+          {cell('결석', record.absent, 'text-urgent')}
+        </div>
+        {weeks.length > 0 && (
+          <Fold title={`주차별 보기 (${weeks.length}회)`}>
+            {weeks.map((w, i) => (
+              <div key={`${w.week}-${w.cls}-${i}`} className="px-4 py-2.5 flex items-center gap-3 text-body-m">
+                <span className="w-10 flex-none text-on-surface-muted">{w.week}주</span>
+                <span className="flex-1 min-w-0 text-on-surface truncate">
+                  {ymd(w.date)} {hhmm(w.start)}
+                </span>
+                <span className={`flex-none font-semibold ${(w.status && STATUS_TONE[w.status]) || 'text-on-surface'}`}>
+                  {w.status ? CLASS_STATUS_LABEL[w.status] : ''}
+                </span>
+              </div>
+            ))}
+          </Fold>
+        )}
+        {record.weeks === null && <p className="px-1 text-body-s text-on-surface-muted">주차별 기록은 받지 못했어요. 다음 새로고침 때 다시 받아요.</p>}
+      </div>
+    </Section>
+  );
+};
+
+/** 과목 상세 한 장: 시간·강의실 → 강의실 출석 → 온라인 출석 → 할 일 → 공지 → 자료실 */
 export const CourseDetail: React.FC<{
   state: AppStateData;
   courseId: string;
-  tab: CourseTab;
   readNoticeIds: Set<string>;
+  colors: Map<string, number>;
   onOpenAssignment: (a: AssignmentItem) => void;
   onOpenNotice: (n: NoticeItem) => void;
-  onMarkAllRead: (ids: string[]) => void;
-}> = ({ state, courseId, tab, readNoticeIds, onOpenAssignment, onOpenNotice, onMarkAllRead }) => {
-  const exists = state.courses.some(c => c.course_id === courseId);
-  const { assignments, lectures, notices } = useMemo(() => itemsOf(state, courseId), [state, courseId]);
-  if (!exists) return <EmptyBox text="과목을 찾을 수 없어요. 이번 학기 수강 목록에서 빠졌을 수 있어요." />;
-  return tab === 'todo' ? (
-    <TodoList assignments={assignments} lectures={lectures} sub="all" onOpenAssignment={onOpenAssignment} />
-  ) : (
-    <NoticeList notices={notices} readNoticeIds={readNoticeIds} onOpenNotice={onOpenNotice} onMarkAllRead={onMarkAllRead} />
+}> = ({ state, courseId, readNoticeIds, colors, onOpenAssignment, onOpenNotice }) => {
+  const course = state.courses.find(c => c.course_id === courseId);
+  const slots = useMemo(() => {
+    const mine = (state.academicData?.timetable || []).filter(t => !t.unscheduled && matchCourse(t, state.courses)?.course_id === courseId);
+    return [1, 2, 3, 4, 5, 6].flatMap(d => mergeDayTimetable(mine.filter(t => t.dayOfWeek === d)));
+  }, [state.academicData?.timetable, state.courses, courseId]);
+  const courseLectures = useMemo(() => state.lectures.filter(l => l.courseId === courseId), [state.lectures, courseId]);
+  const classRecord = useMemo(
+    () => matchClassAttendance(course, state.academicData?.classAttendance?.courses),
+    [course, state.academicData?.classAttendance]
+  );
+  if (!course) return <EmptyBox text="과목을 찾을 수 없어요. 이번 학기 수강 목록에서 빠졌을 수 있어요." />;
+  const materials = (state.materials || []).filter(m => m.courseId === courseId);
+  return (
+    <div className="space-y-3">
+      <div className="px-4 py-3 bg-surface-container border border-outline-variant rounded-card text-body-l text-on-surface">
+        {course.prof_nm && <p>{course.prof_nm}</p>}
+        {slots.length > 0 ? (
+          slots.map(s => (
+            <p key={s.id}>
+              {DAY_NAMES[s.dayOfWeek]} {s.startTime}~{s.endTime}
+              {s.classroom ? `, ${s.classroom}` : ''}
+            </p>
+          ))
+        ) : (
+          <p className="text-on-surface-muted">시간표와 이어진 시간이 없어요</p>
+        )}
+      </div>
+      {classRecord && state.academicData?.classAttendance && (
+        <ClassAttendanceSection record={classRecord} fetchedAt={state.academicData.classAttendance.fetchedAt} />
+      )}
+      {courseLectures.length > 0 && <OnlineAttendance lectures={courseLectures} />}
+      <Section title="할 일">
+        <TodoAgenda
+          compact
+          assignments={state.assignments.filter(a => a.courseId === courseId)}
+          lectures={courseLectures}
+          colors={colors}
+          onOpenAssignment={onOpenAssignment}
+        />
+      </Section>
+      <Section title="공지">
+        <CourseNotices notices={state.notices.filter(n => n.courseId === courseId)} readIds={readNoticeIds} onOpen={onOpenNotice} />
+      </Section>
+      <Section title="자료실">
+        {materials.length > 0 ? (
+          <Card>
+            {materials.map(m => (
+              <LinkRow key={m.id} title={m.title} note="파일은 LMS에서 받아요" onClick={() => openExternal(LMS_BASE)} />
+            ))}
+          </Card>
+        ) : (
+          <EmptyBox text="올라온 자료가 없어요." />
+        )}
+      </Section>
+    </div>
   );
 };

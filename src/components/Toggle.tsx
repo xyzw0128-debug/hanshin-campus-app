@@ -7,6 +7,7 @@ interface ToggleProps {
   disabled?: boolean;
 }
 
+/** 켜고 끄는 스위치 (보이는 크기 48×28, 누르는 높이 48) */
 export const Toggle: React.FC<ToggleProps> = ({ checked, onChange, label, disabled }) => (
   <button
     type="button"
@@ -15,14 +16,10 @@ export const Toggle: React.FC<ToggleProps> = ({ checked, onChange, label, disabl
     aria-label={label}
     disabled={disabled}
     onClick={() => onChange(!checked)}
-    className={`relative w-10 h-6 flex-shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-      checked ? 'bg-primary' : 'bg-outline'
-    }`}
+    className="w-12 h-12 -my-1 flex-none flex items-center disabled:opacity-40"
   >
-    <span
-      className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full shadow transition-transform ${checked ? 'bg-on-primary' : 'bg-white'} ${
-        checked ? 'translate-x-4' : ''
-      }`}
-    />
+    <span className={`w-12 h-7 p-[3px] rounded-full transition-colors ${checked ? 'bg-primary' : 'bg-outline'}`}>
+      <span className={`block w-[22px] h-[22px] rounded-full transition-transform ${checked ? 'translate-x-5 bg-on-primary' : 'bg-white'}`} />
+    </span>
   </button>
 );

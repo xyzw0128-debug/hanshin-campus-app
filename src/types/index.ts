@@ -89,7 +89,6 @@ export interface StudentProfile {
 export interface UserConfig {
   userId: string;
   userPw: string;
-  geminiApiKey: string;
   discordWebhookUrl: string;
   pushNotificationsEnabled: boolean;
   ddayReminderEnabled: boolean;
@@ -97,17 +96,19 @@ export interface UserConfig {
   syncIntervalMinutes: number;
   autoLogin: boolean;
   rememberId?: boolean;
-  useGeminiSummary?: boolean;
   backgroundSyncEnabled?: boolean;
   newAssignmentAlert?: boolean; // 새 과제·퀴즈 알림
   newNoticeAlert?: boolean; // 새 공지 알림
   themeMode?: 'system' | 'light' | 'dark';
   hideGrades?: boolean; // 성적 화면 평점 가리기
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
-  homeCards?: HomeCardSetting[]; // 홈 카드 순서 및 표시 여부
-  schoolBoardAlerts?: string[]; // 새 글 알림을 켠 홈페이지 게시판 id (기본 없음 = 모두 꺼짐)
+  setupDone?: boolean; // 로그인 뒤 처음 설정(알림·절전·시간표)을 마침 (components/SetupView.tsx)
+  subjectTheme?: 'clear' | 'soft' | 'vivid' | 'one' | 'gray'; // 시간표·과목 색 (utils/subjectTheme.ts, 기본 clear)
+  schoolBoardAlerts?: string[]; // 켠 학교 새 글 출처 id (data/schoolSources.ts). 기본 5개 밖의 출처는 켜야 받아 옴. 기본 없음 = 모두 꺼짐
+  schoolDeptAuto?: string; // 학적으로 찾아 자동으로 켠 학과 게시판 id (쉼표로). 학생이 끈 뒤 다시 켜지 않게 (deptSourcesToEnable)
   scheduleAlertCategories?: string[]; // 학교 일정(학사일정·신청 기간) 알림을 켠 카테고리 (utils/schedule.ts, 기본 없음 = 모두 꺼짐)
   scheduleAlertOverrides?: Record<string, boolean>; // 일정 상세에서 하나씩 켜고 끈 값 (일정 id → 켬/끔, 카테고리보다 우선)
+  nonsubjectNewAlert?: boolean; // 이룸 교내비교과에 내가 신청할 수 있는 새 프로그램이 올라오면 알림 (기본 꺼짐, 앱이 학사 새로고침할 때만 확인)
 }
 
 export interface GradeSubject {
@@ -337,6 +338,63 @@ export interface AcademicData {
   recordChanges?: RecordChange[];
   majorRequests?: MajorRequest[];
   applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
+  classAttendance?: ClassAttendanceData; // 전자출결(강의실 출석). 조회에 실패하면 이전 값 유지
+  nonsubject?: NonsubjectData; // 이룸 교내비교과 (신청 마감 전인 것). 조회에 실패하면 이전 값 유지
+}
+
+/** 이룸(result.hs.ac.kr) 교내비교과 프로그램 하나 (9c). 목록 카드에서 읽은 값 */
+export interface NonsubjectProgram {
+  id: string; // encSddpbSeq (암호화된 항목 번호, 상세 주소에 씀)
+  title: string;
+  org: string; // 주관 부서 (분류 목록의 첫 칸)
+  kinds: string[]; // 분류 나머지 칸 (프로그램 종류·역량 영역)
+  applyStart: string; // "YYYY-MM-DD HH:MM"
+  applyEnd: string;
+  eduStart: string; // 교육기간, 없으면 ''
+  eduEnd: string;
+  target: string; // 신청대상 원문 ("한신대학교", "학부", "철학 철학과 인문융합대학" …)
+  mileage: number | null;
+  applicants: number | null;
+  capacity: number | null; // 모집정원 (0·없음 = 제한 없음일 수 있음)
+}
+
+export interface NonsubjectData {
+  fetchedAt: number;
+  programs: NonsubjectProgram[];
+}
+
+/** 전자출결 한 칸의 출결. 코드표 01: 1출석 2지각 3조퇴 4결석 5휴강 8공결. null = 아직 안 함(앞으로 할 수업) */
+export type ClassAttendStatus = 'attend' | 'late' | 'early' | 'absent' | 'cancel' | 'excused' | 'other';
+
+/** 전자출결 수업 한 번 (주차·차시) */
+export interface ClassAttendanceWeek {
+  week: number;
+  cls: number; // 그 주의 몇 번째 수업
+  date: string; // YYYYMMDD
+  start: string; // HHMM
+  end: string;
+  room: string;
+  status: ClassAttendStatus | null;
+}
+
+/** 전자출결 과목 한 개. 휴대폰·기기·사진 등 응답의 다른 값은 받자마자 버리고 여기 있는 것만 남긴다 */
+export interface ClassAttendance {
+  lectureNo: string;
+  code: string; // 교과목 코드 (LMS course_id 안에 들어 있음: '202620HS00' + 'AS012' + 'A')
+  section: string; // 분반
+  name: string;
+  year: number;
+  term: number;
+  attend: number;
+  late: number;
+  early: number;
+  absent: number;
+  weeks: ClassAttendanceWeek[] | null; // 주차별 조회에 실패하면 null
+}
+
+export interface ClassAttendanceData {
+  fetchedAt: number;
+  courses: ClassAttendance[];
 }
 
 /** 학사일정 한 건 (홈페이지 yearSchdul). 날짜는 "YYYY-MM-DD" */
@@ -350,13 +408,16 @@ export interface AcademicEvent {
 
 /** 홈페이지 게시판 공지 한 건 (artclList) */
 export interface HomepageNotice {
-  boardId: string; // 24 일반, 273 행사, 274 학사, 275 장학, 276 취업
-  artclNo: string;
+  boardId: string; // 출처 id (data/schoolSources.ts): '24' 일반 … 'domitory/1371' 생활관, 'lib/notice' 도서관
+  artclNo: string; // 출처 안에서 새 글일수록 커지는 번호
   title: string;
   author: string;
-  dateStr: string; // "2026.11.17"
+  dateStr: string; // "2026.11.17" (카드형 게시판은 목록에 날짜가 없어 빈 값)
+  seenDate?: string; // 날짜가 없는 글을 앱이 처음 본 날 "2026.12.12" (처음 받을 때 있던 글은 없음). 정렬·표시용
   pinned: boolean; // 목록 맨 위 고정 공지 (매 쪽 반복)
   url: string;
+  extUrl?: string; // 언론 보도처럼 글이 바깥 기사일 때 그 주소
+  period?: string; // 모집·신청 기간이 있는 글 (SW사업단 프로그램, 채용 공고) 원문
 }
 
 export interface HomepageData {
@@ -368,6 +429,8 @@ export interface HomepageData {
   noticesFetchedAt?: number;
   /** 게시판별로 이미 본 가장 큰 글 번호 (고정 공지 제외). 새 글 알림 판단용 */
   lastSeenArtclNo: Record<string, number>;
+  /** 기본 5개 밖 출처를 처음 받았을 때의 가장 큰 글 번호. 이 번호까지는 읽은 것으로 봄 (날짜 없는 카드형 글, 켜자마자 안 읽음이 쌓이지 않게) */
+  readBaseline?: Record<string, number>;
 }
 
 export interface AppStateData {
@@ -380,10 +443,13 @@ export interface AppStateData {
   seenItemKeys: string[];
   sentReminders: Record<string, string[]>;
   readNoticeIds?: string[]; // 사용자가 열어봤거나 '모두 읽음' 처리한 공지 ID
+  schoolReads?: Record<string, boolean>; // 학교 공지 읽음 (utils/schoolRead.ts)
+  schoolReadFrom?: string; // 학교 공지 읽음을 세기 시작한 날 YYYYMMDD
   materials?: MaterialItem[]; // LMS 자료실
   profile?: StudentProfile; // LMS 세션 정보(이름·학번·학과) 캐시
   academicData?: AcademicData;
   homepage?: HomepageData; // 홈페이지 학사일정·게시판 공지 (로그인 불필요)
   notifiedPeriodIds?: string[]; // 열림 알림을 보낸(또는 처음 연결 때 이미 열려 있던) 신청 기간 id
+  seenProgramIds?: string[]; // 새 비교과 알림을 판단하려고 본 이룸 프로그램 id (처음 받을 때는 기록만)
 }
 

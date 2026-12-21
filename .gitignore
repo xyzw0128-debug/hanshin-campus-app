@@ -44,3 +44,6 @@ keystore.properties
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# 개발 서버 LocalDb 파일 (src/db/webDriver.ts)
+.localdb/

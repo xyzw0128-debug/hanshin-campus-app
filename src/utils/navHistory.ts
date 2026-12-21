@@ -2,12 +2,13 @@
 export type MainTab = 'home' | 'todo' | 'news' | 'classes' | 'academics';
 /** 할 일 탭의 하위 화면 (전체 = 과제·퀴즈·강의를 마감순으로 섞은 목록, 기본) */
 export type TodoSub = 'all' | 'assignments' | 'lectures';
-/** 수업 탭의 하위 화면 */
+/** 수업 탭의 화면: 시간표(과목 목록 포함)와 과목 상세(courses + courseId) */
 export type ClassesSub = 'timetable' | 'courses';
 /** 소식 탭의 하위 화면 */
-export type NewsSub = 'notices' | 'school' | 'schedule';
-/** 학사 탭의 화면: 허브(목록)와 하위 화면 (docs/ia-redesign.md 3.5) */
+export type NewsSub = 'all' | 'notices' | 'school';
+/** 학사 탭의 화면: 일정 달력과 내 학사(hub)가 나란히 있고, 나머지는 내 학사의 하위 화면 */
 export type AcademicSub =
+  | 'schedule'
   | 'hub'
   | 'grades'
   | 'check'
@@ -17,7 +18,7 @@ export type AcademicSub =
   | 'tuition'
   | 'scholarship'
   | 'rules';
-export const ACADEMIC_SUBS: AcademicSub[] = ['hub', 'grades', 'check', 'graduation', 'multiMajor', 'record', 'tuition', 'scholarship', 'rules'];
+export const ACADEMIC_SUBS: AcademicSub[] = ['schedule', 'hub', 'grades', 'check', 'graduation', 'multiMajor', 'record', 'tuition', 'scholarship', 'rules'];
 
 /** 뒤로가기로 돌아갈 화면 (탭 + 탭 안의 하위 화면) */
 export interface ViewState {
@@ -26,7 +27,7 @@ export interface ViewState {
   newsSub: NewsSub;
   academic: AcademicSub;
   classesSub: ClassesSub;
-  /** 수업 > 과목에서 연 과목 상세 (course_id). null이면 과목 목록 */
+  /** 열어 둔 과목 상세 (course_id). null이면 시간표 */
   courseId: string | null;
 }
 
@@ -72,8 +73,8 @@ export function upNavHistory(history: ViewState[], cur: ViewState, up: ViewState
 
 /** 탭 안의 위 화면. 이미 그 탭의 맨 위(루트)면 null */
 export function parentView(v: ViewState): ViewState | null {
-  if (v.tab === 'classes' && v.courseId) return { ...v, courseId: null };
-  if (v.tab === 'academics' && v.academic !== 'hub') return { ...v, academic: 'hub' };
+  if (v.tab === 'classes' && v.courseId) return { ...v, classesSub: 'timetable', courseId: null };
+  if (v.tab === 'academics' && v.academic !== 'hub' && v.academic !== 'schedule') return { ...v, academic: 'hub' };
   return null;
 }
 
@@ -107,7 +108,7 @@ export function resolveOpenTarget(target: string, itemId?: string | null): Resol
   if (tab === 'home' && itemId && itemId.startsWith('hp_')) [tab, sub] = ['news', 'school'];
   if (tab === 'home') return { view: { tab: 'home' } };
   if (tab === 'todo' && (!sub || sub === 'all')) return { view: { tab: 'todo', todoSub: 'all' } };
-  if (tab === 'news' && !sub) return { view: { tab: 'news', newsSub: 'notices' } };
+  if (tab === 'news' && !sub) return { view: { tab: 'news', newsSub: 'all' } };
   if ((tab === 'todo' || tab === 'lms') && (sub === 'assignments' || sub === 'lectures')) {
     return { view: { tab: 'todo', todoSub: sub }, ...(sub === 'assignments' && itemId ? { item: 'assignment' } : {}) };
   }
@@ -117,13 +118,13 @@ export function resolveOpenTarget(target: string, itemId?: string | null): Resol
   if (tab === 'news' && sub === 'school') {
     return { view: { tab: 'news', newsSub: 'school' }, ...(itemId ? { item: 'school' } : {}) };
   }
-  // academics:schedule = 예전 학사일정 마감 알림 (DeadlineReminders)
+  // 일정은 소식에서 학사로 옮김: news:schedule 도 계속 받음 (예약돼 있는 마감 알림)
   if ((tab === 'news' && sub === 'schedule') || (tab === 'academics' && sub === 'schedule')) {
-    return { view: { tab: 'news', newsSub: 'schedule' }, ...(itemId ? { item: 'schedule' } : {}) };
+    return { view: { tab: 'academics', academic: 'schedule' }, ...(itemId ? { item: 'schedule' } : {}) };
   }
   if (tab === 'classes') return { view: { tab: 'classes', classesSub: 'timetable', courseId: null } };
   if (tab === 'academics') {
-    return { view: { tab: 'academics', academic: ACADEMIC_SUBS.includes(sub as AcademicSub) ? (sub as AcademicSub) : 'hub' } };
+    return { view: { tab: 'academics', academic: ACADEMIC_SUBS.includes(sub as AcademicSub) ? (sub as AcademicSub) : 'schedule' } };
   }
   return null;
 }

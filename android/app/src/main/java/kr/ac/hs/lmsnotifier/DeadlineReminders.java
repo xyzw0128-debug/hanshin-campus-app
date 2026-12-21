@@ -10,34 +10,37 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
-import kr.ac.hs.lmsnotifier.TodoListParser.TodoItem;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * 마감 하루 전·3시간 전 알림 (과제·퀴즈·온라인 강의).
+ * 마감 하루 전·3시간 전 알림 (과제·퀴즈·온라인 강의, 알림을 켠 학교 일정).
  *
- * 앱(동기화 결과 전체)과 백그라운드 워커(새 항목 추가, 완료 목록에 오른 항목 제거)가 같은 목록을 고쳐 쓰고,
- * 목록이 바뀔 때마다 AlarmManager 예약을 전부 다시 맞춘다. PC에서 제출해도 앱을 열기 전에 워커가 알림을 지운다.
+ * 목록은 따로 저장하지 않고 지금 로그인한 계정 DB의 v_agenda를 그때그때 읽는다 (docs/db-redesign.md 9절).
+ * 앱 동기화와 백그라운드 워커가 rc_todo·rc_event를 고친 뒤 reschedule을 부르면 AlarmManager 예약을 전부 다시 맞추고,
+ * 알람이 울릴 때(fire) 한 번 더 읽어 그새 제출·숨김·마감 변경이 있었으면 알리지 않는다.
+ * 로그아웃했거나 계정 파일이 없으면 예약을 모두 취소한다 (파일을 새로 만들지 않음).
  * 화면이 꺼져 있어도 울리도록 allowWhileIdle 알람을 쓰고, 재부팅·앱 업데이트 뒤에는 BootReceiver가 다시 예약한다.
- * 홈 화면 위젯(DeadlineWidgetProvider)도 이 목록을 보여 준다.
+ * 홈 화면 위젯(DeadlineWidgetProvider)도 같은 목록을 보여 준다.
  */
 public final class DeadlineReminders {
     private DeadlineReminders() {
     }
 
     static final String PREFS = "hs_lms_reminders";
-    private static final String KEY_ITEMS = "items";
+    private static final String KEY_LEGACY_ITEMS = "items"; // 5단계까지 쓰던 목록 저장소. 남아 있으면 지움
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_D1 = "d1";
     private static final String KEY_H3 = "h3";
+    private static final String KEY_COLORS = "course_colors";
     private static final String KEY_SCHEDULED = "scheduled"; // 예약해 둔 알람 URI (다음 갱신 때 취소용)
     // 목록을 학교 서버와 마지막으로 맞춘 시각(epoch ms): 앱 동기화 성공·백그라운드 확인 성공. 위젯에 "14:30 확인"으로 표시, 로그아웃 때 지움
     private static final String KEY_CHECKED_AT = "checked_at";
@@ -53,157 +56,161 @@ public final class DeadlineReminders {
 
     static final long DAY_MS = 24L * 60 * 60 * 1000;
     static final long H3_MS = 3L * 60 * 60 * 1000;
+    /** 알람이 이보다 일찍 울렸으면 예약한 뒤 마감이 미뤄진 것 (새 마감으로 다시 예약돼 있음) */
+    private static final long EARLY_TOLERANCE_MS = 60_000L;
+
+    /** 활성 마감 목록. tests/test_ledger.mjs가 여기서 꺼내 실제 SQLite로 검사한다 (문자열 리터럴을 +로만 이을 것) */
+    static final String SQL_AGENDA =
+            "SELECT entry_kind, src_kind, src_id, sub_kind, course_name, title, due_at FROM v_agenda "
+                    + "WHERE alert_on = 1 AND user_done = 0 AND due_at > ? ORDER BY due_at ASC";
 
     public static final String KIND_ASSIGNMENT = "assignment";
     public static final String KIND_QUIZ = "quiz";
     public static final String KIND_LECTURE = "lecture";
-    /** 홈페이지 학사일정(신청·등록·납부 기간). 앱이 넘기기만 하고 워커의 merge는 건드리지 않음 */
+    /** 학교 일정 (홈페이지 학사일정·종합정보 신청 기간·이룸 비교과) */
     public static final String KIND_SCHEDULE = "schedule";
 
     public static class Item {
+        /** 화면·알림이 쓰는 항목 id (할 일은 rc_todo.item_id, 일정은 utils/alertKey.ts scheduleIdFromAlertKey와 같음) */
         public String id;
+        public String srcKind;
+        public String srcId;
         public String kind;
         public String courseNm;
         public String title;
-        public String deadlineStr;
         public long deadlineMs;
-
-        JSONObject toJson() throws org.json.JSONException {
-            JSONObject o = new JSONObject();
-            o.put("id", id);
-            o.put("kind", kind);
-            o.put("courseNm", courseNm);
-            o.put("title", title);
-            o.put("deadlineStr", deadlineStr);
-            o.put("deadlineMs", deadlineMs);
-            return o;
-        }
-
-        static Item fromJson(JSONObject o) {
-            Item it = new Item();
-            it.id = o.optString("id", "");
-            it.kind = o.optString("kind", KIND_ASSIGNMENT);
-            it.courseNm = o.optString("courseNm", "");
-            it.title = o.optString("title", "");
-            it.deadlineStr = o.optString("deadlineStr", "");
-            it.deadlineMs = o.optLong("deadlineMs", 0L);
-            return it;
-        }
     }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static synchronized List<Item> load(Context context) {
+    /** v_agenda 행 → 항목. 모르는 모양의 행은 건너뛴다 */
+    static List<Item> fromRows(JSONArray rows) {
         List<Item> items = new ArrayList<>();
-        try {
-            JSONArray arr = new JSONArray(prefs(context).getString(KEY_ITEMS, "[]"));
-            for (int i = 0; i < arr.length(); i++) {
-                Item it = Item.fromJson(arr.getJSONObject(i));
-                if (!it.id.isEmpty() && it.deadlineMs > 0) items.add(it);
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject r = rows.optJSONObject(i);
+            if (r == null) continue;
+            Item it = new Item();
+            it.srcKind = text(r, "src_kind");
+            it.srcId = text(r, "src_id");
+            it.deadlineMs = r.optLong("due_at", 0L);
+            if (it.srcKind.isEmpty() || it.srcId.isEmpty() || it.deadlineMs <= 0) continue;
+            it.id = itemId(it.srcKind, it.srcId);
+            it.courseNm = text(r, "course_name");
+            it.title = text(r, "title");
+            if ("todo".equals(text(r, "entry_kind"))) {
+                String sub = text(r, "sub_kind");
+                it.kind = KIND_LECTURE.equals(sub) || KIND_QUIZ.equals(sub) ? sub : KIND_ASSIGNMENT;
+                if (KIND_LECTURE.equals(it.kind)) it.title = TodoListParser.stripProgress(it.title);
+            } else {
+                it.kind = KIND_SCHEDULE;
             }
-        } catch (Exception e) {
-            DebugLog.log(context, "reminder", "load failed: " + e.getMessage());
+            items.add(it);
         }
         return items;
     }
 
-    private static void save(Context context, List<Item> items) {
-        JSONArray arr = new JSONArray();
-        for (Item it : items) {
-            try {
-                arr.put(it.toJson());
-            } catch (Exception ignored) {
-            }
+    /** SQL NULL은 JSONObject.NULL이라 optString이 "null"을 주므로 따로 읽음 */
+    private static String text(JSONObject o, String key) {
+        return o.isNull(key) ? "" : o.optString(key, "");
+    }
+
+    /** (src_kind, src_id) → 화면 항목 id. src/utils/alertKey.ts SCHEDULE_ALERT_KINDS와 같은 규칙 */
+    static String itemId(String srcKind, String srcId) {
+        switch (srcKind) {
+            case "hp_schedule":
+                return "hp_schedule_" + srcId;
+            case "hs_period":
+                return "hs_period_" + srcId;
+            case "eroom":
+                return "er_" + srcId;
+            default:
+                return srcId;
         }
-        prefs(context).edit().putString(KEY_ITEMS, arr.toString()).apply();
     }
 
     /**
-     * 앱 동기화 결과로 목록 전체를 교체 (앱이 제출·수강 여부를 가장 정확히 앎).
-     * checkedAt: 방금 학교 서버에서 받아 온 목록이면 그 시각, 저장해 둔 목록으로 다시 예약만 하는 경우(앱 시작·설정 변경)는 0
+     * v1.x 로그인 상태에서 v2로 업데이트 직후 아직 앱을 한 번도 열지 않은 과도기인지:
+     * active_account_hash가 설정된 적 없으나 v1.x 마감 목록(KEY_LEGACY_ITEMS)이 남아 있으면 첫 실행 전까지 알람·위젯 폴백 유지
      */
-    static synchronized void replaceAll(Context context, List<Item> items, boolean enabled, boolean d1, boolean h3, long checkedAt) {
-        SharedPreferences.Editor edit = prefs(context).edit()
+    static boolean isLegacyPending(Context context) {
+        return LedgerDb.activeAccount(context) == null
+                && !LedgerDb.hasEverActivated(context)
+                && prefs(context).contains(KEY_LEGACY_ITEMS);
+    }
+
+    /** v1.x 저장 목록(KEY_LEGACY_ITEMS)에서 아직 마감 전인 항목만 읽는다 (업데이트 직후 첫 앱 실행 전 한정) */
+    private static List<Item> loadLegacyItems(Context context, long now) {
+        List<Item> items = new ArrayList<>();
+        String raw = prefs(context).getString(KEY_LEGACY_ITEMS, null);
+        if (raw == null || raw.isEmpty()) return items;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                long deadlineMs = o.optLong("deadlineMs", 0L);
+                String id = o.optString("id", "");
+                if (id.isEmpty() || deadlineMs <= now) continue;
+                Item it = new Item();
+                it.id = id;
+                it.kind = o.optString("kind", KIND_ASSIGNMENT);
+                it.srcKind = KIND_SCHEDULE.equals(it.kind) ? "schedule" : "todo";
+                it.srcId = id;
+                it.courseNm = o.optString("courseNm", "");
+                it.title = o.optString("title", "");
+                it.deadlineMs = deadlineMs;
+                items.add(it);
+            }
+            items.sort((a, b) -> Long.compare(a.deadlineMs, b.deadlineMs));
+        } catch (JSONException ignored) {
+            // 깨진 레거시 JSON은 무시
+        }
+        return items;
+    }
+
+    /** 다가오는 마감을 마감 순으로 (알람·위젯 공용). 로그아웃했거나 계정 파일이 없거나 읽지 못하면 빈 목록 */
+    static List<Item> upcoming(Context context, long now) {
+        if (isLegacyPending(context)) return loadLegacyItems(context, now);
+        String account = LedgerDb.activeAccount(context);
+        if (account == null) return new ArrayList<>();
+        try {
+            return fromRows(LedgerDb.store(context, account).query(SQL_AGENDA, LedgerDb.params(now)));
+        } catch (JSONException | RuntimeException e) {
+            DebugLog.log(context, "reminder", "agenda read failed: " + e.getClass().getSimpleName());
+            return new ArrayList<>();
+        }
+    }
+
+    /**
+     * 알림 설정을 저장하고 다시 예약 (앱이 DB를 고친 뒤 부름). 예약한 알람 수.
+     * checkedAt: 방금 학교 서버에서 목록을 받았으면 그 시각, 다시 예약만 하면 0
+     */
+    static synchronized int applySettings(Context context, boolean enabled, boolean d1, boolean h3, long checkedAt) {
+        prefs(context).edit()
                 .putBoolean(KEY_ENABLED, enabled)
                 .putBoolean(KEY_D1, d1)
-                .putBoolean(KEY_H3, h3);
-        if (checkedAt > checkedAt(context)) edit.putLong(KEY_CHECKED_AT, checkedAt);
-        edit.apply();
-        save(context, items);
+                .putBoolean(KEY_H3, h3)
+                .apply();
+        setCheckedAt(context, checkedAt);
+        return reschedule(context);
+    }
+
+    static void setCheckedAt(Context context, long at) {
+        setCheckedAt(context, LedgerDb.activeAccount(context), at);
+    }
+
+    /** 대상 계정이 지금 활성 계정일 때만 확인 시각 갱신 (계정 전환 직후 이전 워커가 새 계정 시각을 덮지 않게) */
+    static void setCheckedAt(Context context, String account, long at) {
+        if (account == null || !account.equals(LedgerDb.activeAccount(context))) return;
+        if (at > prefs(context).getLong(KEY_CHECKED_AT, 0L)) prefs(context).edit().putLong(KEY_CHECKED_AT, at).apply();
+    }
+
+    /** 로그인·계정 전환·로그아웃(null). 이전 계정의 확인 시각·과목 색은 지우고 알람·위젯을 새 계정 것으로 */
+    static synchronized void switchAccount(Context context, String account) {
+        if (LedgerDb.setActiveAccount(context, account)) prefs(context).edit().remove(KEY_CHECKED_AT).remove(KEY_COLORS).apply();
         reschedule(context);
-        DebugLog.log(context, "reminder", "replaceAll items=" + items.size() + " (" + countByKind(items) + ") enabled=" + enabled
-                + " d1=" + d1 + " h3=" + h3);
-    }
-
-    /**
-     * 백그라운드 확인 결과 반영: 완료 목록에 오른 항목(제출·수강 완료)은 알림을 지우고,
-     * 진행 중 목록에서 처음 보는 항목은 알림을 새로 예약하고, 이미 있는 항목은 마감이 바뀌었으면(연장 등) 새 마감으로 고친다.
-     */
-    static synchronized void applyWorkerResult(Context context, List<TodoItem> pending, Set<String> completedIds, long now) {
-        MergeResult r = merge(load(context), pending, completedIds, now);
-        if (r.changed()) save(context, r.next);
-        prefs(context).edit().putLong(KEY_CHECKED_AT, now).apply();
-        // 바뀐 것이 없어도 다시 예약: 강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로 확인할 때마다 복구
-        reschedule(context);
-        DebugLog.log(context, "reminder", "worker result: +" + r.added + " -" + r.removed.size() + " ~" + r.updated
-                + (r.removed.isEmpty() ? "" : " (completed: " + countByKind(r.removed) + ")") + " (total " + r.next.size() + ")");
-    }
-
-    /** merge 결과: 새 목록, 지운 항목(완료), 더한 수, 마감을 고친 수 */
-    static final class MergeResult {
-        final List<Item> next = new ArrayList<>();
-        final List<Item> removed = new ArrayList<>();
-        int added;
-        int updated;
-
-        boolean changed() {
-            return !removed.isEmpty() || added > 0 || updated > 0;
-        }
-    }
-
-    /** applyWorkerResult의 목록 계산 (기기 기능을 쓰지 않아 단위 테스트 가능: DeadlineRemindersTest) */
-    static MergeResult merge(List<Item> items, List<TodoItem> pending, Set<String> completedIds, long now) {
-        MergeResult r = new MergeResult();
-        Map<String, Item> known = new HashMap<>();
-        for (Item it : items) {
-            if (completedIds.contains(it.id)) {
-                r.removed.add(it);
-                continue;
-            }
-            r.next.add(it);
-            known.put(it.id, it);
-        }
-        for (TodoItem t : pending) {
-            if (!t.isPending) continue;
-            String kind = kindOfTab(t.tab);
-            if (kind == null) continue;
-            long deadline = TodoListParser.parseDeadlineMs(t.dateStr);
-            if (deadline == Long.MAX_VALUE || deadline <= now) continue;
-            Item existing = known.get(t.id);
-            if (existing != null) {
-                // 마감이 바뀜(연장 등): 그대로 두면 옛 마감 기준으로 "하루 전" 알림이 울리고,
-                // 옛 마감이 지나면 알림·위젯에서 빠져 새 마감 알림이 없음 (앱에서 동기화할 때까지)
-                if (existing.deadlineMs != deadline) {
-                    existing.deadlineMs = deadline;
-                    existing.deadlineStr = t.dateStr;
-                    r.updated++;
-                }
-                continue;
-            }
-            Item it = new Item();
-            it.id = t.id;
-            it.kind = kind;
-            it.courseNm = t.courseNm;
-            it.title = KIND_LECTURE.equals(kind) ? TodoListParser.stripProgress(t.title) : t.title;
-            it.deadlineStr = t.dateStr;
-            it.deadlineMs = deadline;
-            r.next.add(it);
-            known.put(it.id, it);
-            r.added++;
-        }
-        return r;
     }
 
     static String kindOfTab(String tab) {
@@ -213,16 +220,39 @@ public final class DeadlineReminders {
         return null;
     }
 
-    /** 로그아웃: 목록과 예약을 모두 지움 */
+    /** 로그아웃: 활성 계정을 해제하고 예약·위젯 표시를 모두 지움 (계정 DB 파일은 LocalDb.deleteAccount가 지움) */
     static synchronized void clear(Context context) {
-        prefs(context).edit().remove(KEY_CHECKED_AT).apply();
-        save(context, new ArrayList<>());
-        reschedule(context);
+        prefs(context).edit().remove(KEY_COLORS).apply();
+        switchAccount(context, null);
     }
 
-    /** 목록을 학교 서버와 마지막으로 맞춘 시각 (아직 없거나 로그아웃 뒤면 0) */
+    /** 위젯의 과목 색: 과목 이름 → 색 번호(0~8). 앱이 시간표·과목 색을 정할 때마다 넘겨 줌 */
+    static JSONObject courseColors(Context context) {
+        try {
+            return new JSONObject(prefs(context).getString(KEY_COLORS, "{}"));
+        } catch (org.json.JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    static void setCourseColors(Context context, JSONObject colors) {
+        String next = colors == null ? "{}" : colors.toString();
+        if (next.equals(prefs(context).getString(KEY_COLORS, "{}"))) return;
+        prefs(context).edit().putString(KEY_COLORS, next).apply();
+        DeadlineWidgetProvider.refreshAll(context);
+    }
+
+    /** 목록을 학교 서버와 마지막으로 맞춘 시각: 앱·워커가 남긴 시각과 DB의 마지막 동기화 성공 중 늦은 쪽 (로그아웃 상태면 0) */
     static long checkedAt(Context context) {
-        return prefs(context).getLong(KEY_CHECKED_AT, 0L);
+        if (isLegacyPending(context)) return prefs(context).getLong(KEY_CHECKED_AT, 0L);
+        String account = LedgerDb.activeAccount(context);
+        if (account == null) return 0L;
+        long at = prefs(context).getLong(KEY_CHECKED_AT, 0L);
+        try {
+            return Math.max(at, LedgerDb.lastTodoSyncAt(LedgerDb.store(context, account)));
+        } catch (JSONException | RuntimeException e) {
+            return at;
+        }
     }
 
     /** 항목을 열 화면 (알림·위젯을 눌렀을 때): 온라인 강의는 강의 목록, 과제·퀴즈는 과제 목록, 학사일정은 학사 탭 */
@@ -231,25 +261,18 @@ public final class DeadlineReminders {
         return KIND_LECTURE.equals(it.kind) ? "todo:lectures" : "todo:assignments";
     }
 
-    /** 다가오는 마감 (위젯용): 마감이 지나지 않은 항목을 마감 순으로 */
-    static List<Item> upcoming(Context context, long now) {
-        List<Item> list = new ArrayList<>();
-        for (Item it : load(context)) {
-            if (it.deadlineMs > now) list.add(it);
-        }
-        Collections.sort(list, (a, b) -> Long.compare(a.deadlineMs, b.deadlineMs));
-        return list;
-    }
-
-    /** 기존 예약을 모두 취소하고 현재 목록·설정대로 다시 예약 (항목 수가 적어 매번 전부 맞춤) */
-    static synchronized void reschedule(Context context) {
+    /**
+     * 기존 예약을 모두 취소하고 v_agenda·설정대로 다시 예약한 뒤 위젯도 다시 그림 (항목 수가 적어 매번 전부 맞춤). 예약한 알람 수.
+     * 바뀐 것이 없어도 부르면 복구된다: 강제 종료·정확한 알람 권한 해제 때 시스템이 알람을 지우므로
+     */
+    static synchronized int reschedule(Context context) {
         SharedPreferences p = prefs(context);
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
+        if (am == null) return 0;
 
         for (String uri : p.getStringSet(KEY_SCHEDULED, new HashSet<>())) {
             PendingIntent pi = PendingIntent.getBroadcast(context, 0, alarmIntent(context, Uri.parse(uri), null, null),
-                    PendingIntent.FLAG_NO_CREATE | immutableFlag());
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
             if (pi != null) {
                 am.cancel(pi);
                 pi.cancel();
@@ -263,7 +286,7 @@ public final class DeadlineReminders {
         long nextAt = Long.MAX_VALUE;
         String nextWhat = "";
         if (enabled) {
-            for (Item it : load(context)) {
+            for (Item it : upcoming(context, now)) {
                 long d1At = it.deadlineMs - DAY_MS;
                 long h3At = it.deadlineMs - H3_MS;
                 if (p.getBoolean(KEY_D1, true) && schedule(context, am, it, SLOT_D1, d1At, now, scheduled) && d1At < nextAt) {
@@ -276,12 +299,15 @@ public final class DeadlineReminders {
                 }
             }
         }
-        p.edit().putStringSet(KEY_SCHEDULED, scheduled).apply();
+        SharedPreferences.Editor ed = p.edit().putStringSet(KEY_SCHEDULED, scheduled);
+        if (!isLegacyPending(context)) ed.remove(KEY_LEGACY_ITEMS);
+        ed.apply();
         boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
         DebugLog.log(context, "reminder", "scheduled " + scheduled.size() + " alarms (enabled=" + enabled + ", exact=" + exact + ")"
                 + (nextAt == Long.MAX_VALUE ? "" : ", next "
-                + new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA).format(new java.util.Date(nextAt)) + " " + nextWhat));
+                + new SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(new Date(nextAt)) + " " + nextWhat));
         DeadlineWidgetProvider.refreshAll(context);
+        return scheduled.size();
     }
 
     /** 알람 하나 예약. 예약했으면 true (이미 지난 시각이거나 실패하면 false) */
@@ -289,34 +315,18 @@ public final class DeadlineReminders {
         if (at <= now) return false;
         Uri uri = alarmUri(it.id, slot);
         PendingIntent pi = PendingIntent.getBroadcast(context, 0, alarmIntent(context, uri, it.id, slot),
-                PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
             boolean exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                // 화면이 꺼진 절전 상태에서도 기기를 깨워 울림 (정확한 알람 권한이 없으면 몇 분 늦을 수 있음)
-                if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-                else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, at, pi);
-            }
+            // 화면이 꺼진 절전 상태에서도 기기를 깨워 울림 (정확한 알람 권한이 없으면 몇 분 늦을 수 있음)
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             scheduled.add(uri.toString());
             return true;
         } catch (SecurityException e) {
             DebugLog.log(context, "reminder", "schedule failed: " + e.getMessage());
             return false;
         }
-    }
-
-    /** 진단 로그용 "assignment 2, lecture 1" */
-    private static String countByKind(List<Item> items) {
-        int a = 0, q = 0, l = 0, sc = 0;
-        for (Item it : items) {
-            if (KIND_LECTURE.equals(it.kind)) l++;
-            else if (KIND_QUIZ.equals(it.kind)) q++;
-            else if (KIND_SCHEDULE.equals(it.kind)) sc++;
-            else a++;
-        }
-        return "assignment " + a + ", quiz " + q + ", lecture " + l + ", schedule " + sc;
     }
 
     private static Uri alarmUri(String itemId, String slot) {
@@ -332,10 +342,6 @@ public final class DeadlineReminders {
         return intent;
     }
 
-    static int immutableFlag() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0;
-    }
-
     /** 알림 제목: "⏰ [과목] 마감 하루 전", 학사일정은 "📅 [학사일정] 내일 마감" (마감 시각이 추정값이라 시간은 말하지 않음) */
     static String notificationTitle(Item item, String slot) {
         boolean d1 = SLOT_D1.equals(slot);
@@ -349,7 +355,35 @@ public final class DeadlineReminders {
         return emoji + course + (lecture ? "온라인 강의 " : "") + when;
     }
 
-    /** 알람 시각에 호출: 항목이 아직 목록에 있고 마감 전일 때만 알림 */
+    /** 알림 본문의 기한. 학사일정·신청 기간은 마감 시각이 추정값이라 날짜만 (비교과는 실제 시각이 있음) */
+    static String deadlineText(Item it) {
+        boolean dateOnly = KIND_SCHEDULE.equals(it.kind) && !"eroom".equals(it.srcKind);
+        return new SimpleDateFormat(dateOnly ? "yyyy.MM.dd" : "yyyy.MM.dd HH:mm", Locale.KOREA).format(new Date(it.deadlineMs));
+    }
+
+    /** 알람이 울렸지만 알리지 않을 까닭 (알려도 되면 null) */
+    static String skipReason(Item item, String slot, long now) {
+        return skipReason(item, slot, now, false);
+    }
+
+    /** h3Enabled가 켜져 있고 이미 3시간 전 구간이면 장시간 절전 뒤 밀린 d1 알람은 건너뛰어 중복 발화 방지 */
+    static String skipReason(Item item, String slot, long now, boolean h3Enabled) {
+        if (item == null) return "item gone";
+        if (item.deadlineMs <= now) return "deadline passed";
+        long lead = SLOT_D1.equals(slot) ? DAY_MS : H3_MS;
+        if (now < item.deadlineMs - lead - EARLY_TOLERANCE_MS) return "deadline moved";
+        if (SLOT_D1.equals(slot) && h3Enabled && now >= item.deadlineMs - H3_MS) return "superseded by h3";
+        return null;
+    }
+
+    /** 발송 선점: 마감 알림 장부와 전체 발송 기록 둘 다 처음일 때만 true */
+    static boolean claim(LedgerDb.Store store, Item item, String slot, long now) throws JSONException {
+        String key = LedgerDb.reminderKey(item.srcKind, item.srcId, slot, item.deadlineMs);
+        return LedgerDb.claimSentReminder(store, key, item.srcKind + ":" + item.srcId, item.deadlineMs, now)
+                && LedgerDb.claimNotification(store, LedgerDb.reminderNotifKey(key), item.srcKind, CHANNEL_ID, now, LedgerDb.SENT_BY_WORKER);
+    }
+
+    /** 알람 시각에 호출: v_agenda를 다시 읽어 아직 활성이고, 같은 알림을 보낸 적이 없을 때만 알림 */
     static void fire(Context context, String itemId, String slot) {
         SharedPreferences p = prefs(context);
         DebugLog.log(context, "reminder", "alarm " + slot + " received (enabled=" + p.getBoolean(KEY_ENABLED, true) + ")");
@@ -357,21 +391,32 @@ public final class DeadlineReminders {
         if (SLOT_D1.equals(slot) && !p.getBoolean(KEY_D1, true)) return;
         if (SLOT_H3.equals(slot) && !p.getBoolean(KEY_H3, true)) return;
 
+        boolean legacyPending = isLegacyPending(context);
+        String account = LedgerDb.activeAccount(context);
+        if (account == null && !legacyPending) return; // 로그아웃
+        long now = System.currentTimeMillis();
         Item item = null;
-        for (Item it : load(context)) {
+        for (Item it : upcoming(context, now)) {
             if (it.id.equals(itemId)) {
                 item = it;
                 break;
             }
         }
-        long now = System.currentTimeMillis();
-        if (item == null || item.deadlineMs <= now) {
-            DebugLog.log(context, "reminder", "fire skipped (" + slot + "): " + (item == null ? "item gone" : "deadline passed"));
+        String skip = skipReason(item, slot, now, p.getBoolean(KEY_H3, true));
+        if (skip == null && account != null) {
+            try {
+                if (!claim(LedgerDb.store(context, account), item, slot, now)) skip = "already sent";
+            } catch (JSONException | RuntimeException e) {
+                skip = "ledger " + e.getClass().getSimpleName();
+            }
+        }
+        if (skip != null) {
+            DebugLog.log(context, "reminder", "fire skipped (" + slot + "): " + skip);
             return;
         }
 
         String title = notificationTitle(item, slot);
-        String body = item.title + (item.deadlineStr == null || item.deadlineStr.isEmpty() ? "" : "\n기한: " + item.deadlineStr);
+        String body = item.title + "\n기한: " + deadlineText(item);
 
         int notifId = (itemId + "|" + slot).hashCode() & 0x7FFFFFFF;
         post(context, CHANNEL_ID, CHANNEL_NAME, "과제·퀴즈·온라인 강의·학사일정 마감 전 알림", notifId, title, body, openTarget(item), itemId);
@@ -385,12 +430,10 @@ public final class DeadlineReminders {
                      String title, String body, String target, String itemId) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription(channelDesc);
-            channel.enableVibration(true);
-            nm.createNotificationChannel(channel);
-        }
+        NotificationChannel channel = new NotificationChannel(channelId, channelName, NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setDescription(channelDesc);
+        channel.enableVibration(true);
+        nm.createNotificationChannel(channel);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -398,7 +441,7 @@ public final class DeadlineReminders {
             return;
         }
         PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, MainActivity.openIntent(context, target, itemId),
-                PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag());
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         int iconRes = R.drawable.ic_stat_notify; // 상태 표시줄용 흑백 아이콘 (컬러 앱 아이콘은 흰 동그라미로 보임)
         try {
             nm.notify(notifId, new NotificationCompat.Builder(context, channelId)

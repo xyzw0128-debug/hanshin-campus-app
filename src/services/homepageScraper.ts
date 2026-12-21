@@ -2,6 +2,8 @@ import { HttpClient } from './httpClient';
 import { USER_AGENT } from './lmsAuth';
 import { debugLog } from './debugLog';
 import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
+import { BASE_SOURCES, SchoolSource, sourceById } from '../data/schoolSources';
+import { fetchSource } from './schoolSources';
 
 /**
  * 학교 홈페이지(www.hs.ac.kr) 학사일정·게시판 공지. 로그인이 필요 없고 SSO 세션과 무관하다.
@@ -11,31 +13,32 @@ import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
 export const HOMEPAGE_BASE = 'https://www.hs.ac.kr';
 
 /**
- * 받아 오는 게시판 (소식 > 학교 공지 칩 순서): 일반 24, 행사 273, 학사 274, 장학 275, 취업 276.
- * 새 글 알림은 학생이 게시판별로 켠 것만 (config.schoolBoardAlerts, 기본 모두 꺼짐 — docs/ia-redesign.md 결정 5)
- * menuId: 홈페이지에서 그 게시판이 들어 있는 화면(/kor/{menuId}/subview.do). 2026-11 `artclList.do?layout=unknown`의 302로 확인
+ * 처음부터 받아 오던 게시판 (소식 > 학교 공지 기본 칩): 일반 24, 행사 273, 학사 274, 장학 275, 취업 276.
+ * 출처 전체 목록은 data/schoolSources.ts. 새 글 알림은 학생이 출처별로 켠 것만 (config.schoolBoardAlerts, 기본 모두 꺼짐)
  */
-export const HOMEPAGE_BOARDS: { id: string; name: string; menuId: string }[] = [
-  { id: '24', name: '일반', menuId: '4953' },
-  { id: '273', name: '행사', menuId: '4955' },
-  { id: '274', name: '학사', menuId: '4956' },
-  { id: '275', name: '장학', menuId: '4957' },
-  { id: '276', name: '취업', menuId: '4958' },
-];
+export const HOMEPAGE_BOARDS: { id: string; name: string; menuId: string }[] = BASE_SOURCES.map(s => ({
+  id: s.id,
+  name: s.name,
+  menuId: s.menuId!,
+}));
 
 /**
- * 공지 글을 브라우저로 열 주소. `/bbs/kor/{id}/{no}/artclView.do`는 본문 조각(모바일 viewport 없음)이라
+ * 공지 글을 브라우저로 열 주소. `/bbs/{site}/{id}/{no}/artclView.do`는 본문 조각이라
  * 휴대폰에서 PC 화면처럼 보이고 긴 줄이 잘림 → 홈페이지 목록에서 누를 때와 같은 반응형 화면
- * `/kor/{menuId}/subview.do?enc=base64("fnct1|@@|" + 인코딩한 글 주소 + "|@@|")`로 연다.
- * 저장된 공지의 url은 예전 주소일 수 있어 열 때마다 이 함수로 만든다.
+ * `/{site}/{menuId}/subview.do?enc=base64("fnct1|@@|" + 인코딩한 글 주소 + "|@@|")`로 연다.
+ * 저장된 공지의 url은 예전 주소일 수 있어 K2Web 글은 열 때마다 이 함수로 만든다.
+ * 바깥 기사(언론 보도)는 그 기사 주소, K2Web이 아닌 사이트는 목록에서 만든 url을 그대로.
  */
-export function noticeViewUrl(n: { boardId: string; artclNo: string }): string {
-  const path = `/bbs/kor/${n.boardId}/${n.artclNo}/artclView.do`;
-  const menuId = HOMEPAGE_BOARDS.find(b => b.id === n.boardId)?.menuId;
-  // 모르는 게시판: layout=unknown이면 서버가 알맞은 화면으로 302
-  if (!menuId) return `${HOMEPAGE_BASE}${path}?layout=unknown`;
+export function noticeViewUrl(n: { boardId: string; artclNo: string; url?: string; extUrl?: string }): string {
+  if (n.extUrl) return n.extUrl;
+  const src = sourceById(n.boardId);
+  if (src && src.kind !== 'k2') return n.url || ''; // K2Web이 아니면 목록에서 만든 주소만 쓸 수 있음
+  // 모르는 게시판: 'site/bbs' 또는 번호만(kor). layout=unknown이면 서버가 알맞은 화면으로 302
+  const [site, bbs] = src?.site ? [src.site, src.bbs!] : n.boardId.includes('/') ? n.boardId.split('/') : ['kor', n.boardId];
+  const path = `/bbs/${site}/${bbs}/${n.artclNo}/artclView.do`;
+  if (!src?.menuId) return `${HOMEPAGE_BASE}${path}?layout=unknown`;
   const enc = btoa(`fnct1|@@|${encodeURIComponent(`${path}?`)}`);
-  return `${HOMEPAGE_BASE}/kor/${menuId}/subview.do?enc=${encodeURIComponent(enc)}`;
+  return `${HOMEPAGE_BASE}/${site}/${src.menuId}/subview.do?enc=${encodeURIComponent(enc)}`;
 }
 
 export const SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -51,10 +54,17 @@ const decode = (s: string) =>
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (m, d) => fromCode(d, m))
     .replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();
+
+/** 숫자 엔티티(&#128226; &#x27;) → 글자. 범위 밖이면 원문 그대로 */
+export function fromCode(d: string, raw: string): string {
+  const n = d[0] === 'x' || d[0] === 'X' ? parseInt(d.slice(1), 16) : Number(d);
+  return Number.isInteger(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : raw;
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -90,31 +100,56 @@ export function parseYearSchedule(html: string, year: number): AcademicEvent[] {
   return events;
 }
 
-/** artclList 응답 HTML → 공지 목록 (고정 공지는 pinned) */
+/**
+ * artclList 응답 HTML → 공지 목록 (고정 공지는 pinned). 게시판 모양이 두 가지:
+ * - 표형: `<tbody><tr>` 행, 제목 `_artclTdTitle`(본문은 <strong>), 작성자·날짜 칸
+ * - 카드형(학과 게시판 일부): `<li><a class="artclLinkView">`, 제목 `.artclTitle`, 작성자 `<dt>작성자</dt><dd>`. 날짜 없음
+ * 글 번호는 `jf_viewArtcl('site', 'bbs', '번호'[, '바깥 주소'])` 또는 href에서. 언론 보도는 href가 '#'이고 넷째 인자가 기사 주소.
+ */
 export function parseBoardList(html: string, boardId: string): HomepageNotice[] {
   const out: HomepageNotice[] = [];
-  const tbody = (html || '').match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/);
-  if (!tbody) return out;
-  const rows = tbody[1].split(/<tr\b/).slice(1);
+  const src = html || '';
+  const isArticle = (r: string) => /jf_viewArtcl\(|\/artclView\.do/.test(r);
+  // 표형: 글 링크가 있는 <tr>. 카드형 글의 본문 미리보기에 <table>이 들어 있을 수 있어,
+  // <tbody>가 있다는 것만으로 표형이라 보지 않고 글 행이 있는지로 가른다
+  const tbody = src.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/);
+  const tableRows = tbody ? tbody[1].split(/<tr\b/).slice(1).filter(isArticle) : [];
+  const card = tableRows.length === 0 && /class="artclLinkView"/.test(src);
+  if (tableRows.length === 0 && !card) return out;
+  const rows = card ? src.split(/<li\b/).slice(1).filter(r => /class="artclLinkView"/.test(r)) : tableRows;
   for (const row of rows) {
-    const link = row.match(/href="\/bbs\/kor\/(\d+)\/(\d+)\/artclView\.do[^"]*"/);
-    if (!link) continue;
-    const strong = row.match(/<strong>([\s\S]*?)<\/strong>/);
-    const titleCell = row.match(/class="_artclTdTitle"[^>]*>([\s\S]*?)<\/td>/);
-    const title = decode(strong ? strong[1] : titleCell ? titleCell[1].replace(/<span[\s\S]*?<\/span>/g, '') : '');
+    const call = row.match(/jf_viewArtcl\('[^']*',\s*'\d+',\s*'(\d+)'(?:,\s*'([^']*)')?\)/);
+    const href = row.match(/href="[^"]*\/bbs\/[A-Za-z_0-9]+\/\d+\/(\d+)\/artclView\.do[^"]*"/);
+    const artclNo = call?.[1] || href?.[1];
+    if (!artclNo) continue;
+    let title: string;
+    if (card) {
+      const t = row.match(/class="artclTitle"[^>]*>([\s\S]*?)<\/div>/);
+      title = decode(t ? t[1] : '');
+    } else {
+      const strong = row.match(/<strong>([\s\S]*?)<\/strong>/);
+      const titleCell = row.match(/class="_artclTdTitle"[^>]*>([\s\S]*?)<\/td>/);
+      title = decode(strong ? strong[1] : titleCell ? titleCell[1].replace(/<span[\s\S]*?<\/span>/g, '') : '');
+    }
     const cell = (cls: string) => {
       const c = row.match(new RegExp(`class="${cls}"[^>]*>([\\s\\S]*?)</td>`));
       return c ? decode(c[1]) : '';
     };
-    out.push({
+    const writer = card ? row.match(/<dt>\s*작성자\s*<\/dt>\s*<dd>([\s\S]*?)<\/dd>/) : null;
+    const ext = call?.[2]?.replace(/&amp;/g, '&');
+    const extUrl = ext && /^https?:\/\//.test(ext) ? ext : undefined;
+    const n: HomepageNotice = {
       boardId,
-      artclNo: link[2],
+      artclNo,
       title,
-      author: cell('_artclTdWriter'),
-      dateStr: cell('_artclTdRdate'),
+      author: card ? (writer ? decode(writer[1]) : '') : cell('_artclTdWriter'),
+      dateStr: card ? '' : cell('_artclTdRdate'),
       pinned: /_artclNotice/.test(row),
-      url: noticeViewUrl({ boardId: link[1], artclNo: link[2] }),
-    });
+      url: '',
+    };
+    if (extUrl) n.extUrl = extUrl;
+    n.url = noticeViewUrl(n);
+    out.push(n);
   }
   return out;
 }
@@ -156,9 +191,12 @@ export async function fetchYearSchedule(year: number): Promise<AcademicEvent[]> 
   return parseYearSchedule(String(resp.data ?? ''), year);
 }
 
+/** K2Web 게시판 첫 쪽. boardId는 출처 id ('24', 'domitory/1371') */
 export async function fetchBoard(boardId: string): Promise<HomepageNotice[]> {
+  const src = sourceById(boardId);
+  const [site, bbs] = src?.site ? [src.site, src.bbs!] : boardId.includes('/') ? boardId.split('/') : ['kor', boardId];
   const resp = await HttpClient.get({
-    url: `${HOMEPAGE_BASE}/bbs/kor/${boardId}/artclList.do`,
+    url: `${HOMEPAGE_BASE}/bbs/${site}/${bbs}/artclList.do`,
     params: { page: '1', row: String(NOTICE_ROWS) },
     headers,
   });
@@ -173,28 +211,68 @@ export interface HomepageSyncResult {
   changed: boolean;
 }
 
+const dotToday = (d: Date) => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+
+/** 한 번에 보내는 출처 요청 수 (출처를 많이 켜도 학교 서버에 한꺼번에 몰리지 않게) */
+const SOURCE_CONCURRENCY = 4;
+
+async function settleLimited<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  const out: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        out[i] = { status: 'fulfilled', value: await fn(items[i]) };
+      } catch (reason) {
+        out[i] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return out;
+}
+
+/** 출처를 끄면 그 출처의 글·새 글 기준을 지움 (다시 켜면 처음 켠 것처럼 기준부터 잡음). 기본 5개는 지우지 않음 */
+export function dropUnfollowed(data: HomepageData, sources: SchoolSource[]): HomepageData {
+  const keep = new Set([...sources.map(s => s.id), ...BASE_SOURCES.map(s => s.id)]);
+  const pick = <V>(r: Record<string, V> | undefined) => r && Object.fromEntries(Object.entries(r).filter(([k]) => keep.has(k)));
+  const stale = (r: Record<string, unknown> | undefined) => Object.keys(r || {}).some(k => !keep.has(k));
+  if (!stale(data.notices) && !stale(data.lastSeenArtclNo) && !stale(data.readBaseline)) return data;
+  return { ...data, notices: pick(data.notices) || {}, lastSeenArtclNo: pick(data.lastSeenArtclNo) || {}, readBaseline: pick(data.readBaseline) };
+}
+
 /**
  * 기한이 지난 것만 다시 받는다 (학사일정 하루 1번, 공지 2시간에 1번). force면 기한 무시.
- * 게시판·연도 하나가 실패해도 이전 데이터를 남기고 나머지는 갱신한다.
+ * sources: 받을 출처 (기본 5개 + 켠 출처, data/schoolSources.followedSources). 한 번도 받지 않은 출처는 기한과 관계없이 받는다.
+ * 게시판·연도 하나가 실패해도 이전 데이터를 남기고 나머지는 갱신한다. 끈 출처의 글은 지운다.
+ * onlyMissing: 출처를 켜고 끌 때. 새로 켠 출처만 받고 끈 출처만 지움 (기한이 지났어도 학사일정·다른 출처는 받지 않음:
+ *   여기서 받으면 새 글 기준이 올라가는데 알림은 보내지 않아서 그 사이 새 글 알림이 사라짐)
  */
 export async function syncHomepage(
   prev: HomepageData | undefined,
   now: Date = new Date(),
-  force = false
+  force = false,
+  sources: SchoolSource[] = BASE_SOURCES,
+  onlyMissing = false
 ): Promise<HomepageSyncResult> {
+  const kept = prev ? dropUnfollowed(prev, sources) : undefined;
   const base: HomepageData = {
-    schedules: { ...(prev?.schedules || {}) },
-    notices: { ...(prev?.notices || {}) },
-    lastSeenArtclNo: { ...(prev?.lastSeenArtclNo || {}) },
-    scheduleFetchedAt: prev?.scheduleFetchedAt,
-    noticesFetchedAt: prev?.noticesFetchedAt,
+    schedules: { ...(kept?.schedules || {}) },
+    notices: { ...(kept?.notices || {}) },
+    lastSeenArtclNo: { ...(kept?.lastSeenArtclNo || {}) },
+    readBaseline: { ...(kept?.readBaseline || {}) },
+    scheduleFetchedAt: kept?.scheduleFetchedAt,
+    noticesFetchedAt: kept?.noticesFetchedAt,
   };
   const nowMs = now.getTime();
   const newNotices: HomepageNotice[] = [];
-  let changed = false;
+  let changed = kept !== prev;
 
-  const scheduleDue = force || !base.scheduleFetchedAt || nowMs - base.scheduleFetchedAt >= SCHEDULE_INTERVAL_MS;
-  const noticesDue = force || !base.noticesFetchedAt || nowMs - base.noticesFetchedAt >= NOTICE_INTERVAL_MS;
+  const scheduleDue = !onlyMissing && (force || !base.scheduleFetchedAt || nowMs - base.scheduleFetchedAt >= SCHEDULE_INTERVAL_MS);
+  const noticesDue = !onlyMissing && (force || !base.noticesFetchedAt || nowMs - base.noticesFetchedAt >= NOTICE_INTERVAL_MS);
+  // 기한 전이어도 새로 켠 출처(받은 적 없음)는 받음. 이때는 받은 시각을 바꾸지 않음
+  const toFetch = noticesDue ? sources : sources.filter(s => !(s.id in base.notices));
 
   const tasks: Promise<void>[] = [];
   if (scheduleDue) {
@@ -222,27 +300,37 @@ export async function syncHomepage(
       })
     );
   }
-  if (noticesDue) {
+  if (toFetch.length > 0) {
     tasks.push(
-      Promise.allSettled(HOMEPAGE_BOARDS.map(b => fetchBoard(b.id))).then(results => {
+      settleLimited(toFetch, SOURCE_CONCURRENCY, fetchSource).then(results => {
         let ok = false;
         results.forEach((r, i) => {
-          const board = HOMEPAGE_BOARDS[i];
+          const src = toFetch[i];
           if (r.status !== 'fulfilled') {
-            debugLog('homepage', '게시판 실패', { board: board.id, error: String(r.reason?.message || r.reason) });
+            debugLog('homepage', '게시판 실패', { board: src.id, error: String(r.reason?.message || r.reason) });
             return;
           }
           const list = r.value;
           if (list.length === 0) return; // 페이지 구조가 바뀌었거나 빈 응답 → 기존 데이터 유지
           ok = true;
-          const lastSeen = base.lastSeenArtclNo[board.id];
+          const lastSeen = base.lastSeenArtclNo[src.id];
           newNotices.push(...findNewNotices(list, lastSeen));
           const maxNo = Math.max(...list.map(n => Number(n.artclNo) || 0));
-          base.lastSeenArtclNo[board.id] = Math.max(lastSeen || 0, maxNo);
-          base.notices[board.id] = list;
+          base.lastSeenArtclNo[src.id] = Math.max(lastSeen || 0, maxNo);
+          // 기본 5개 밖 출처를 처음 받음: 지금 있는 글은 읽은 것으로 (기본 5개는 예전처럼 schoolReadFrom 날짜로)
+          if (!src.base && !(src.id in base.notices) && base.readBaseline![src.id] === undefined) base.readBaseline![src.id] = maxNo;
+          // 날짜 없는 글(카드형)은 처음 본 날을 남김: 이전 목록에 있던 글은 그 값을, 새 글(이전 최대 번호보다 큼)만 오늘로.
+          // 처음 받는 출처의 글, 글이 지워져 2쪽에서 올라온 옛 글은 비워 둠
+          const prevSeen = new Map((base.notices[src.id] || []).map(n => [n.artclNo, n.seenDate]));
+          base.notices[src.id] = list.map(n => {
+            if (n.dateStr) return n;
+            const isNew = lastSeen !== undefined && (Number(n.artclNo) || 0) > lastSeen;
+            const seen = prevSeen.has(n.artclNo) ? prevSeen.get(n.artclNo) : isNew ? dotToday(now) : undefined;
+            return seen ? { ...n, seenDate: seen } : n;
+          });
         });
         if (ok) {
-          base.noticesFetchedAt = nowMs;
+          if (noticesDue) base.noticesFetchedAt = nowMs;
           changed = true;
         }
       })
@@ -252,7 +340,7 @@ export async function syncHomepage(
   if (changed) {
     debugLog('homepage', '홈페이지 갱신', {
       schedule: scheduleDue,
-      notices: noticesDue,
+      notices: toFetch.length,
       events: Object.values(base.schedules).reduce((s, l) => s + l.length, 0),
       newNotices: newNotices.length,
     });

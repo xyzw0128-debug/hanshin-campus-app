@@ -22,6 +22,8 @@ interface AppShellPluginInterface {
   consumeOpenTarget(): Promise<OpenTarget>;
   getSystemStatus(): Promise<SystemStatus>;
   openBatterySettings(): Promise<void>;
+  setCourseColors(options: { colors: Record<string, number> }): Promise<void>;
+  pinWidget(): Promise<{ supported: boolean }>;
   openExactAlarmSettings(): Promise<void>;
   openNotificationSettings(): Promise<void>;
   addCalendarEvent(options: { title: string; description: string; beginMs: number; endMs: number }): Promise<void>;
@@ -40,6 +42,10 @@ const AppShell = registerPlugin<AppShellPluginInterface>('AppShell', {
       return { notificationsEnabled: true, ignoringBatteryOptimizations: true, exactAlarmsAllowed: true, manufacturer: '' };
     },
     async openBatterySettings() {},
+    async setCourseColors() {},
+    async pinWidget() {
+      return { supported: false };
+    },
     async openExactAlarmSettings() {},
     async openNotificationSettings() {},
     async addCalendarEvent(options) {
@@ -82,6 +88,15 @@ export async function getSystemStatus(): Promise<SystemStatus | null> {
 }
 
 export const openBatterySettings = () => AppShell.openBatterySettings().catch(() => undefined);
+/** 홈 화면 위젯의 과목 색 (과목 이름 → 색 번호) */
+export const setWidgetColors = (colors: Record<string, number>) => AppShell.setCourseColors({ colors }).catch(() => undefined);
+
+/** 위젯 추가 확인 창. 런처가 지원하지 않으면 false */
+export const pinWidget = () =>
+  AppShell.pinWidget()
+    .then(r => r.supported)
+    .catch(() => false);
+
 export const openExactAlarmSettings = () => AppShell.openExactAlarmSettings().catch(() => undefined);
 export const openNotificationSettings = () => AppShell.openNotificationSettings().catch(() => undefined);
 
@@ -90,7 +105,7 @@ export const openNotificationSettings = () => AppShell.openNotificationSettings(
  * 마감 시각으로 끝나는 1시간짜리 일정으로 만든다.
  */
 export async function addDeadlineToCalendar(item: { title: string; courseNm: string; deadlineMs: number; deadlineStr?: string }) {
-  const description = [item.courseNm, item.deadlineStr ? `기한: ${item.deadlineStr}` : '', '한신대 LMS 알리미에서 추가']
+  const description = [item.courseNm, item.deadlineStr ? `기한: ${item.deadlineStr}` : '', '한신대 앱에서 추가']
     .filter(Boolean)
     .join('\n');
   await AppShell.addCalendarEvent({

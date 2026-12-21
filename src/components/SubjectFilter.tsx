@@ -50,7 +50,7 @@ const SubjectFilterInner: React.FC<SubjectFilterProps> = ({ subjects, selectedSu
           <div
             role="listbox"
             aria-label="과목 선택"
-            className="absolute right-0 top-full mt-1.5 z-30 w-56 max-h-[min(50vh,18rem)] overflow-y-auto overscroll-contain py-1 bg-surface-container border border-outline-variant rounded-card shadow-lg"
+            className="absolute right-0 top-full mt-1.5 z-30 w-56 max-h-[min(50vh,18rem)] overflow-y-auto overscroll-contain py-1 bg-surface-container border border-outline-variant rounded-card"
           >
             {subjects.map(sub => {
               const on = sub === selectedSubject;

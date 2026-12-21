@@ -643,28 +643,26 @@ export class LmsScraperService {
   }
 
   public static async getPortalNotices(): Promise<NoticeItem[]> {
-    try {
-      let html = LmsAuthService.getCachedMainViewHtml();
-      let notices: NoticeItem[] = [];
-      if (html) {
-        notices = this.parsePortalNotices(html);
-      }
-      if (notices.length === 0) {
-        const resp: HttpResponse = await HttpClient.get({
-          url: `${LMS_BASE}/main/MainView.dunet`,
-          headers: {
-            'User-Agent': USER_AGENT,
-            Referer: `${LMS_BASE}/main/MainView.dunet`,
-          },
-        });
-        html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
-        notices = this.parsePortalNotices(html);
-      }
-      return notices;
-    } catch (e) {
-      console.warn('Failed to fetch portal notices', e);
-      return [];
+    let html = LmsAuthService.getCachedMainViewHtml();
+    let notices: NoticeItem[] = [];
+    if (html) {
+      notices = this.parsePortalNotices(html);
     }
+    if (notices.length === 0) {
+      const resp: HttpResponse = await HttpClient.get({
+        url: `${LMS_BASE}/main/MainView.dunet`,
+        headers: {
+          'User-Agent': USER_AGENT,
+          Referer: `${LMS_BASE}/main/MainView.dunet`,
+        },
+      });
+      if (resp.status >= 400) {
+        throw new Error(`포털 공지 조회 실패 (HTTP ${resp.status})`);
+      }
+      html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
+      notices = this.parsePortalNotices(html);
+    }
+    return notices;
   }
 
   public static parsePortalNotices(html: string): NoticeItem[] {

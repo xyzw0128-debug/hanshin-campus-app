@@ -1,0 +1,20 @@
+# DB 재설계 세션 업데이트 이력 아카이브 (0~5단계)
+
+> `HANDOFF.md` 용량 최적화를 위해 완료된 0~5단계 상세 업데이트·리뷰 이력을 이곳으로 분리 보관합니다. 최신 이력은 루트 [`HANDOFF.md`](../../HANDOFF.md)를 참고하세요.
+
+| 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
+| --- | --- | --- | --- | --- |
+| 2026-12-17 | **0단계 완료**: 설계 확정, `minSdk 26`, 백업 차단, Gemini AI 제거, 공용 fixture 및 검사기 구축 | `3387aa7` | `npm run build` · `npm test`(68건) · `testDebugUnitTest`(10/10) 통과 | 1단계 착수 |
+| 2026-12-17 18:17 | **1단계 완료**: `LocalDb` 뼈대, `001_init.sql` 동결, 계정별 파일, Carbon 리뷰 + Opus 재리뷰 B안 보완 | `66e3553` | `npm run build` · `npm test` · `testDebugUnitTest`(18/18) · API 34(`45ms`)/API 36(`11ms`) 통과 | 2단계 착수 |
+| 2026-12-17 18:28~29 | **2단계 Opus 구현 완료** + `HANDOFF.md` 인수인계 체계 최초 구축 *(개발 가이드 커밋 `4f7e78d`에 2단계 코드 혼입, `docs/db-redesign.md` 5절 워킹트리 반영)* | `4f7e78d` *(혼입, 미검증)* | Opus 보고: `build` · `test`(7개 스크립트, `test_remote_cache` 11건 포함) · `testDebugUnitTest`(18/18) 통과 *(Neon 미검증)* | Neon 2단계 코드 리뷰·검증 → `4f7e78d` 정리/마무리 커밋 → 3단계 |
+| 2026-12-17 22:07 | **2단계 Neon 코드 리뷰·수정·직접 검증 완료** (`getPortalNotices` 오류 전파, `CacheTx`/`recordSyncFailure`/`lmsShadow` 동시성·중단 가드, 목록 재동기화 시 공지 상세 메타 보존, `App`/`useLmsSync` `authEpoch` 경합 차단, 회귀 테스트 추가) | *(워킹트리)* | `npm run build`(`451.32 kB`, `dist/` 격리 확인) · `npm test`(7개 스크립트, `test_remote_cache` 14/14) · `testDebugUnitTest --rerun`(18/18) 통과 | `4f7e78d` 정리/마무리 커밋 승인 → 3단계(Opus) |
+| 2026-12-18 08:50 | **2단계 완료**: Claude Opus 2차 심층 리뷰·수정·직접 검증 후 2단계 마무리 커밋 + `HANDOFF.md` 인수인계 규칙 커밋 정리 | `af3ed44`, `bdd30c2` | `npm run build`(`451.97 kB`, `dist/` 격리 확인) · `npm test`(7개 스크립트, `test_remote_cache` 15/15) · `testDebugUnitTest --rerun`(18/18) 통과 | 3단계(사용자 상태 이전) Opus 위임 착수 |
+| 2026-12-18 09:08 | **3단계 Opus 구현 + Neon 1차 리뷰·수정·직접 검증 완료** (`userState.ts`, `userStateStore.ts`, `enqueueAccountTask`, `App.tsx`/`useLmsSync.ts` 연동, `test_user_state.mjs` 15건, `docs/db-redesign.md` 6절) | *(워킹트리)* | `npm run build`(`461.05 kB`, `dist/` 격리 확인) · `npm test`(8개 스크립트, `test_user_state` 15/15) · `testDebugUnitTest --rerun`(18/18) 통과 | Carbon 독립 교차 리뷰 |
+| 2026-12-18 09:26 | **3단계 완료**: Gemini 4 Carbon 독립 교차 리뷰·수정·직접 검증 및 커밋 (Critical 0 · High 1 · Medium 5 · Low 2 · Nit 3 전부 반영) | `a27426a`, `e1dc142` | `npm run build`(`462.42 kB`, `dist/` 격리 확인) · `npm test`(8개 스크립트, `test_user_state` 16/16) · `test_remote_cache` 5연속 · `testDebugUnitTest --rerun`(18/18) 통과 | 4단계(일정 물질화 + `useLive`) Opus 위임 착수 |
+| 2026-12-18 10:28 | **4단계 Opus 구현 + Neon 코드 리뷰·수정·직접 검증 완료** (`alertKey.ts`, `events.ts`, `eventShadow.ts`, `liveStore.ts`/`useLive.ts`, `App.tsx` 오늘·일정 화면 연동, 게스트 DB 개인데이터 격리·`clearAccount` 보강, `test_events_agenda` 9 + `test_use_live` 10, `docs/db-redesign.md` 7절) | *(워킹트리)* | `npm run build`(`473.17 kB`, `dist/` 격리 확인) · `npm test`(10개 스크립트: `test_events_agenda` 9/9, `test_use_live` 10/10) · `testDebugUnitTest --rerun`(18/18) 통과 | 교차 리뷰 여부 또는 4단계 커밋 승인 → 5단계(Opus) |
+| 2026-12-18 10:46 | **4단계 커밋 완료 및 5단계 인수인계 정리** | `6239898`, `e46b882` | 위 검증 결과 기준 커밋 완료, 워킹트리 정리 | 5단계(학교·학사 데이터 + 게스트 import) 착수 |
+| 2026-12-18 | **5단계 구현·직접 검증 완료** (`school.ts`·`academic.ts`·`schoolShadow.ts`, `App.tsx` 그림자 쓰기·게스트 import, `test_school_academic` 9건, `docs/db-redesign.md` 8절) | *(워킹트리)* | `npm run build`(`479.12 kB`) · `npm test`(11개 스크립트) · `testDebugUnitTest --rerun`(18/18) 통과 | 1~4단계 재검증 반영 → 5단계 커밋 |
+| 2026-12-18 | **1~4단계 독립 재검증(Opus 위임 워커) 반영**: H1/M1/L1 `App.tsx` `captureAuth` 수정, N2·N3 문서 정정, L2·L3·N1 기록 | *(워킹트리)* | `npm run build`(`479.36 kB`) · `npm test`(11개 스크립트) · `testDebugUnitTest`(18/18) 통과 | 5단계 리뷰 → 커밋 |
+| 2026-12-18 | **5단계 Neon 코드 리뷰·수정·직접 검증 완료** (C0·H0·M1·L5·N3 전부 반영: import 게스트 읽기 `runSync` 내 단일 batch, 빈 번호 목록 가드, `guestImportKeyRef` 소비, 요청 직전 `captureAuth`, 학사 카운터, 테스트 1건 추가) | *(워킹트리)* | `npm run build`(`479.60 kB`) · `npm test`(11개 스크립트, `test_school_academic` 10/10 3연속) · `testDebugUnitTest --rerun`(18/18) 통과 | 5단계 커밋 |
+| 2026-12-18 | **5단계 커밋 완료** | `8247e09`, `26f8c0d`, `cc002a8` | 위 검증 결과 기준 커밋 및 `origin/feature/db-redesign` 푸시 | 6단계(공용 장부) 계획 수립 → 착수 |
+| 2026-12-18 | **5단계 요약**: 학교 공지·학사 그림자 쓰기, 게스트→계정 import, 재검증 H1·Neon 리뷰 반영 | `8247e09`, `cc002a8` | `build`(`479.60 kB`) · `test`(11스크립트, `test_school_academic` 10×3) · `testDebugUnitTest`(18/18) | 6단계 계획 |

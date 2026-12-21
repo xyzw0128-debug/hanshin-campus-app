@@ -11,11 +11,11 @@ import {
   resetDesignLab,
   saveDesignLab,
 } from '../utils/designLab';
-import { getThemeColor, GrayScale, loadThemeColor, Shade, SHADES } from '../utils/themeColor';
+import { DEFAULT_GRAY, GrayScale, Shade, SHADES } from '../utils/themeColor';
 
 /**
- * 디자인 실험 (개발용, 배포 앱에는 메뉴 없음): 테마 색 위에 회색 색 코드와 모서리를 덮어써 보는 화면.
- * 바꾼 값은 앱 전체에 바로 적용되고 이 기기에만 저장된다. 사용자용 색 고르기는 설정 → 화면 → 테마 색.
+ * 디자인 실험 (개발용, 배포 앱에는 메뉴 없음): 기본 회색 위에 색 코드와 모서리를 덮어써 보는 화면.
+ * 바꾼 값은 앱 전체에 바로 적용되고 이 기기에만 저장된다.
  */
 
 const sectionClass =
@@ -45,9 +45,8 @@ export const DesignLabView: React.FC<{
     setCopied(false);
   };
 
-  const theme = getThemeColor(loadThemeColor());
-  // 덮어쓴 회색이 없으면 지금 테마 색에서 시작
-  const gray: GrayScale = settings.customGray ?? theme.colors;
+  // 덮어쓴 회색이 없으면 기본 회색에서 시작
+  const gray: GrayScale = settings.customGray ?? DEFAULT_GRAY;
 
   const editShade = (shade: Shade, value: string) => {
     setDrafts(d => ({ ...d, [shade]: value }));
@@ -68,7 +67,7 @@ export const DesignLabView: React.FC<{
   };
 
   const summary = [
-    `회색: ${settings.customGray ? `직접 고침 (테마 색 '${theme.name}'에서 시작)` : `테마 색 '${theme.name}'`}`,
+    `회색: ${settings.customGray ? '직접 고침' : '기본'}`,
     ...SHADES.map(s => `  ${s}: ${gray[s]}`),
     `카드 모서리: ${settings.cardRadius}px`,
     `버튼·입력창 모서리: ${settings.controlRadius}px`,
@@ -95,7 +94,7 @@ export const DesignLabView: React.FC<{
   return (
     <div className="space-y-3 pb-6">
       <p className="text-xs text-zinc-500 dark:text-zinc-400 px-1 leading-relaxed">
-        개발용 화면입니다. 테마 색 위에 색 코드와 모서리를 덮어써 봅니다. 테마 색 고르기는 설정 → 화면 → 테마 색.
+        개발용 화면입니다. 기본 회색 위에 색 코드와 모서리를 덮어써 봅니다.
       </p>
 
       {/* 테마: 라이트·다크를 오가며 비교 (설정의 테마와 같은 값) */}
@@ -168,7 +167,7 @@ export const DesignLabView: React.FC<{
         <div className="px-4 py-3 flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-              {settings.customGray ? '직접 고친 색 적용 중' : `테마 색 '${theme.name}' 그대로`}
+              {settings.customGray ? '직접 고친 색 적용 중' : '기본 회색 그대로'}
             </div>
             <div className="flex mt-2 rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-700">
               {SHADES.map(s => (
@@ -178,7 +177,7 @@ export const DesignLabView: React.FC<{
           </div>
           {settings.customGray && (
             <button onClick={clearGray} className="shrink-0 px-3 py-2 rounded-xl text-xs font-bold bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200">
-              테마 색으로
+              기본 회색으로
             </button>
           )}
         </div>

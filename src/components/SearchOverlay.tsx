@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, ExternalLink, Search, X } from 'lucide-react';
 import { AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice } from '../types';
-import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import { sourceName as boardName } from '../data/schoolSources';
 import { stripLectureProgress } from '../services/lmsScraper';
 import { matchesQuery } from './LmsView';
 import { mergeSchoolNotices } from './NewsViews';
@@ -34,7 +34,6 @@ export const SearchOverlay: React.FC<{
 
   const groups = useMemo(() => {
     if (!q) return [];
-    const boardName = (id: string) => HOMEPAGE_BOARDS.find(b => b.id === id)?.name || '학교';
     const LIMIT = 20;
     return [
       {
@@ -65,7 +64,7 @@ export const SearchOverlay: React.FC<{
           .slice(0, LIMIT + 1)
           .map(n => ({
             key: `${n.boardId}_${n.artclNo}`,
-            sub: `${boardName(n.boardId)} · ${n.dateStr}`,
+            sub: [boardName(n.boardId), n.dateStr || n.seenDate].filter(Boolean).join(' · '),
             title: n.title,
             external: true,
             onClick: () => onOpenSchoolNotice(n),
@@ -87,10 +86,10 @@ export const SearchOverlay: React.FC<{
 
   if (!open) return null;
   return (
-    <div className="absolute inset-0 z-30 flex flex-col bg-zinc-50 dark:bg-zinc-950">
-      <div className="flex items-center gap-2 px-4 min-h-[60px] py-2 bg-white dark:bg-zinc-900 border-b border-zinc-200/80 dark:border-zinc-800">
+    <div className="absolute inset-0 z-30 flex flex-col bg-surface">
+      <div className="flex items-center gap-2 px-4 min-h-[56px] py-2 bg-surface-container border-b border-outline-variant">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             autoFocus
             type="text"
@@ -99,41 +98,41 @@ export const SearchOverlay: React.FC<{
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="과제·강의·공지·일정 제목이나 과목명"
-            className="w-full bg-zinc-100 dark:bg-zinc-800 rounded-xl pl-9 pr-9 py-2.5 text-xs text-zinc-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-hs-400"
+            className="w-full bg-surface-container-high rounded-xl pl-9 pr-9 py-2.5 text-xs text-on-surface focus:outline-none focus:ring-1 focus:ring-hs-400"
           />
           {query && (
-            <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400" aria-label="검색어 지우기">
+            <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-on-surface-muted" aria-label="검색어 지우기">
               <X className="w-4 h-4" />
             </button>
           )}
         </div>
-        <button onClick={onClose} className="px-1 py-2 text-xs font-bold text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+        <button onClick={onClose} className="px-1 py-2 text-xs font-bold text-on-surface-variant whitespace-nowrap">
           닫기
         </button>
       </div>
       <div className="flex-1 overflow-y-auto no-scrollbar p-4 space-y-4">
         {!q ? (
-          <p className="text-xs text-center text-zinc-500 pt-6">과제·퀴즈, 온라인 강의, 과목 공지, 학교 공지, 일정에서 찾아요.</p>
+          <p className="text-xs text-center text-on-surface-muted pt-6">과제·퀴즈, 온라인 강의, 과목 공지, 학교 공지, 일정에서 찾아요.</p>
         ) : groups.length === 0 ? (
-          <p className="text-xs text-center text-zinc-500 pt-6">검색 결과가 없어요.</p>
+          <p className="text-xs text-center text-on-surface-muted pt-6">검색 결과가 없어요.</p>
         ) : (
           groups.map(g => (
             <div key={g.title} className="space-y-1.5">
-              <div className="px-1 text-xs font-black text-zinc-600 dark:text-zinc-300">
+              <div className="px-1 text-xs font-bold text-on-surface-variant">
                 {g.title} {g.rows.length}
                 {g.more ? '+ (검색어를 더 자세히 적어 보세요)' : ''}
               </div>
-              <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-hidden">
+              <div className="bg-surface-container rounded-2xl border border-outline-variant divide-y divide-outline-variant overflow-hidden">
                 {g.rows.map(r => (
                   <button key={r.key} onClick={r.onClick} className="w-full px-4 py-3 text-left flex items-center gap-2 active:bg-zinc-50 dark:active:bg-zinc-800/60">
                     <div className="flex-1 min-w-0">
-                      <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 truncate">{r.sub}</div>
-                      <div className="text-sm font-bold text-zinc-900 dark:text-white leading-snug break-keep">{r.title}</div>
+                      <div className="text-label-s font-semibold text-on-surface-muted truncate">{r.sub}</div>
+                      <div className="text-sm font-bold text-on-surface leading-snug break-keep">{r.title}</div>
                     </div>
                     {'external' in r && r.external ? (
-                      <ExternalLink className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
+                      <ExternalLink className="w-3.5 h-3.5 text-on-surface-muted flex-shrink-0" />
                     ) : (
-                      <ChevronRight className="w-4 h-4 text-zinc-400 flex-shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-on-surface-muted flex-shrink-0" />
                     )}
                   </button>
                 ))}

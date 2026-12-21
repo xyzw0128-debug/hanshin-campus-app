@@ -1,0 +1,85 @@
+# 한신대 종합 앱 DB 재설계 — 세션 인수인계 (`HANDOFF.md`)
+
+> **새 세션 시작 시**: 이 파일 먼저 확인 → 필요한 문서만 트리 목차([`docs/db-redesign.md`](docs/db-redesign.md))에서 골라 열람.
+>
+> **갱신 규칙**: 작업 단위 종료 시 **1·4·5·6절**을 갱신한다. 위임 워커(Opus/Carbon)는 별도 지시 없으면 직접 수정하지 않고 지휘자(Neon)가 리뷰 후 일괄 갱신. 이력 표는 **최근 5건만 유지**하고 과거 이력은 [`docs/db-redesign/history.md`](docs/db-redesign/history.md)로 옮긴다. 학번·비밀번호·쿠키·API 키·키스토어 기록 금지.
+
+---
+
+## 1. 현재 위치
+
+- **브랜치**: `main` (원격 `origin`: `https://github.com/xyzw0128-debug/hanshin-campus-app.git`, `legacy/v1-lms`·`v1.4.0` 태그 동결, `feature/db-redesign` 병합 완료)
+- **최근 커밋**: `feature/db-redesign` → `main` 병합 (DB 재설계 0~8단계 + `lmsTest36` API 36 에뮬레이터 검증 완료)
+- **워킹트리 상태**: 깨끗함 (**DB 재설계 0~8단계 구현·교차 리뷰·검증·`main` 병합 전부 완료**).
+- **다음 할 일**: 한신대 앱(`v2.0.0`) 앱 구성(화면·동선·디자인) 계획 수립 및 구현 → 실계정 `v1.4.0 → v2.0.0` 덮어쓰기 검증 → `v2.0.0` 릴리스 APK 배포.
+
+---
+
+## 2. 역할 분담 · 문서 트리
+
+- **역할 분담 (상시 규칙: [`.agents/rules/agent-workflow.md`](.agents/rules/agent-workflow.md), `작성자 ≠ 리뷰어` Cross-family 원칙)**:
+  - **소형 작업**(1~3파일, 단순 수정): Neon 단독 구현 + 검증
+  - **중형 작업**(5~10파일, 스키마 변경 없음 — 예: 7단계): Neon 구현 → Opus (`claudeAgent`) 독립 교차 리뷰 → Neon 반영·검증
+  - **대형 · 고위험 작업**(이관·삭제·대규모 전환 — 예: 8단계): Neon 설계·명세 → Opus 구현 → Neon 1차 리뷰 → Carbon (`antigravity`) 독립 교차 리뷰
+- **커밋 · 푸시**: 사용자 확인 후 대상 파일 경로 명시 스테이징(`git add -- <paths>`).
+- **문서 트리** (내용 손실 없이 선택 열람):
+  - [`docs/README.md`](docs/README.md) — 현행 한신대 종합 앱(`v2.0+`) 문서 vs 구 `v1.x` 아카이브(`docs/legacy-v1-lms/`) 전체 지도
+  - [`docs/db-redesign.md`](docs/db-redesign.md) — DB 재설계 경량 목차(절 번호 → 파일 매핑)
+  - [`docs/db-redesign/architecture.md`](docs/db-redesign/architecture.md) — 1절 아키텍처·규칙 / [`roadmap.md`](docs/db-redesign/roadmap.md) — 2절 로드맵
+  - `docs/db-redesign/phases/` — `00-01` ~ `08-cleanup-v2.md` 단계별 원문 상세 / [`history.md`](docs/db-redesign/history.md) — 과거 전체 이력
+
+---
+
+## 3. 확정 결정
+
+| # | 결정 | 핵심 내용 |
+| --- | --- | --- |
+| D1 | `minSdkVersion` | `22 → 26` (Android 8.0+, 0단계 반영) |
+| D2 | 계정 격리 | 계정별 SQLite `hs_app_<tag>.db`(정규화 아이디 SHA-256 앞 8자리, `meta.account_hash` 64자리 확인, `_2`..`_16`) + 게스트 `hs_app_guest.db`. 명시적 로그아웃 시 계정 파일 삭제·게스트 유지 |
+| D3 | 비-K2Web 7개 출처 | **`도서관(서울)`(`lib/academic`)만 제외**, 나머지 6개(`lib/notice`, `sw/notice`, `sw/program`, `job/board`, `job/posting`, `him`)는 7단계에서 백그라운드 확인 유지 |
+| D4 | v1→v2 저장소 구분 (A안) | 단일 저장소 유지: `v1.x` = LMS 전용(`legacy/v1-lms`·`v1.4.0` 태그 동결) / **`v2.0.0+` = `한신대 앱`**(GitHub `xyzw0128-debug/hanshin-campus-app`). `applicationId`(`kr.ac.hs.lmsnotifier`)·Java 패키지·`hs-lms.keystore`·알림 채널 ID 고정. 8단계에서 버전 `2.0.0`(`versionCode 12`)·표시명·문구·`updateCheck.ts` 일괄 반영 |
+| 불변 | AI·서버·백업·스키마 | Gemini AI 완전 제외(기기 안 규칙 요약만) · 서버 DB 미도입 · `allowBackup="false"` + `dataExtractionRules` 전체 제외 · `001_init.sql` 동결(변경은 `002_*.sql`부터, `v_agenda` 참조 열 변경 시 DROP→변경→CREATE) · 6단계 추천안 A(`SchoolNoticeChecker` 전환은 7단계) |
+
+---
+
+## 4. 단계별 로드맵 (0~8)
+
+상태: `[x]` 완료·커밋 / `[-]` 구현·리뷰·검증 완료(커밋 대기) / `[ ]` 예정
+
+| 단계 | 상태 | 내용 | 커밋 | 요약 · 남은 주의점 |
+| --- | --- | --- | --- | --- |
+| **0** 안전망 | `[x]` | 설계 문서, minSdk 26, 백업 차단, Gemini 제거, fixture, SQL/import 검사기 | `3387aa7` | `tests/fixtures/`, `check_sql_dialect.mjs`, `check_import_boundaries.mjs` |
+| **1** LocalDb | `[x]` | `LocalDbPlugin`/`LocalDbHelper`/`LocalDbSql`, `001_init.sql`(20테이블+`v_agenda`), TS/Node/웹 드라이버 | `66e3553` | API 34 `45ms`·API 36 `11ms` (기준 150ms 통과) |
+| **2** LMS 캐시 | `[x]` | `CacheTx`, `rc_course`·`rc_todo`·`rc_course_notice(_body)`·`rc_material` 그림자 쓰기 | `4f7e78d`, `af3ed44` | `test_remote_cache` 15건, Neon+Opus 리뷰 완료 |
+| **3** 사용자 상태 | `[x]` | `us_read`·`us_read_from`·`us_alert_override`·`us_course_link`, 1회 멱등 import | `a27426a` | `test_user_state` 16건, Neon+Carbon 리뷰 완료 |
+| **4** 일정 물질화 | `[x]` | `rc_event` 물질화 + `v_agenda`, `useLive`(64 LRU) 오늘·일정 화면 DB 전환 | `6239898` | `test_events_agenda` 9건 + `test_use_live` 10건 |
+| **5** 학교·학사 | `[x]` | `rc_school_notice`·`lg_school_baseline`(앱 열)·`rc_academic`·`rc_profile`, 게스트→계정 import | `8247e09` | `test_school_academic` 10건, 1~4단계 재검증 H1·Neon 리뷰 반영 |
+| **6** 공용 장부 | `[x]` | `lg_seen`·`lg_sent_reminder`·`lg_notification_log`·`lg_school_baseline`(워커 헬퍼, A안), Java 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드 | `f97b7a7` | Opus 구현 + Neon 1차 + Carbon 독립 교차 리뷰(C0·H3·M4·L4·N2) 전부 반영·검증 완료(`test_ledger` 27건, JUnit 30/30, `build`·`cap sync` 통과) |
+| **7** 백그라운드 학교 | `[x]` | D3 적용(`lib/academic` 제외, 비-K2Web 6개 유지), `SchoolNoticeChecker` → `lg_school_baseline` + `lg_notification_log` 이전 | `8a26dda` | Neon 구현 + Opus 독립 교차 리뷰(C0·H0·M1·L5·N4) 반영 완료(M1 재시딩·L1 `appSeen` 폴백·L3 선점 예외 발송·L4/L5 레거시 가드·N1·N4). `test_school_background` 6건, JUnit 40/40 통과 |
+| **8** 정리 · v2.0.0 | `[x]` | `hs_lms_state` 제거(1회 이관 뒤 삭제), DB 정본 로드(`appStateDb`), 워커 `rc_todo` 정규 열 복원, `minSdk 26`·레거시·CSP 정리, **v2.0.0 `한신대 앱` 전환**(D4) | `dae7618` | Opus 구현 + Neon 1차 + Carbon 독립 교차 리뷰(C0·H1·M3·L2·N2) 반영·검증 완료(`test_state_migration` 17건, JUnit 40/40, `build` `501.79 kB`·`cap sync` 통과). PC 실측: 이관 `54.6ms`, 시작 로드 `2.9ms`(열린 연결 `0.9ms`), DB `400 KB` |
+
+---
+
+## 5. 핵심 DB 제약 · 검증 · 미검증 잔여 항목
+
+- **SQLite 3.8.x 강제**: `ON CONFLICT DO UPDATE`, `INSERT OR REPLACE`/`REPLACE INTO`, `RETURNING`, `STRICT`, `GENERATED`, `json_*`/`->`/`->>`, 윈도 함수, `FILTER`, `IIF`, `format`, `RENAME/DROP COLUMN` 금지. Upsert는 한 `batch` 안 `INSERT OR IGNORE` + `UPDATE`. (`check_sql_dialect.mjs`로 TS/SQL/Java 전수 검사)
+- **경계·네이티브 규칙**: `src/sync/**`·`src/sources/**` → `userState`/`userStateStore`·`.batch(`·`us_*` DML 금지(`check_import_boundaries.mjs`) · Java DB는 반드시 싱글턴 `LocalDbHelper.get(ctx)`(`exists`/`queryIfExists`/`batchIfExists`) 경유 · 계정 해시는 `userId.trim().toLowerCase()` SHA-256 64자리(`DebugLog.sessionTag` 금지) · `us_read` 판정은 `COALESCE(is_read, 0) = 1` · 앱 프로세스 실행 중 `HttpURLConnection` `Cookie` 헤더 직접 주입 금지.
+- **실행 환경 및 오프라인 검증**:
+  - Windows(현재): Node `v26.14.0`, Temurin JDK `17.0.21.1`, Android SDK `C:/Users/xyzw0/AppData/Local/Android/Sdk` → PowerShell에서 `npm.cmd run build`, `npm.cmd test`, `android\gradlew.bat :app:testDebugUnitTest --rerun`.
+  - Linux: Node `v26.8.1`, OpenJDK 17, AVD `lmsTest`(API 34)·`lmsTest36`(API 36).
+  - 계측 테스트는 클래스 지정 필수: `-Pandroid.testInstrumentationRunnerArguments.class=kr.ac.hs.lmsnotifier.LocalDbInstrumentedTest`.
+- **미검증 잔여 항목 (에뮬레이터/기기)**:
+  - API 26(Android 8.0) 실기기/에뮬레이터 (`lmsTest36` API 36에서는 `LocalDbInstrumentedTest` 13/13 · `bmgr backupnow` 백업 차단 · 게스트 `hs_lms_state` 자동 이관·삭제 · 첫 부팅 `68ms` 확인 완료)
+  - 로그인 실계정 실흐름: `v1.4.0` 릴리스 APK 위에 `v2.0.0` 릴리스 APK 덮어쓰기 업데이트 설치 → 읽음·알림 이력 유지·중복 알림 0건, 앱 종료→워커→앱 중복 알림 0건, 알람 발화·재부팅 재예약·위젯, 로그아웃 뒤 파일/알람 0건
+
+---
+
+## 6. 최근 업데이트 이력 (최근 5건 · 전체: [`history.md`](docs/db-redesign/history.md))
+
+| 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
+| --- | --- | --- | --- | --- |
+| 2026-12-20 | **Windows 세팅 후속 수정 3건**: hook 경로/`..`/node 폴백·차단, `test_hsctis_nexacro` `fileURLToPath`/UTF-8/CRLF, `npm audit fix` 5건 해결 | `1b19df7` | hook 24/24 · `tsc` · `test`(11스크립트) · `build` · `cap sync` · `testDebugUnitTest`(18/18) · `audit --omit=dev`(0건) | D4 반영 및 6단계 |
+| 2026-12-20 | **D4 확정**: 단일 저장소 `v1.x`(LMS) → `v2.0.0+`(종합 앱) A안 문서 반영 | `d38db19` | 문서 변경만 | 6단계 구현 착수 |
+| 2026-12-20 | **6단계 완료 + Carbon 교차 리뷰 보완 + 문서 트리 재편**: 공용 장부(`lg_*`), 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드, Carbon 리뷰(C0·H3·M4·L4·N2) 전부 수정, `docs/db-redesign/` 트리 분리(정보 손실 0%) | `f97b7a7` | `tsc` · `npm test`(12스크립트, `test_ledger` 27건) · `npm run build`(`dist/` 격리 확인) · `cap sync android` · `testDebugUnitTest --rerun`(30/30) 전수 통과 | **7단계(백그라운드 학교 새 글) 계획 수립** |
+| 2026-12-21 | **7단계 완료 + Opus 교차 리뷰 보완 + 저장소·v1.4.0 정리**: D3(`lib/academic` 제외), `SchoolNoticeChecker` DB 이전, Opus 리뷰 반영, 실험 파일·스킬·원격 브랜치 17개 정리, `v1.4.0` APK/Release·`legacy/v1-lms` 동결·`hanshin-campus-app` 리네임 | `8a26dda`, `4ef275a`, `87cc57f` | `build`(`487.15 kB`) · `test`(13스크립트) · `cap sync` · `testDebugUnitTest`(40/40) · `v1.4.0` APK(`1.58 MB`) 빌드·릴리스 완료 | **8단계(정리 · `v2.0.0` 전환) 착수** |
+| 2026-12-21 | **8단계 완료 + 교차 리뷰 + `lmsTest36`(API 36) 에뮬레이터 검증 + `main` 병합**: `hs_lms_state` 제거·1회 이관(`appStateDb`), 워커 `rc_todo` 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0`(`한신대 앱`) 전환, Carbon 리뷰 반영, 분업 규칙 고정, 에뮬레이터 실측 및 `main` 병합 완료 | `dae7618`, `9c276d3` | `build`(`501.79 kB`) · `test`(14스크립트, `test_state_migration` 17건) · JUnit(40/40) · **에뮬레이터(API 36) `LocalDbInstrumentedTest` 13/13 · `bmgr` 백업 차단 · `hs_lms_state` 자동 이관·삭제(`68ms`) 통과** | **앱 구성(화면·디자인) 계획 수립 → 실계정 덮어쓰기 확인 → `v2.0.0` APK 배포** |

@@ -7,8 +7,8 @@ android {
         applicationId "kr.ac.hs.lmsnotifier"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 11
-        versionName "1.4.0"
+        versionCode 12
+        versionName "2.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -30,6 +30,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
+        // 시험판: 원래 앱 옆에 따로 설치되는 확인용 빌드 (scripts/build-trial.sh). 서명은 디버그 키, 배포에 쓰지 말 것
+        trial {
+            initWith release
+            applicationIdSuffix ".trial"
+            versionNameSuffix "-trial"
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
     }
 }
 
@@ -47,6 +55,8 @@ dependencies {
     implementation "androidx.work:work-runtime:2.9.0"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    // android.jar의 org.json은 단위 테스트에서 동작하지 않는 껍데기라 실제 구현을 넣음 (FixtureParityTest의 expected.json 읽기)
+    testImplementation "org.json:json:20231013"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
@@ -68,4 +78,46 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// 공용 fixture(저장소 루트 tests/fixtures/)를 단위 테스트 입력으로 등록: 바뀌면 FixtureParityTest를 다시 실행
+tasks.withType(Test).configureEach {
+    inputs.dir("${rootDir}/../tests/fixtures").withPropertyName('sharedFixtures').withPathSensitivity(PathSensitivity.RELATIVE)
+    // LocalDbUtilsTest가 원본 마이그레이션 폴더 이름 규칙도 확인
+    inputs.dir("${rootDir}/../src/db/migrations").withPropertyName('dbMigrations').withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// LocalDb 마이그레이션(docs/db-redesign.md 1.2): 원본은 저장소 루트 src/db/migrations/*.sql 하나뿐.
+// 빌드할 때 생성 assets 폴더의 db/migrations/ 로 복사해 넣는다 → LocalDbHelper가 AssetManager.list("db/migrations")로 읽음.
+// 사본을 git에 두지 않는다. AGP 변형 API로 등록해 mergeAssets·lint 등이 이 작업에 의존하게 한다.
+abstract class CopyDbMigrationsTask extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getSqlFiles()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @Inject
+    abstract FileSystemOperations getFs()
+
+    @TaskAction
+    void copyMigrations() {
+        if (sqlFiles.files.isEmpty()) throw new GradleException("src/db/migrations/*.sql 이 없습니다")
+        def target = outputDir.get().dir('db/migrations')
+        fs.sync {
+            from sqlFiles
+            into target
+        }
+    }
+}
+
+def copyDbMigrations = tasks.register('copyDbMigrations', CopyDbMigrationsTask) {
+    sqlFiles.from(fileTree("${rootDir}/../src/db/migrations") { include '*.sql' })
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyDbMigrations, { it.outputDir })
+    }
 }

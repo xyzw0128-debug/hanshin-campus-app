@@ -16,18 +16,18 @@ import { ScheduleItem, formatRange } from './NewsViews';
 export type RuleTopicId = (typeof RULE_TOPICS)[number]['id'];
 
 const Card: React.FC<{ title?: string; children: React.ReactNode }> = ({ title, children }) => (
-  <div className="p-4 bg-white dark:bg-zinc-900 border border-zinc-200/90 dark:border-zinc-800 rounded-2xl shadow-sm space-y-2">
-    {title && <h3 className="text-xs font-black text-zinc-900 dark:text-white">{title}</h3>}
+  <div className="p-4 bg-surface-container border border-outline-variant rounded-2xl space-y-2">
+    {title && <h3 className="text-xs font-bold text-on-surface">{title}</h3>}
     {children}
   </div>
 );
 
 const Row: React.FC<{ label: React.ReactNode; value: React.ReactNode; tone?: 'danger' | 'ok' }> = ({ label, value, tone }) => (
   <div className="flex items-start justify-between gap-3 text-xs">
-    <span className="text-zinc-500 dark:text-zinc-400">{label}</span>
+    <span className="text-on-surface-muted">{label}</span>
     <span
       className={`font-bold text-right ${
-        tone === 'danger' ? 'text-red-600 dark:text-red-400' : tone === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-800 dark:text-zinc-100'
+        tone === 'danger' ? 'text-urgent' : tone === 'ok' ? 'text-done' : 'text-on-surface'
       }`}
     >
       {value}
@@ -36,7 +36,7 @@ const Row: React.FC<{ label: React.ReactNode; value: React.ReactNode; tone?: 'da
 );
 
 const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">{children}</p>
+  <p className="text-label-s text-on-surface-muted leading-relaxed">{children}</p>
 );
 
 const won = (n: number) => `${(Number(n) || 0).toLocaleString('ko-KR')}원`;
@@ -47,11 +47,11 @@ const HSCTIS_URL = 'https://hsctis.hs.ac.kr/';
 export const HiddenCard: React.FC<{ onReveal: () => void }> = ({ onReveal }) => (
   <button
     onClick={onReveal}
-    className="w-full p-8 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-sm text-center space-y-1"
+    className="w-full p-8 bg-surface-container border border-outline-variant rounded-2xl text-center space-y-1"
   >
-    <EyeOff className="w-6 h-6 mx-auto text-zinc-400" />
-    <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">학사 정보가 가려져 있습니다</p>
-    <p className="text-xs text-zinc-500 dark:text-zinc-400">눌러서 보기 · 학사 탭을 떠나면 다시 가려요 · 설정에서 끌 수 있습니다</p>
+    <EyeOff className="w-6 h-6 mx-auto text-on-surface-muted" />
+    <p className="text-sm font-bold text-on-surface">학사 정보가 가려져 있습니다</p>
+    <p className="text-xs text-on-surface-muted">눌러서 보기 · 학사 탭을 떠나면 다시 가려요 · 설정에서 끌 수 있습니다</p>
   </button>
 );
 
@@ -68,9 +68,9 @@ const PeriodCard: React.FC<{ title: string; items: ScheduleItem[]; onOpen: (i: S
     ) : (
       items.map(i => (
         <button key={i.id} onClick={() => onOpen(i)} className="w-full flex items-center gap-2 py-1 text-left text-xs">
-          <span className="flex-1 font-bold text-zinc-800 dark:text-zinc-100 break-keep">{i.title}</span>
-          <span className="text-zinc-500 whitespace-nowrap">{formatRange(i)}</span>
-          <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+          <span className="flex-1 font-bold text-on-surface break-keep">{i.title}</span>
+          <span className="text-on-surface-muted whitespace-nowrap">{formatRange(i)}</span>
+          <ChevronRight className="w-3.5 h-3.5 text-on-surface-muted" />
         </button>
       ))
     )}
@@ -81,7 +81,7 @@ const RuleLink: React.FC<{ topic: RuleTopicId; onOpenRule: (t: RuleTopicId) => v
   const t = RULE_TOPICS.find(r => r.id === topic);
   if (!t) return null;
   return (
-    <button onClick={() => onOpenRule(topic)} className="w-full flex items-center justify-between px-1 py-1 text-xs font-bold text-hs-700 dark:text-hs-300">
+    <button onClick={() => onOpenRule(topic)} className="w-full flex items-center justify-between px-1 py-1 text-xs font-bold text-primary">
       <span>규정 보기: {t.title}</span>
       <ChevronRight className="w-4 h-4" />
     </button>
@@ -196,7 +196,7 @@ export const MultiMajorScreen: React.FC<ScreenProps> = ({ data, schedule, onOpen
         <RuleLink topic="multi-major" onOpenRule={onOpenRule} />
         <button
           onClick={() => openExternal(HSCTIS_URL)}
-          className="w-full flex items-center justify-between px-1 py-1 text-xs font-bold text-hs-700 dark:text-hs-300"
+          className="w-full flex items-center justify-between px-1 py-1 text-xs font-bold text-primary"
         >
           <span>종합정보에서 신청</span>
           <ExternalLink className="w-3.5 h-3.5" />
@@ -349,21 +349,21 @@ export const RulesScreen: React.FC<{ focus?: RuleTopicId | null }> = ({ focus })
         <div
           key={t.id}
           ref={el => (refs.current[t.id] = el)}
-          className={`p-4 bg-white dark:bg-zinc-900 border rounded-2xl shadow-sm space-y-2 scroll-mt-2 ${
-            focus === t.id ? 'border-hs-400 dark:border-hs-600' : 'border-zinc-200/90 dark:border-zinc-800'
+          className={`p-4 bg-surface-container border rounded-2xl space-y-2 scroll-mt-2 ${
+            focus === t.id ? 'border-hs-400 dark:border-hs-600' : 'border-outline-variant'
           }`}
         >
-          <h3 className="text-xs font-black text-zinc-900 dark:text-white">{t.title}</h3>
+          <h3 className="text-xs font-bold text-on-surface">{t.title}</h3>
           <ul className="list-disc pl-4 space-y-1">
             {t.points.map((p, i) => (
-              <li key={i} className="text-xs text-zinc-700 dark:text-zinc-200 leading-relaxed">
+              <li key={i} className="text-xs text-on-surface-variant leading-relaxed">
                 {p}
               </li>
             ))}
           </ul>
-          <div className="flex items-center justify-between text-[11px] text-zinc-500">
+          <div className="flex items-center justify-between text-label-s text-on-surface-muted">
             <span>{t.regulation}</span>
-            <button onClick={() => openExternal(t.url)} className="flex items-center gap-1 font-bold text-hs-700 dark:text-hs-300">
+            <button onClick={() => openExternal(t.url)} className="flex items-center gap-1 font-bold text-primary">
               전문 <ExternalLink className="w-3 h-3" />
             </button>
           </div>

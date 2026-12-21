@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/home/lael/Programs/lms-notifier-app/.codex/hooks/protect-files.sh'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/home/lael/Programs/lms-notifier-app/.codex/hooks/typecheck.sh'",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

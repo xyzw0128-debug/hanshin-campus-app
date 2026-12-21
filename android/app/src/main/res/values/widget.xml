@@ -1,24 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 홈 화면 위젯. widget_subj_*는 앱 시간표의 과목 색(src/index.css "clear")과 같은 값 -->
 <resources>
-    <!-- 홈 화면 위젯 "다가오는 마감" (앱 Tailwind 팔레트 zinc/hs 기준) -->
-    <color name="widget_bg">#FFFFFF</color>
-    <color name="widget_text">#181220</color>
-    <color name="widget_subtext">#7A6C8C</color>
-    <color name="widget_accent">#5C088C</color>
-    <color name="widget_badge_bg">#EBD9F6</color>
-    <color name="widget_badge_text">#5C088C</color>
-    <color name="widget_badge_urgent_bg">#FEE2E2</color>
-    <color name="widget_badge_urgent_text">#DC2626</color>
+    <color name="widget_bg">#F7F4FA</color>
+    <color name="widget_text">#1C1920</color>
+    <color name="widget_subtext">#5F5868</color>
+    <color name="widget_urgent">#B3261E</color>
+    <color name="widget_subj_0">#FF9D8C</color>
+    <color name="widget_subj_1">#FFC55C</color>
+    <color name="widget_subj_2">#CBD24E</color>
+    <color name="widget_subj_3">#77D18C</color>
+    <color name="widget_subj_4">#B7A0F7</color>
+    <color name="widget_subj_5">#78C1F5</color>
+    <color name="widget_subj_6">#FFA765</color>
+    <color name="widget_subj_7">#EE97D4</color>
+    <color name="widget_subj_8">#C9CED5</color>
     <string name="widget_deadlines_label">다가오는 마감</string>
     <string name="widget_deadlines_empty">다가오는 마감이 없어요</string>
-    <string name="widget_deadlines_description">가장 가까운 과제·퀴즈·온라인 강의 마감 3건</string>
-    <string name="widget_deadlines_signed_out">앱에서 로그인하면 마감이 보여요</string>
-    <!-- 위젯 고르는 화면의 미리보기(widget_deadlines_preview) 예시 -->
-    <string name="widget_preview_meta">외 2건 · 14:30 확인</string>
-    <string name="widget_preview_badge_0">오늘 23:59</string>
-    <string name="widget_preview_title_0">3주차 과제 보고서 · 자료구조</string>
-    <string name="widget_preview_badge_1">D-1</string>
-    <string name="widget_preview_title_1">[강의] 6주차 온라인 강의 · 운영체제</string>
-    <string name="widget_preview_badge_2">D-4</string>
-    <string name="widget_preview_title_2">중간 퀴즈 · 데이터베이스</string>
+    <string name="widget_deadlines_description">가장 가까운 할 일·일정 마감 3개</string>
+    <string name="widget_deadlines_signed_out">로그인하면 다가오는 마감이 보여요</string>
+    <string name="widget_preview_meta">외 2건, 14:30 확인</string>
+    <string name="widget_preview_title_0">3주차 과제 보고서</string>
+    <string name="widget_preview_sub_0">자료구조 과제</string>
+    <string name="widget_preview_time_0">오늘 23:59</string>
+    <string name="widget_preview_title_1">6주차 온라인 강의</string>
+    <string name="widget_preview_sub_1">운영체제 강의</string>
+    <string name="widget_preview_time_1">내일 23:59</string>
+    <string name="widget_preview_title_2">중간 퀴즈</string>
+    <string name="widget_preview_sub_2">데이터베이스 퀴즈</string>
+    <string name="widget_preview_time_2">목 18:00</string>
 </resources>

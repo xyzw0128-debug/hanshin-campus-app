@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <!-- [시험판] 기존 앱과 구분되는 이름 -->
+    <string name="app_name">한신대 앱 시험판</string>
+    <string name="title_activity_main">한신대 앱 시험판</string>
+</resources>

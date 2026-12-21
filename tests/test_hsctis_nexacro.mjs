@@ -6,6 +6,7 @@ import {
   parseDatasets,
 } from '../src/services/nexacroClient.js';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 
 // HAR 캡처 폴더 (토큰·개인정보가 있어 저장소에 넣지 않음). 폴더를 옮겨도 찾도록 후보를 차례로 확인 (HS_HAR_DIR로 지정 가능)
 const HAR_DIRS = [
@@ -29,6 +30,8 @@ import {
   mergeDayTimetable,
   SUBJECT_PALETTE,
 } from '../src/components/AcademicView.js';
+// window를 흉내 내기 전에 불러와 둠 (브라우저면 뒤로가기 이벤트를 등록하는 모듈)
+import '../src/services/backNav.ts';
 import {
   LmsScraperService,
   isEmergencyNotice,
@@ -2198,12 +2201,11 @@ console.log('\nTest 35: Debug log redaction...');
 }
 
 // -------------------------------------------------------------
-// Test 36: 자료실(tab4) 수집 + 홈 카드 설정 정리
+// Test 36: 자료실(tab4) 수집
 // -------------------------------------------------------------
-console.log('\nTest 36: Materials (tab4) parsing & home card normalization...');
+console.log('\nTest 36: Materials (tab4) parsing...');
 {
   const { LmsScraperService } = await import('../src/services/lmsScraper.js');
-  const { normalizeHomeCards, DEFAULT_HOME_CARDS } = await import('../src/utils/homeCards.ts');
 
   const harPath = harFile('lms.hs.ac.kr_Archive [26-10-02 18-36-01].har');
   if (fs.existsSync(harPath)) {
@@ -2215,26 +2217,7 @@ console.log('\nTest 36: Materials (tab4) parsing & home card normalization...');
     assert.ok(todo.materials.every(m => m.id.includes('_material_')));
   }
 
-  // 기본 순서 (docs/ia-redesign.md 3.1): 오늘 수업 → 요약 → 마감 임박 → 안 읽은 공지 → 학교 일정 → 퀵허브
-  assert.deepStrictEqual(
-    DEFAULT_HOME_CARDS.filter(c => c.enabled).map(c => c.id),
-    ['todayClasses', 'summaryChips', 'deadlines', 'recentNotices', 'upcomingSchedule', 'quickHub']
-  );
-  // 저장된 순서 유지, 알 수 없는 카드 제거, 빠진 카드는 꺼진 채로 뒤에 추가
-  const normalized = normalizeHomeCards([
-    { id: 'deadlines', enabled: true },
-    { id: 'unknownCard', enabled: true },
-    { id: 'todayClasses', enabled: false },
-  ]);
-  assert.strictEqual(normalized[0].id, 'deadlines');
-  assert.strictEqual(normalized[1].id, 'todayClasses');
-  assert.strictEqual(normalized[1].enabled, false);
-  assert.ok(!normalized.some(c => c.id === 'unknownCard'));
-  assert.strictEqual(normalized.length, DEFAULT_HOME_CARDS.length);
-  assert.ok(normalized.slice(2).every(c => c.enabled === false));
-  assert.strictEqual(normalizeHomeCards(undefined).length, DEFAULT_HOME_CARDS.length);
-
-  console.log('  -> Test 36 Materials & home cards PASSED');
+  console.log('  -> Test 36 Materials PASSED');
 }
 
 // -------------------------------------------------------------
@@ -2340,15 +2323,16 @@ public class Main { public static void main(String[] a) throws Exception {
   Path[] files = Files.list(Paths.get(a[0])).filter(p -> p.toString().endsWith(".html")).sorted().toArray(Path[]::new);
   for (Path p : files) for (kr.ac.hs.lmsnotifier.TodoListParser.TodoItem it :
       kr.ac.hs.lmsnotifier.TodoListParser.parse(new String(Files.readAllBytes(p), "UTF-8"), 0L))
-    System.out.println(p.getFileName() + "\\t" + it.id + "\\t" + kr.ac.hs.lmsnotifier.TodoListParser.parseDeadlineMs(it.dateStr));
+    System.out.write((p.getFileName() + "\\t" + it.id + "\\t" + kr.ac.hs.lmsnotifier.TodoListParser.parseDeadlineMs(it.dateStr) + "\\n").getBytes("UTF-8"));
+  System.out.flush();
 }}`
     );
-    const parserSrc = new URL('../android/app/src/main/java/kr/ac/hs/lmsnotifier/TodoListParser.java', import.meta.url).pathname;
+    const parserSrc = fileURLToPath(new URL('../android/app/src/main/java/kr/ac/hs/lmsnotifier/TodoListParser.java', import.meta.url));
     execFileSync('javac', ['-encoding', 'UTF-8', '-d', tmp, parserSrc, path.join(tmp, 'Main.java')]);
     // 줄마다 "파일\t항목 ID\t마감(ms, 없으면 Long.MAX_VALUE)"
     const javaRows = execFileSync('java', ['-cp', tmp, 'Main', tmp], { encoding: 'utf8' })
       .trim()
-      .split('\n')
+      .split(/\r?\n/)
       .filter(Boolean)
       .map(line => line.split('\t'));
     const javaIds = new Set(javaRows.map(([file, id]) => `${file}\t${id}`));
@@ -2372,7 +2356,7 @@ public class Main { public static void main(String[] a) throws Exception {
     for (const id of expectedSyntheticIds) {
       assert.ok(javaIds.has(`00.html\t${id}`), `Java가 DOM 기준 ID를 내야 함: ${id}`);
     }
-    // 마감 시각도 같아야 함: 다르면 워커가 앱이 넘긴 마감을 "마감 변경"으로 보고 매번 고침 (DeadlineReminders.merge)
+    // 마감 시각도 같아야 함: 다르면 워커가 rc_todo.due_at을 매번 바꿔 같은 마감 알림이 두 번 감 (reminder_key에 마감이 들어감)
     const deadlineKey = v => (v === null || v === undefined || v === Infinity || v === '9223372036854775807' ? 'none' : String(v));
     const deadlineDiffs = [...tsDeadlines]
       .filter(([key, ms]) => deadlineKey(ms) !== deadlineKey(javaDeadlines.get(key)))
@@ -2457,7 +2441,8 @@ console.log('\nTest 40: Seen-key cap & credentials error detection...');
 }
 
 // -------------------------------------------------------------
-// Test 41: 배포 앱 전용 정리 (Gemini·디스코드 끔, PC 보호·자동 로그인 고정) + 문제 신고용 로그 기본 꺼짐
+// Test 41: 배포 앱 전용 정리 (디스코드 끔, PC 보호·자동 로그인 고정) + 문제 신고용 로그 기본 꺼짐
+//   + 예전 기기에 남은 Gemini 설정(geminiApiKey·useGeminiSummary·sec_gemini_api_key)은 무시하고 지움
 // -------------------------------------------------------------
 console.log('\nTest 41: Release build policy & report log...');
 {
@@ -2467,17 +2452,33 @@ console.log('\nTest 41: Release build policy & report log...');
 
   assert.strictEqual(isReleaseBuild(), true);
   const cfg = applyReleasePolicy({
-    userId: 'u', userPw: 'p', geminiApiKey: 'KEY', useGeminiSummary: true, discordWebhookUrl: 'https://discord.com/api/webhooks/x',
+    userId: 'u', userPw: 'p', discordWebhookUrl: 'https://discord.com/api/webhooks/x',
     protectPcSession: false, autoLogin: false, rememberId: false, syncIntervalMinutes: 30,
   });
-  assert.strictEqual(cfg.geminiApiKey, '', 'Gemini 키 무시');
-  assert.strictEqual(cfg.useGeminiSummary, false);
   assert.strictEqual(cfg.discordWebhookUrl, '', '디스코드 전송 안 함');
   assert.strictEqual(cfg.protectPcSession, true, 'PC 로그인 보호 항상 켬');
   assert.strictEqual(cfg.autoLogin, true);
   assert.strictEqual(cfg.rememberId, true);
   assert.strictEqual(cfg.userId, 'u');
   assert.strictEqual(cfg.syncIntervalMinutes, 30, '나머지 설정은 그대로');
+
+  // Gemini 제거 하위 호환: 예전 설정 JSON·보안 저장소 키가 남아 있어도 오류 없이 무시하고 정리
+  {
+    const { Preferences } = await import('@capacitor/preferences');
+    const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
+    const { loadConfig, DEFAULT_CONFIG } = await import('../src/services/storage.ts');
+    assert.ok(!('geminiApiKey' in DEFAULT_CONFIG) && !('useGeminiSummary' in DEFAULT_CONFIG), '기본 설정에 Gemini 필드 없음');
+    await SecureStorage.set('sec_gemini_api_key', 'OLD-KEY');
+    await Preferences.set({ key: 'hs_lms_config', value: JSON.stringify({ userId: 'legacy', geminiApiKey: 'OLD-PLAIN', useGeminiSummary: true, syncIntervalMinutes: 60 }) });
+    const legacy = await loadConfig();
+    assert.strictEqual(legacy.userId, 'legacy');
+    assert.strictEqual(legacy.syncIntervalMinutes, 60, '나머지 설정은 그대로');
+    assert.ok(!('geminiApiKey' in legacy) && !('useGeminiSummary' in legacy), '불러온 설정에 Gemini 필드가 남지 않음');
+    const resaved = JSON.parse((await Preferences.get({ key: 'hs_lms_config' })).value);
+    assert.ok(!('geminiApiKey' in resaved) && !('useGeminiSummary' in resaved), '저장된 설정 JSON에서도 지움');
+    assert.strictEqual(await SecureStorage.get('sec_gemini_api_key'), null, '예전 Gemini 키를 보안 저장소에서 지움');
+    await Preferences.remove({ key: 'hs_lms_config' });
+  }
 
   // 문제 신고용 로그: 기본 꺼짐 → 켜면 기록, 끄면 다시 기록 안 함
   assert.strictEqual(dbg.isDebugLogEnabled(), false, '배포 앱은 기본으로 로그를 남기지 않음');
@@ -2555,8 +2556,10 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   // 탭 안에서 위로: 과목 상세를 닫은 뒤 뒤로가기가 그 상세를 다시 열지 않음
   const { upNavHistory, parentView, restoreView } = await import('../src/utils/navHistory.ts');
   const tt = v('classes', 'all', 'grades', 'timetable');
-  assert.deepStrictEqual(parentView(detail), courses);
-  assert.strictEqual(parentView(courses), null, '과목 목록은 수업 탭의 루트');
+  assert.deepStrictEqual(parentView(detail), tt, '과목 상세의 위는 시간표');
+  assert.strictEqual(parentView(tt), null, '시간표는 수업 탭의 루트');
+  assert.strictEqual(parentView(v('academics', 'all', 'schedule')), null, '학사 일정은 루트');
+  assert.strictEqual(parentView(v('academics', 'all', 'hub')), null, '내 학사도 루트');
   assert.deepStrictEqual(upNavHistory([v('home'), tt, courses], detail, courses), [v('home'), tt], '기록 끝의 과목 목록을 꺼냄');
   assert.deepStrictEqual(upNavHistory([v('home')], detail, courses), [v('home')], '홈을 거쳐 왔으면 기록 그대로');
   // 뒤로가기는 돌아갈 탭의 화면만 되돌리고 다른 탭이 기억하는 과목 상세는 유지
@@ -2570,18 +2573,18 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.deepStrictEqual(rt('todo:assignments'), { view: { tab: 'todo', todoSub: 'assignments' } }, 'itemId 없으면 목록만');
   assert.deepStrictEqual(rt('lms:notices', 'n1'), { view: { tab: 'news', newsSub: 'notices' }, item: 'notice' });
   assert.deepStrictEqual(rt('news:notices', 'n1'), rt('lms:notices', 'n1'));
-  assert.deepStrictEqual(rt('academics:schedule', 'hp_schedule_9'), { view: { tab: 'news', newsSub: 'schedule' }, item: 'schedule' }, '옛 학사일정 알림 → 소식 > 일정');
-  assert.deepStrictEqual(rt('news:schedule'), { view: { tab: 'news', newsSub: 'schedule' } });
+  assert.deepStrictEqual(rt('academics:schedule', 'hp_schedule_9'), { view: { tab: 'academics', academic: 'schedule' }, item: 'schedule' }, '학사일정 알림 → 학사 > 일정');
+  assert.deepStrictEqual(rt('news:schedule', 'hp_schedule_9'), rt('academics:schedule', 'hp_schedule_9'), '예약돼 있는 마감 알림의 옛 이름');
   assert.deepStrictEqual(rt('academics:record'), { view: { tab: 'academics', academic: 'record' } });
-  assert.deepStrictEqual(rt('academics:nope'), { view: { tab: 'academics', academic: 'hub' } }, '모르는 학사 화면은 허브');
-  assert.deepStrictEqual(rt('academics'), { view: { tab: 'academics', academic: 'hub' } }, '하위 없으면 학사 허브');
+  assert.deepStrictEqual(rt('academics:nope'), { view: { tab: 'academics', academic: 'schedule' } }, '모르는 학사 화면은 일정');
+  assert.deepStrictEqual(rt('academics'), { view: { tab: 'academics', academic: 'schedule' } }, '하위 없으면 일정');
   assert.deepStrictEqual(rt('news:school', 'hp_274_1'), { view: { tab: 'news', newsSub: 'school' }, item: 'school' });
   assert.deepStrictEqual(rt('home', 'hp_274_1'), rt('news:school', 'hp_274_1'), '옛 홈페이지 새 글 알림(home + hp_*)');
   assert.deepStrictEqual(rt('classes:timetable'), { view: { tab: 'classes', classesSub: 'timetable', courseId: null } });
   assert.deepStrictEqual(rt('academics:graduation'), { view: { tab: 'academics', academic: 'graduation' } });
   assert.strictEqual(rt('lms:materials'), null, '자료실은 없앰');
   assert.deepStrictEqual(rt('todo'), { view: { tab: 'todo', todoSub: 'all' } }, '하위 없이 할 일 → 전체');
-  assert.deepStrictEqual(rt('news'), { view: { tab: 'news', newsSub: 'notices' } });
+  assert.deepStrictEqual(rt('news'), { view: { tab: 'news', newsSub: 'all' } });
   assert.strictEqual(rt(''), null);
 
   // 뒤로가기: 가장 나중에 연 창 → 먼저 연 창 → 이전 화면(root) → 없으면 false(종료 안내)
@@ -2608,13 +2611,18 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   assert.strictEqual(backNav.canGoBack(), false, '홈에서는 네이티브가 두 번 눌러 종료');
 
   // LMS 검색: 띄어 쓴 낱말이 모두 제목·과목명에 있으면 일치 (대소문자·띄어쓰기 무시)
-  const { matchesQuery, sortTodoRows } = await import('../src/components/LmsView.tsx');
-  // 할 일 정렬: 진행 중 마감 빠른 순 → 지난 항목 최근 순, 마감 없는 항목은 각 묶음 맨 아래
-  const row = (id, active, ms) => ({ id, active, ms });
-  assert.deepStrictEqual(
-    sortTodoRows([row('p1', false, 10), row('n1', true, Infinity), row('a2', true, 20), row('pn', false, Infinity), row('a1', true, 5), row('n2', true, NaN), row('p2', false, 30)]).map(r => r.id),
-    ['a1', 'a2', 'n1', 'n2', 'p2', 'p1', 'pn']
-  );
+  const { matchesQuery } = await import('../src/components/LmsView.tsx');
+  // 할 일 묶음: 오늘 / 7일 안 / 그 뒤·마감 없음 / 마감 지난 일(최근 순) / 끝낸 일
+  {
+    const { buildJobs, groupJobs } = await import('../src/components/TodoAgenda.tsx');
+    const at = (d, h = 23) => new Date(2026, 11, 11 + d, h, 0).toISOString();
+    const a = (id, d, isSubmitted = false) => ({ id, type: 'assignment', courseId: 'C', courseNm: '과목', title: id, deadlineStr: '', deadlineDate: d === null ? null : at(d), isSubmitted });
+    const now = new Date(2026, 11, 11, 9).getTime();
+    const g = groupJobs(buildJobs([a('week', 6), a('past2', -5), a('later', 7), a('none', null), a('today', 0), a('tomorrow', 1), a('past1', -1), a('done', -2, true)], [], now), now);
+    assert.deepStrictEqual(Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map(j => j.id)])), {
+      today: ['today'], week: ['tomorrow', 'week'], later: ['later', 'none'], overdue: ['past1', 'past2'], done: ['done'],
+    });
+  }
   const it = { title: 'Python 프로그래밍 과제 2', courseNm: '컴퓨터 개론' };
   assert.ok(matchesQuery(it, 'python 과제'));
   assert.ok(matchesQuery(it, '컴퓨터개론'), '과목명 띄어쓰기 무시');
@@ -3530,20 +3538,10 @@ console.log('\nTest 53: School schedule alerts by category...');
 }
 
 // -------------------------------------------------------------
-// Test 54: 홈 카드 — 졸업 학점 카드 정리, 다가오는 학교 일정 (화면 개편 7단계)
+// Test 54: 오늘 화면의 다가오는 학교 일정 (화면 개편 7단계)
 // -------------------------------------------------------------
-console.log('\nTest 54: Home cards...');
+console.log('\nTest 54: Upcoming schedule...');
 {
-  const hc = await import('../src/utils/homeCards.ts');
-  const saved = [{ id: 'deadlines', enabled: true }, { id: 'graduation', enabled: true }, { id: 'todayClasses', enabled: false }];
-  assert.strictEqual(hc.hadGraduationCard(saved), true);
-  assert.strictEqual(hc.hadGraduationCard([{ id: 'graduation', enabled: false }]), false, '꺼 둔 사용자는 안내 안 함');
-  const norm = hc.normalizeHomeCards(saved);
-  assert.ok(!norm.some(c => c.id === 'graduation'), '졸업 카드는 지움');
-  assert.deepStrictEqual(norm.slice(0, 2).map(c => c.id), ['deadlines', 'todayClasses'], '기존 순서 유지');
-  assert.strictEqual(norm.find(c => c.id === 'upcomingSchedule').enabled, false, '기존 사용자에게 새 카드는 꺼진 채 추가');
-  assert.strictEqual(hc.normalizeHomeCards(null).find(c => c.id === 'upcomingSchedule').enabled, true, '새 사용자는 켜짐');
-
   const sch = await import('../src/utils/schedule.ts');
   const now = new Date(2026, 10, 28, 12).getTime();
   const it = (id, s, e, long = false) => ({ id, title: id, startDate: s, endDate: e, source: 'homepage', deadlineMs: new Date(e + 'T18:00:00').getTime(), long });
@@ -3556,15 +3554,86 @@ console.log('\nTest 54: Home cards...');
     it('past', '2026-11-20', '2026-11-27'),
   ];
   assert.deepStrictEqual(sch.upcomingForHome(items, now).map(i => i.id), ['ending', 'soon']);
-  console.log('  -> Test 54 Home cards PASSED');
+  console.log('  -> Test 54 Upcoming schedule PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 56: 먼저 볼 것 판정, 학교 공지 읽음, 시간표–LMS 과목 연결, 다음 수업, 달력 줄
+// -------------------------------------------------------------
+console.log('\nTest 56: New screens rules...');
+{
+  const { noticeReason, needsConfirm } = await import('../src/utils/noticeReason.ts');
+  const why = (title, courseId = 'C1') => noticeReason({ title, courseId });
+  assert.strictEqual(why('12월 14일 휴강 안내'), '휴강·수업 변경');
+  assert.strictEqual(why('이번 주 ZOOM 수업으로 진행합니다'), '휴강·수업 변경');
+  assert.strictEqual(why('과제 3 제출기한 연장'), '마감 변경');
+  assert.strictEqual(why('기말고사 범위'), '시험');
+  assert.strictEqual(why('강의실 변경 공지'), '장소·시간 변경');
+  assert.strictEqual(why('[긴급] 확인 바랍니다'), '긴급');
+  assert.strictEqual(why('중요한 자료 올립니다'), null);
+  assert.strictEqual(why('과제 2 제출 안내'), null);
+  assert.strictEqual(why('온라인 강의 시스템 휴강 안내', 'PORTAL_LMS'), null, 'LMS 전체 공지는 해당 없음');
+  const nowMs = new Date(2026, 11, 11, 9).getTime();
+  const n = { id: 'n1', courseId: 'C1', title: '휴강 안내', dateStr: '2026.12.10' };
+  assert.strictEqual(needsConfirm(n, new Set(), nowMs), true);
+  assert.strictEqual(needsConfirm(n, new Set(['n1']), nowMs), false, '확인하면 빠짐');
+  assert.strictEqual(needsConfirm({ ...n, dateStr: '2026.10.01' }, new Set(), nowMs), false, '오래된 공지는 올리지 않음');
+
+  const sr = await import('../src/utils/schoolRead.ts');
+  const from = sr.initialSchoolReadFrom(nowMs);
+  assert.strictEqual(from, '20261208');
+  const sn = (artclNo, dateStr) => ({ boardId: '274', artclNo, title: 't', dateStr });
+  const st = { schoolReadFrom: from, schoolReads: { '274_3': true, '274_1': false } };
+  assert.strictEqual(sr.isSchoolRead(sn('0', '2026.12.07'), st), true, '기준일 전 글은 읽음');
+  assert.strictEqual(sr.isSchoolRead(sn('1', '2026.12.07'), st), false, '직접 안 읽음으로 돌린 글');
+  assert.strictEqual(sr.isSchoolRead(sn('2', '2026.12.10'), st), false);
+  assert.strictEqual(sr.isSchoolRead(sn('3', '2026.12.10'), st), true);
+  assert.deepStrictEqual(sr.pruneSchoolReads(st.schoolReads, [sn('3', '')]), { '274_3': true });
+
+  const { matchCourse } = await import('../src/utils/courseMatch.ts');
+  const c = (course_id, course_nm, prof_nm = '') => ({ course_id, course_nm, prof_nm, class_no: '1' });
+  const cs = [c('1', '운영체제', '김'), c('2', '데이터베이스 (01분반)', '이'), c('3', '영어회화', '박'), c('4', '영어회화', '최'), c('5', '컴퓨터구조및설계', '정')];
+  const m = (subjectNm, profNm = '') => matchCourse({ subjectNm, profNm }, cs)?.course_id ?? null;
+  assert.strictEqual(m('운영 체제'), '1');
+  assert.strictEqual(m('데이터베이스'), '2');
+  assert.strictEqual(m('영어회화', '최'), '4', '같은 이름이면 교수로');
+  assert.strictEqual(m('영어회화'), null, '어느 분반인지 모르면 잇지 않음');
+  assert.strictEqual(m('컴퓨터구조'), '5');
+  assert.strictEqual(m('채플'), null);
+
+  const { subjectColors } = await import('../src/utils/subjectTheme.ts');
+  const col = subjectColors(cs, ['운영체제', '데이터베이스', '컴퓨터구조', '자료구조', '채플'].map(subjectNm => ({ subjectNm, profNm: '' })));
+  assert.strictEqual(new Set(col.bySubject.values()).size, 5, '과목 색이 겹치지 않음');
+  assert.strictEqual(col.bySubject.get('채플'), 8);
+  assert.strictEqual(col.byCourse.get('1'), col.bySubject.get('운영체제'), '이어진 LMS 과목은 같은 색');
+  assert.strictEqual(new Set(col.byCourse.values()).size, 5);
+
+  const { nextClass } = await import('../src/components/TimetableBoard.tsx');
+  const slot = (dayOfWeek, startMinutes, endMinutes, subjectNm) => ({ id: subjectNm, dayOfWeek, startMinutes, endMinutes, subjectNm, profNm: '', classroom: '', timeStr: '', period: 1, startTime: '', endTime: '' });
+  const tt = [slot(5, 600, 675, '금요일'), slot(1, 540, 615, '월요일')];
+  const nx = (h, mi) => { const r = nextClass(tt, new Date(2026, 11, 11, h, mi)); return [r.item.subjectNm, r.inDays, r.ongoing]; };
+  assert.deepStrictEqual(nx(9, 0), ['금요일', 0, false]);
+  assert.deepStrictEqual(nx(10, 30), ['금요일', 0, true]);
+  assert.deepStrictEqual(nx(12, 0), ['월요일', 3, false]);
+  assert.strictEqual(nextClass([], new Date()), null);
+
+  const { assignLanes } = await import('../src/components/ScheduleCalendar.tsx');
+  assert.deepStrictEqual(assignLanes([{ from: 1, to: 5 }, { from: 2, to: 3 }, { from: 4, to: 6 }, { from: 6, to: 7 }]).map(r => r.lane), [0, 1, 1, 0]);
+
+  const { buildNewsRows } = await import('../src/components/NewsInbox.tsx');
+  const state = { notices: [n, { ...n, id: 'n2', title: '자료', courseNm: '과목' }], homepage: { notices: { 274: [sn('2', '2026.12.10')] } }, ...st };
+  assert.deepStrictEqual(buildNewsRows(state, new Set(['n2']), 'all', nowMs).map(r => [r.key, r.read, r.pinned]), [['n1', false, true], ['n2', true, false], ['school_274_2', false, false]]);
+  assert.strictEqual(buildNewsRows(state, new Set(), 'school', nowMs).length, 1);
+  assert.strictEqual(buildNewsRows(state, new Set(), 'notices', nowMs).length, 2);
+  console.log('  -> Test 56 New screens rules PASSED');
 }
 
 // ============================================================================
-// Test 55: 디자인 토큰 — 색 역할 짝 명도 대비 (테마 색 5개 × 라이트·다크), 마감 단계 판정
+// Test 55: 디자인 토큰 — 색 역할 짝 명도 대비 (라이트·다크), 마감 단계 판정
 // ============================================================================
 console.log('\nTest 55: Design token contrast & urgency...');
 {
-  const { THEME_COLORS, SHADES } = await import('../src/utils/themeColor.ts');
+  const { DEFAULT_GRAY, SHADES } = await import('../src/utils/themeColor.ts');
   const css = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const block = sel => {
     const m = css.match(new RegExp(`(^|\\n)${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`));
@@ -3593,28 +3662,25 @@ console.log('\nTest 55: Design token contrast & urgency...');
     ['on-done', 'done', 4.5], ['done', 'done-container', 4.5], ['done', 'surface-container', 4.5],
   ];
   const failures = [];
-  for (const theme of THEME_COLORS) {
-    const zinc = Object.fromEntries(SHADES.map(sh => [`zinc-${sh}`, hexRgb(theme.colors[sh])]));
-    for (const [mode, vars] of [['light', rootVars], ['dark', { ...rootVars, ...darkVars }]]) {
-      const resolve = name => {
-        const v = vars[name];
-        assert.ok(v, `${mode}: --${name} 정의 없음`);
-        const ref = v.match(/^var\(--(zinc-\d+)\)$/);
-        if (ref) return zinc[ref[1]];
-        const nums = v.replace(/\/\*.*?\*\//g, '').trim().split(/\s+/).map(Number);
-        assert.ok(nums.length === 3 && nums.every(n => n >= 0 && n <= 255), `${mode}: --${name} 값 '${v}'`);
-        return nums;
-      };
-      for (const [fg, bg, min] of PAIRS) {
-        const r = ratio(resolve(fg), resolve(bg));
-        if (r < min) failures.push(`${theme.id}/${mode}: ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`);
-      }
+  const zinc = Object.fromEntries(SHADES.map(sh => [`zinc-${sh}`, hexRgb(DEFAULT_GRAY[sh])]));
+  for (const [mode, vars] of [['light', rootVars], ['dark', { ...rootVars, ...darkVars }]]) {
+    const resolve = name => {
+      const v = vars[name];
+      assert.ok(v, `${mode}: --${name} 정의 없음`);
+      const ref = v.match(/^var\(--(zinc-\d+)\)$/);
+      if (ref) return zinc[ref[1]];
+      const nums = v.replace(/\/\*.*?\*\//g, '').trim().split(/\s+/).map(Number);
+      assert.ok(nums.length === 3 && nums.every(n => n >= 0 && n <= 255), `${mode}: --${name} 값 '${v}'`);
+      return nums;
+    };
+    for (const [fg, bg, min] of PAIRS) {
+      const r = ratio(resolve(fg), resolve(bg));
+      if (r < min) failures.push(`${mode}: ${fg} on ${bg} = ${r.toFixed(2)} (< ${min})`);
     }
   }
   assert.deepStrictEqual(failures, [], '대비 부족:\n' + failures.join('\n'));
-  // 기본 :root 회색은 기본 테마 색과 같아야 함 (첫 화면 깜빡임 방지)
-  const def = THEME_COLORS.find(t => t.id === 'soft-violet');
-  for (const sh of SHADES) assert.strictEqual(rootVars[`zinc-${sh}`], hexRgb(def.colors[sh]).join(' '), `--zinc-${sh}`);
+  // 기본 :root 회색은 DEFAULT_GRAY 와 같아야 함 (첫 화면 깜빡임 방지)
+  for (const sh of SHADES) assert.strictEqual(rootVars[`zinc-${sh}`], hexRgb(DEFAULT_GRAY[sh]).join(' '), `--zinc-${sh}`);
 
   const { urgencyOf } = await import('../src/utils/urgency.ts');
   const now = new Date(2026, 10, 29, 9).getTime();
@@ -3629,8 +3695,744 @@ console.log('\nTest 55: Design token contrast & urgency...');
   console.log('  -> Test 55 Design tokens PASSED');
 }
 
+// -------------------------------------------------------------
+// Test 57: 학교 새 글 출처 — K2Web 카드형·언론 보도, 도서관, SW사업단, 일자리센터, 학보 RSS, 학과 자동 추적
+// (HTML 모양은 2026-12-12 실제 사이트에서 확인한 것, 사람 이름만 바꿈)
+// -------------------------------------------------------------
+console.log('\nTest 57: School sources...');
+{
+  const hp = await import('../src/services/homepageScraper.ts');
+  const ss = await import('../src/services/schoolSources.ts');
+  const { SCHOOL_SOURCES, sourceById, deptSourcesFor, BASE_SOURCES } = await import('../src/data/schoolSources.ts');
+
+  // 출처 id는 겹치지 않고, 처음부터 있던 5개는 번호 그대로
+  assert.strictEqual(new Set(SCHOOL_SOURCES.map(s => s.id)).size, SCHOOL_SOURCES.length);
+  assert.deepStrictEqual(BASE_SOURCES.map(s => s.id), ['24', '273', '274', '275', '276']);
+  assert.deepStrictEqual(hp.HOMEPAGE_BOARDS[2], { id: '274', name: '학사', menuId: '4956' });
+  for (const s of SCHOOL_SOURCES.filter(s => s.kind === 'k2')) assert.ok(s.site && s.bbs && s.menuId, `${s.id} K2Web 정보`);
+
+  // 카드형 게시판 (학과): 날짜 없음, 제목은 말머리 포함
+  const cardHtml = `<ul class="_wizOdr artclList artclHorNum1">
+    <li class=""> <a href="/bbs/aisw/3140/338632/artclView.do" onclick="jf_viewArtcl('aisw', '3140', '338632')" class="artclLinkView">
+      <div class="thumbnail"> </div> <div class="artclInfo"> <div class="artclTitle"> <strong>졸업요건(학적) 설명회 (11/24~25, 점심 제공)</strong> </div>
+      <dl> <dt>작성자</dt> <dd> 김조교 </dd> </dl> <dl> <dt>조회수</dt> <dd> 115 </dd> </dl> </div>
+      <div class="artclContent"> 본문 미리보기 <ul><li>목록</li></ul> </div> </a> </li>
+    <li class=""> <a href="/bbs/sis/3060/318632/artclView.do" onclick="jf_viewArtcl('sis', '3060', '318632')" class="artclLinkView">
+      <div class="artclInfo"> <div class="artclTitle"> [자전학생회] <strong>2026 봄 사진 콘테스트</strong> </div> </div> </a> </li></ul>`;
+  const card = hp.parseBoardList(cardHtml, 'aisw/3140');
+  assert.strictEqual(card.length, 2, '본문 안의 <li>는 글이 아님');
+  assert.deepStrictEqual([card[0].artclNo, card[0].title, card[0].author, card[0].dateStr, card[0].pinned], ['338632', '졸업요건(학적) 설명회 (11/24~25, 점심 제공)', '김조교', '', false]);
+  assert.strictEqual(card[1].title, '[자전학생회] 2026 봄 사진 콘테스트');
+  // 휴대폰 화면 주소: 그 사이트의 메뉴 화면 (2026-12-12 이 주소로 글이 열리는 것 확인)
+  assert.strictEqual(card[0].url, 'https://www.hs.ac.kr/aisw/16921/subview.do?enc=' + encodeURIComponent(btoa('fnct1|@@|' + encodeURIComponent('/bbs/aisw/3140/338632/artclView.do?'))));
+
+  // 표형 다른 사이트 (생활관) + 언론 보도(href '#', 넷째 인자가 바깥 기사)
+  const tr = (site, bbs, no, title, extra = '') => `<tr> <td class="_artclTdNum">1</td> <td class="_artclTdTitle"> <a href="${extra ? '#' : `/bbs/${site}/${bbs}/${no}/artclView.do`}" onclick="jf_viewArtcl('${site}', '${bbs}', '${no}'${extra ? `, '${extra}'` : ''})" class="artclLinkView"> <strong>${title}</strong> </a> </td>
+    <td class="_artclTdWriter"> 담당자 </td> <td class="_artclTdRdate">2026.12.04</td> </tr>`;
+  const dorm = hp.parseBoardList(`<table><tbody>${tr('domitory', '1371', '338785', '[공지] 동계방학 단기입사 환불')}</tbody></table>`, 'domitory/1371');
+  assert.deepStrictEqual([dorm[0].artclNo, dorm[0].dateStr], ['338785', '2026.12.04']);
+  assert.ok(dorm[0].url.startsWith('https://www.hs.ac.kr/domitory/8191/subview.do?enc='));
+  const press = hp.parseBoardList(`<table><tbody>${tr('kor', '278', '338859', '[뉴스1] 피해자 구제 논의', 'https://www.news1.kr/local/6382311')}</tbody></table>`, '278');
+  assert.deepStrictEqual([press[0].artclNo, press[0].extUrl, press[0].url], ['338859', 'https://www.news1.kr/local/6382311', 'https://www.news1.kr/local/6382311']);
+  // 모르는 다른 사이트 게시판은 서버가 알맞은 화면으로 보내도록
+  assert.strictEqual(hp.noticeViewUrl({ boardId: 'foo/12', artclNo: '9' }), 'https://www.hs.ac.kr/bbs/foo/12/9/artclView.do?layout=unknown');
+
+  // 도서관
+  const lib = ss.parseHslibList(`<table><tbody>
+    <tr onclick="go_view('4976','default_notice_view');"> <th>157</th> <td class="text-left"> <a href="#link"> <span class="socialHSLIB">공지</span>2027년&nbsp;2월&nbsp;학위논문&nbsp;제출&nbsp;안내<span class="icon_list_new">N</span> </a>
+      <ul class="mobile_board_info visible-xs-block visible-sm-block"> <li>2026-12-10</li> </ul> </td> <td class="hidden-xs hidden-sm">2026-12-10</td> <td class="hidden-xs hidden-sm">27</td> </tr>
+    <tr onclick="go_view('4700','default_academicnotice_view');"> <th><img alt="공지"></th> <td class="text-left"> <a href="#link">이용 안내</a> </td> <td class="hidden-xs hidden-sm">2026-03-02</td> </tr>
+  </tbody></table>`, 'lib/notice');
+  assert.deepStrictEqual(lib.map(n => [n.artclNo, n.title, n.dateStr, n.pinned]), [['4976', '2027년 2월 학위논문 제출 안내', '2026.12.10', false], ['4700', '이용 안내', '2026.03.02', true]]);
+  assert.strictEqual(lib[0].url, 'https://hslib.hs.ac.kr/sb/default_notice_view.mir?sb_no=4976');
+  assert.strictEqual(lib[1].url, 'https://hslib.hs.ac.kr/sb/default_academicnotice_view.mir?sb_no=4700');
+  assert.strictEqual(hp.noticeViewUrl(lib[0]), lib[0].url, 'K2Web이 아니면 목록에서 만든 주소 그대로');
+  // 실제 응답은 class='socialHSLIB'(작은따옴표), 제목에 &apos;
+  const lib2 = ss.parseHslibList(`<tr onclick="go_view('4975','default_notice_view');"> <th>1</th> <td class="text-left"> <a href="#link" > <span class='socialHSLIB'>공지</span>&apos;서가&apos; 근로&#8231;장학생 </a> </td> </tr>`, 'lib/notice');
+  assert.strictEqual(lib2[0].title, "'서가' 근로‧장학생");
+  assert.strictEqual(hp.parseBoardList(`<table><tbody>${tr('kor', '278', '1', '경기언론인클럽, &apos;경기도형&apos;', 'https://x.kr/1')}</tbody></table>`, '278')[0].title, "경기언론인클럽, '경기도형'");
+
+  // SW사업단 공지 (고정 글 bo_notice)
+  const swRow = (no, title, pinned) => `<tr class="${pinned ? 'bo_notice' : ''}"> <td class="td_num2"> ${pinned ? '<strong class="notice_icon"><span>공지</span></strong>' : '283'} </td> <td class="td_subject"> <div class="bo_tit"> <a href="https://swuniv.hs.ac.kr/07_01/${no}"> <span class="ti">${title}</span> </a> </div> </td> <td class="td_name sv_use"><span class="sv_member">SW중심대학사업단</span></td> <td class="td_num">60</td> <td class="td_datetime">2026-12-10</td> </tr>`;
+  const sw = ss.parseSwNoticeList(`<table><tbody>${swRow('329', '[공지] 장학금 신청 안내', true)}${swRow('326', '[홍보] 해커톤 &amp; 캠프', false)}</tbody></table>`, 'sw/notice');
+  assert.deepStrictEqual(sw.map(n => [n.artclNo, n.title, n.pinned, n.dateStr]), [['329', '[공지] 장학금 신청 안내', true, '2026.12.10'], ['326', '[홍보] 해커톤 & 캠프', false, '2026.12.10']]);
+  assert.strictEqual(sw[0].url, 'https://swuniv.hs.ac.kr/07_01/329');
+
+  // SW사업단 프로그램 (카드 안의 <li>에 모집기간)
+  const prog = ss.parseSwProgramList(`<ul><li><a href="?wr_id=1667&amp;cate=7&amp;page="> <div class="imgW"> <span class="tag register">접수중</span> <img src="x.png" alt=""> </div>
+    <div class="txtW"> <p class="tag"></p> <p class="ti">「2026-2학기 SW포인트 장학금 신청」</p> <ul class="infoW"> <li class="register"> <p class="ti">모집기간</p> <p class="date">2026-12-01 09:00 ~ <br>2026-12-15 23:50</p> </li> </ul> </div> </a> </li></ul>`, 'sw/program');
+  assert.deepStrictEqual(prog, [{ boardId: 'sw/program', artclNo: '1667', title: '「2026-2학기 SW포인트 장학금 신청」', author: '접수중', dateStr: '2026.12.01', pinned: false,
+    url: 'https://swuniv.hs.ac.kr/06/01.php?wr_id=1667', period: '2026-12-01 09:00 ~ 2026-12-15 23:50' }]);
+
+  // 일자리센터 (JSON, 문자열로 와도)
+  const jb = ss.parseJobBoard(JSON.stringify({ code: 1, body: { total_count: 1, list: [{ id: '5647', board_id: '1000', title: '[홍보] 아카데미 모집 ', registered_date: '2026-12-07 10:50:08' }] } }), 'job/board');
+  assert.deepStrictEqual([jb[0].artclNo, jb[0].title, jb[0].dateStr, jb[0].url], ['5647', '[홍보] 아카데미 모집', '2026.12.07', 'https://job.hs.ac.kr/?m1=board&m2=board_detail&menu_id=1029&board_content_id=5647&board_id=1000']);
+  const jp = ss.parseJobPosting({ body: { list: [
+    { id: 1305, title: '인턴십 채용', company_name: '회사', posting_start_date: '2026-12-01 00:00:00', posting_end_date: '2026-12-20 23:59:59', registered_date: '2026-12-01 09:00:00' },
+    { id: 1306, title: '상시 채용', posting_start_date: '2026-12-02 00:00:00', posting_end_date: '9999-12-30 00:00:00' },
+  ] } }, 'job/posting');
+  assert.deepStrictEqual(jp.map(n => [n.artclNo, n.author, n.period, n.dateStr]), [['1305', '회사', '2026.12.01 ~ 2026.12.20', '2026.12.01'], ['1306', '', '2026.12.02 ~ 상시', '2026.12.02']]);
+  assert.strictEqual(jp[0].url, 'https://job.hs.ac.kr/?m1=recruitment&m2=recruitment_info&menu_id=1012&id=1305');
+  assert.deepStrictEqual(ss.parseJobBoard('오류', 'job/board'), []);
+
+  // 한신학보 RSS (http 링크 → https)
+  const rss = ss.parseRss(`<rss><channel><title>한신학보</title><item><title><![CDATA[[633호] "엄마의 정성" 테리로제]]></title><link>http://him.hs.ac.kr/news/articleView.html?idxno=1547</link>
+    <description>설명</description><author>기자</author><pubDate>2026-12-11 11:54:10</pubDate></item></channel></rss>`, 'him');
+  assert.deepStrictEqual([rss[0].artclNo, rss[0].title, rss[0].dateStr, rss[0].url], ['1547', '[633호] "엄마의 정성" 테리로제', '2026.12.11', 'https://him.hs.ac.kr/news/articleView.html?idxno=1547']);
+
+
+  // 리뷰 반영 (Gemini Neon): 카드형 본문 미리보기의 <table>, 바깥 주소의 &amp;, 태그가 아닌 <…>, 그누보드 변형, 이모지·16진수 엔티티
+  const cardWithTable = cardHtml.replace('본문 미리보기', '<table><tbody><tr><td>졸업 학점</td></tr></tbody></table>');
+  assert.strictEqual(hp.parseBoardList(cardWithTable, 'aisw/3140').length, 2, '미리보기 표 때문에 표형으로 잘못 보지 않음');
+  assert.strictEqual(hp.parseBoardList(`<table><tbody>${tr('kor', '278', '2', '기사', 'https://n.kr/v?idx=1&amp;sec=2')}</tbody></table>`, '278')[0].url, 'https://n.kr/v?idx=1&sec=2');
+  assert.strictEqual(ss.parseRss('<item><title><![CDATA[<기획> 학사 개편 &amp; 일정]]></title><link>http://him.hs.ac.kr/news/articleView.html?idxno=9</link></item>', 'him')[0].title, '<기획> 학사 개편 & 일정');
+  assert.deepStrictEqual(ss.parseJobPosting({ body: { list: [{ id: 1, title: '<추천채용> 인턴', company_name: '<주>한신' }] } }, 'job/posting').map(n => [n.title, n.author]), [['<추천채용> 인턴', '<주>한신']]);
+  assert.strictEqual(ss.parseJobBoard({ body: { list: [{ id: 5646, title: '고정', is_always_on_top: '1' }] } }, 'job/board')[0].pinned, true);
+  const swOdd = ss.parseSwNoticeList(`<table><tbody>
+    <tr class="even bo_notice"><td><a href="https://swuniv.hs.ac.kr/07_01/330?page=1"><span class="ti">새 고정 공지</span></a></td><td class="td_datetime">2026-12-12</td></tr>
+    <tr class="odd"><td><a href="/07_01/330"><span class="ti">새 고정 공지</span></a></td></tr></tbody></table>`, 'sw/notice');
+  assert.deepStrictEqual(swOdd.map(n => [n.artclNo, n.pinned]), [['330', true]], '여러 클래스·주소 뒤 파라미터·중복 행');
+  const progOdd = ss.parseSwProgramList(`<div class="banner"><a href="?wr_id=1667"><p class="ti">모집기간</p></a></div>
+    <ul><li><a class="card" href="?wr_id=1667&amp;cate=7" target="_self"><div class="txtW"><p class="ti">진짜 제목</p></div></a></li></ul>`, 'sw/program');
+  assert.deepStrictEqual(progOdd.map(n => n.title), ['진짜 제목'], '카드가 아닌 링크는 건너뛰고, 다른 속성이 붙은 <a>도 읽음');
+  assert.strictEqual(ss.parseRss('<item><title>&#128226; 장학 &#x27;안내&#x27;</title><link>https://him.hs.ac.kr/news/articleView.html?idxno=3</link></item>', 'him')[0].title, "📢 장학 '안내'");
+  assert.strictEqual(hp.noticeViewUrl({ boardId: 'lib/notice', artclNo: '4976' }), '', 'K2Web이 아닌데 주소가 없으면 없는 K2Web 주소를 만들지 않음');
+
+  // 새 글 판단은 출처 종류와 상관없이 같은 규칙
+  assert.deepStrictEqual(hp.findNewNotices(sw, 327).map(n => n.artclNo), ['329']);
+
+  // 학과 자동 추적: 학적의 학과·전공 이름으로
+  assert.deepStrictEqual(deptSourcesFor('AI·SW학').map(s => s.id), ['aisw/3140']);
+  assert.deepStrictEqual(deptSourcesFor('AI·SW계열', '인공지능').map(s => s.id), ['aisw/3140', 'aisw/3151']);
+  assert.deepStrictEqual(deptSourcesFor('경영학과').map(s => s.id), ['inno/1615']);
+  assert.deepStrictEqual(deptSourcesFor('국제관계학'), [], '없는 학과는 직접 고르기');
+  assert.deepStrictEqual(deptSourcesFor(undefined, ''), []);
+  assert.strictEqual(sourceById('lib/notice').kind, 'hslib');
+  console.log('  -> Test 57 School sources PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 58: 켠 출처 받기 — 기본 5개 + 켠 출처, 새로 켠 출처는 바로, 끈 출처 지우기,
+// 날짜 없는 카드형 글의 읽음 기준·처음 본 날, 학과 자동 켜기
+// -------------------------------------------------------------
+console.log('\nTest 58: Followed school sources...');
+{
+  const hp = await import('../src/services/homepageScraper.ts');
+  const sr = await import('../src/utils/schoolRead.ts');
+  const { followedSources, deptSourcesToEnable, sourceName } = await import('../src/data/schoolSources.ts');
+  const { HttpClient } = await import('../src/services/httpClient.js');
+
+  assert.deepStrictEqual(followedSources(undefined).map(s => s.id), ['24', '273', '274', '275', '276']);
+  assert.deepStrictEqual(followedSources(['274', 'aisw/3140', 'gone/1']).map(s => s.id), ['24', '273', '274', '275', '276', 'aisw/3140'], '모르는 id는 버림');
+  assert.strictEqual(sourceName('domitory/1371'), '생활관');
+  assert.strictEqual(sourceName('gone/1'), '학교');
+
+  // 학과 자동 켜기: 찾은 게시판만, 한 번 켠 것은 다시 켜지 않음, 전공이 늘면 그것만
+  assert.strictEqual(deptSourcesToEnable(undefined, '국제관계학'), null);
+  assert.deepStrictEqual(deptSourcesToEnable(undefined, 'AI·SW학'), { add: ['aisw/3140'], key: 'aisw/3140' });
+  assert.strictEqual(deptSourcesToEnable('aisw/3140', 'AI·SW학'), null, '학생이 끈 뒤에도 다시 켜지 않음');
+  assert.deepStrictEqual(deptSourcesToEnable('aisw/3140', 'AI·SW계열', '인공지능'), { add: ['aisw/3151'], key: 'aisw/3140,aisw/3151' });
+
+  const card = (nos) => `<ul class="_wizOdr artclList">${nos.map(no => `<li> <a href="/bbs/aisw/3140/${no}/artclView.do" onclick="jf_viewArtcl('aisw', '3140', '${no}')" class="artclLinkView">
+    <div class="artclInfo"> <div class="artclTitle"> <strong>글 ${no}</strong> </div> </div> </a> </li>`).join('')}</ul>`;
+  const table = (no) => `<table><tbody><tr> <td class="_artclTdNum">1</td> <td class="_artclTdTitle"> <a href="/bbs/kor/274/${no}/artclView.do" onclick="jf_viewArtcl('kor', '274', '${no}')"><strong>학사 ${no}</strong></a> </td>
+    <td class="_artclTdWriter"> 담당자 </td> <td class="_artclTdRdate">2026.12.10</td> </tr></tbody></table>`;
+  let aiswNos = ['500', '400'];
+  const calls = [];
+  const origGet = HttpClient.get;
+  HttpClient.get = async (opts) => {
+    const m = opts.url.match(/bbs\/(\w+)\/(\d+)\/artclList/);
+    if (!m) return { status: 200, data: '', headers: {}, url: opts.url }; // 학사일정
+    calls.push(`${m[1]}/${m[2]}`);
+    return { status: 200, data: m[1] === 'aisw' ? card(aiswNos) : table('100'), headers: {}, url: opts.url };
+  };
+  try {
+    const t0 = new Date(2026, 11, 12, 10, 0);
+    const base = (await hp.syncHomepage(undefined, t0)).data;
+    assert.strictEqual(calls.length, 5, '기본은 5개만');
+
+    // 1시간 뒤 학과 게시판을 켬: 기한 전이어도 그 출처만 받고, 공지 받은 시각은 그대로
+    calls.length = 0;
+    const src = followedSources(['aisw/3140']);
+    const r1 = await hp.syncHomepage(base, new Date(t0.getTime() + 3600_000), false, src);
+    assert.deepStrictEqual(calls, ['aisw/3140']);
+    assert.ok(r1.changed);
+    assert.strictEqual(r1.data.noticesFetchedAt, base.noticesFetchedAt);
+    assert.deepStrictEqual(r1.newNotices, [], '처음 받는 출처는 알리지 않음');
+    assert.strictEqual(r1.data.readBaseline['aisw/3140'], 500);
+    assert.strictEqual(r1.data.readBaseline['274'], undefined, '기본 5개는 예전처럼 날짜 기준');
+    assert.ok(r1.data.notices['aisw/3140'].every(n => !n.seenDate), '처음 받을 때 있던 글은 처음 본 날이 없음');
+
+    // 3시간 뒤: 새 카드형 글은 알리고 처음 본 날을 남김, 이전 글은 그대로
+    aiswNos = ['510', '500', '400'];
+    calls.length = 0;
+    const r2 = await hp.syncHomepage(r1.data, new Date(t0.getTime() + 3 * 3600_000), false, src);
+    assert.strictEqual(calls.length, 6);
+    assert.deepStrictEqual(r2.newNotices.map(n => n.artclNo), ['510']);
+    const [n510, n500] = r2.data.notices['aisw/3140'];
+    assert.deepStrictEqual([n510.seenDate, n500.seenDate], ['2026.12.12', undefined]);
+
+    // 읽음: 날짜 없는 글은 처음 받을 때의 번호까지 읽음, 그 뒤 글은 안 읽음
+    const st = { schoolReadFrom: '20261101', schoolReads: {}, homepage: r2.data };
+    assert.strictEqual(sr.isSchoolRead(n500, st), true);
+    assert.strictEqual(sr.isSchoolRead(n510, st), false);
+    assert.strictEqual(sr.isSchoolRead({ ...n510, boardId: 'x/1' }, st), true, '기준이 없는 날짜 없는 글은 읽음');
+    assert.strictEqual(sr.schoolDate(n510), '2026.12.12');
+
+    // 끄면 그 출처의 글·기준을 지움 (기본 5개는 남김), 요청은 기한 전이라 없음
+    calls.length = 0;
+    const r3 = await hp.syncHomepage(r2.data, new Date(t0.getTime() + 3.5 * 3600_000), false, followedSources([]));
+    assert.deepStrictEqual(calls, []);
+    assert.ok(r3.changed);
+    assert.ok(!('aisw/3140' in r3.data.notices) && !('aisw/3140' in r3.data.lastSeenArtclNo) && !('aisw/3140' in r3.data.readBaseline));
+    assert.ok('274' in r3.data.notices);
+
+    // 출처를 켤 때(onlyMissing): 기한이 지났어도 새로 켠 출처만 받음 (다른 출처의 새 글 기준을 올리지 않게)
+    calls.length = 0;
+    const r4 = await hp.syncHomepage(r3.data, new Date(t0.getTime() + 30 * 3600_000), false, src, true);
+    assert.deepStrictEqual(calls, ['aisw/3140']);
+    assert.strictEqual(r4.data.noticesFetchedAt, r3.data.noticesFetchedAt);
+    assert.strictEqual(r4.data.scheduleFetchedAt, r3.data.scheduleFetchedAt);
+
+    // 글이 지워져 2쪽의 옛 글이 올라와도 오늘 날짜를 붙이지 않음 (새 글만)
+    aiswNos = ['510', '390'];
+    const r5 = await hp.syncHomepage(r4.data, new Date(t0.getTime() + 40 * 3600_000), false, src);
+    assert.strictEqual(r5.data.notices['aisw/3140'].find(n => n.artclNo === '390').seenDate, undefined);
+    assert.deepStrictEqual(r5.newNotices, []);
+
+    // 끈 출처가 읽음 기준에만 남아 있어도 지움
+    const left = hp.dropUnfollowed({ ...r3.data, readBaseline: { 'aisw/3140': 1 } }, followedSources([]));
+    assert.deepStrictEqual(left.readBaseline, {});
+  } finally {
+    HttpClient.get = origGet;
+  }
+  console.log('  -> Test 58 Followed school sources PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 59: 백그라운드 워커(Java SchoolNoticeParser)와 앱(TS)의 학교 새 글 번호·제목·새 글 판단 일치
+//   번호가 다르면 앱이 꺼져 있을 때 워커가 알린 글을 앱이 다시 알리거나, 새 글을 놓침
+// -------------------------------------------------------------
+console.log('\nTest 59: Java SchoolNoticeParser matches TS school source parsers...');
+{
+  const { execFileSync } = await import('child_process');
+  const os = await import('os');
+  const path = await import('path');
+  const hp = await import('../src/services/homepageScraper.ts');
+  const ss = await import('../src/services/schoolSources.ts');
+  const { sourceById } = await import('../src/data/schoolSources.ts');
+  const { HttpClient } = await import('../src/services/httpClient.ts');
+
+  const tr = (site, bbs, no, title, extra = '') => `<tr class="${extra === 'pin' ? '_artclNotice' : ''}"> <td class="_artclTdNum">1</td> <td class="_artclTdTitle"> <a href="/bbs/${site}/${bbs}/${no}/artclView.do" onclick="jf_viewArtcl('${site}', '${bbs}', '${no}')" class="artclLinkView"> <strong>${title}</strong> </a> </td>
+    <td class="_artclTdWriter"> 담당자 </td> <td class="_artclTdRdate">2026.12.04</td> </tr>`;
+  const cases = [
+    // K2Web 표형: 고정 글, 엔티티, 유니코드 공백(NBSP·전각 공백), 이모지
+    { kind: 'k2', id: '274', body: `<table><tbody>${tr('kor', '274', '338900', '[학사]&nbsp;2027-1 수강신청 &amp; 정정', 'pin')}${tr('kor', '274', '338901', '　휴학 신청 &#128226; &#x27;안내&#x27;　')}${tr('kor', '274', '338899', '&lt;중요&gt; 졸업 &quot;사정&quot;')}</tbody></table>` },
+    // 언론 보도 (href '#', 넷째 인자) · 제목 칸에 <strong>이 없는 행 · 글이 아닌 행
+    { kind: 'k2', id: '278', body: `<table><tbody><tr><td>목록 없음</td></tr><tr><td class="_artclTdTitle"><a href="#" onclick="jf_viewArtcl('kor', '278', '338859', 'https://n.kr/v?a=1&amp;b=2')">[뉴스1] <span class="new">N</span>기사 제목</a></td></tr></tbody></table>` },
+    // 카드형 (미리보기 안의 표·li)
+    { kind: 'k2', id: 'aisw/3140', body: `<ul class="artclList"><li class=""> <a href="/bbs/aisw/3140/338632/artclView.do" onclick="jf_viewArtcl('aisw', '3140', '338632')" class="artclLinkView"> <div class="artclInfo"> <div class="artclTitle"> [학생회] <strong>졸업요건 설명회 (11/24~25)</strong> </div> </div> <div class="artclContent"><table><tbody><tr><td>졸업</td></tr></tbody></table><ul><li>목록</li></ul></div></a></li>
+      <li><a href="/bbs/aisw/3140/338640/artclView.do" class="artclLinkView"><div class="artclTitle">href만 있는 글</div></a></li></ul>` },
+    // 맨 앞이 바로 행으로 시작 (JS split은 빈 앞조각이 생기고 Java split은 안 생김)
+    { kind: 'hslib', id: 'lib/notice', body: `<tr onclick="go_view('4976','default_notice_view');"> <th>157</th> <td class="text-left"> <a href="#link"> <span class='socialHSLIB'>공지</span>2027년&nbsp;2월 학위논문<br/>제출 안내<span class="icon_list_new">N</span> </a></td></tr>
+      <tr onclick="go_view('4700', 'default_notice_view');"> <th><img alt="공지"></th> <td class="text-left"> <a href="#link">&apos;서가&apos; 근로&#8231;장학생</a> </td></tr>` },
+    { kind: 'swNotice', id: 'sw/notice', body: `<table><tbody><tr class="even bo_notice"><td><a href="https://swuniv.hs.ac.kr/07_01/330?page=1"><span class="ti">새 고정 공지</span></a></td></tr>
+      <tr class="odd"><td><a href="/07_01/330"><span class="ti">새 고정 공지</span></a></td></tr><tr><td><a href="/07_01/326"><span class="ti">[홍보] 해커톤 &amp; 캠프</span></a></td></tr></tbody></table>` },
+    { kind: 'swProgram', id: 'sw/program', body: `<div class="banner"><a href="?wr_id=1667"><p class="ti">모집기간</p></a></div>
+      <ul><li><a class="card" href="?wr_id=1667&amp;cate=7" target="_self"><div class="txtW"><p class="ti">「2026-2학기 SW포인트 장학금 신청」</p><ul><li><p class="ti">모집기간</p></li></ul></div></a></li>
+      <li><a href="?wr_id=1670&amp;page="><div class="txtW"><p class="tag"></p><p class="ti">AI 캠프</p></div></a></li></ul>` },
+    // JSON: 문자열·숫자 id, \u 이스케이프, 빈 제목·id 없는 항목, 엔티티
+    { kind: 'jobBoard', id: 'job/board', body: JSON.stringify({ code: 1, body: { total_count: 4, list: [
+      { id: '5647', board_id: '1000', title: '[홍보] 아카데미 &amp; 모집 ', registered_date: '2026-12-07 10:50:08' },
+      { id: 5646, title: '고정 "공지"\n안내', is_always_on_top: '1', extra: { nested: [1, 2, { a: null }] } },
+      { id: 5645, title: '' },
+      { title: 'id 없음' },
+      { id: ' 5650 ', title: '번호 앞뒤 공백' },
+    ] } }).replace('아카데미', '\\uc544\\uce74\\ub370\\ubbf8') },
+    { kind: 'jobBoard', id: 'job/board', body: '오류' },
+    { kind: 'rss', id: 'him', body: `<rss><channel><item><title><![CDATA[<기획> 학사 개편 &amp; 일정]]></title><link>http://him.hs.ac.kr/news/articleView.html?idxno=1547</link></item>
+      <item><title>&#128226; 장학 &#x27;안내&#x27;</title><link>https://him.hs.ac.kr/news/articleView.html?idxno=1548</link></item><item><title>번호 없음</title><link>https://him.hs.ac.kr/</link></item></channel></rss>` },
+  ];
+  const tsParse = c => {
+    switch (c.kind) {
+      case 'k2': return hp.parseBoardList(c.body, c.id);
+      case 'hslib': return ss.parseHslibList(c.body, c.id);
+      case 'swNotice': return ss.parseSwNoticeList(c.body, c.id);
+      case 'swProgram': return ss.parseSwProgramList(c.body, c.id);
+      case 'jobBoard': return ss.parseJobBoard(c.body, c.id);
+      case 'rss': return ss.parseRss(c.body, c.id);
+    }
+  };
+  const tsRows = [];
+  cases.forEach((c, i) => {
+    const list = tsParse(c);
+    assert.ok(c.body === '오류' || list.length > 0, `TS 파서가 예시 ${i}(${c.kind})를 읽어야 함`);
+    for (const n of list) tsRows.push(`${i}\t${n.artclNo}\t${n.title}`);
+    // 새 글 판단: 둘째로 큰 번호를 본 것으로 → 가장 큰 번호의 글만 새 글
+    const nums = [...new Set(list.map(n => Number(n.artclNo)))].sort((a, b) => b - a);
+    const lastSeen = nums[1] || 0;
+    for (const n of hp.findNewNotices(list, lastSeen)) tsRows.push(`${i}\tnew>${lastSeen}\t${n.artclNo}`);
+  });
+
+  // 일자리센터 채용: 추천채용과 일반 목록 합치기 (TS는 fetchSource 안에서)
+  const plain = JSON.stringify({ body: { list: [{ id: 1305, title: '인턴십 채용' }, { id: 1301, title: '상시 채용' }] } });
+  const picked = JSON.stringify({ body: { list: [{ id: 1310, title: '<추천채용> 인턴' }, { id: 1305, title: '추천 쪽 제목' }] } });
+  const origPost = HttpClient.post;
+  let tsPostings;
+  try {
+    HttpClient.post = async req => ({ status: 200, data: /isRecommended=1/.test(req.data) ? picked : plain });
+    tsPostings = await ss.fetchSource(sourceById('job/posting'));
+  } finally {
+    HttpClient.post = origPost;
+  }
+  for (const n of tsPostings) tsRows.push(`P\t${n.artclNo}\t${n.title}`);
+
+  let hasJdk = true;
+  try {
+    execFileSync('javac', ['-version'], { stdio: 'ignore' });
+  } catch {
+    hasJdk = false;
+  }
+  if (!hasJdk) {
+    console.log('  (javac 없음: Java/TS 일치 검증 생략)');
+  } else {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'school-xcheck-'));
+    cases.forEach((c, i) => fs.writeFileSync(path.join(tmp, `${i}.${c.kind}.${c.id.replace('/', '~')}.txt`), c.body));
+    fs.writeFileSync(path.join(tmp, 'plain.json'), plain);
+    fs.writeFileSync(path.join(tmp, 'picked.json'), picked);
+    fs.writeFileSync(
+      path.join(tmp, 'Main.java'),
+      `import java.nio.file.*; import java.util.*; import kr.ac.hs.lmsnotifier.SchoolNoticeParser;
+public class Main {
+  static String read(Path p) throws Exception { return new String(Files.readAllBytes(p), "UTF-8"); }
+  public static void main(String[] a) throws Exception {
+    Path dir = Paths.get(a[0]);
+    Path[] files = Files.list(dir).filter(p -> p.toString().endsWith(".txt")).toArray(Path[]::new);
+    Arrays.sort(files, Comparator.comparingInt(p -> Integer.parseInt(p.getFileName().toString().split("\\\\.")[0])));
+    StringBuilder out = new StringBuilder();
+    for (Path p : files) {
+      String[] parts = p.getFileName().toString().split("\\\\.");
+      List<SchoolNoticeParser.Notice> list = SchoolNoticeParser.parse(parts[1], read(p), parts[2].replace('~', '/'));
+      for (SchoolNoticeParser.Notice n : list) out.append(parts[0]).append('\\t').append(n.no).append('\\t').append(n.title).append('\\n');
+      TreeSet<Long> nums = new TreeSet<>(Collections.reverseOrder());
+      for (SchoolNoticeParser.Notice n : list) nums.add(Long.parseLong(n.no.trim()));
+      Iterator<Long> it = nums.iterator(); if (it.hasNext()) it.next();
+      long lastSeen = it.hasNext() ? it.next() : 0;
+      for (SchoolNoticeParser.Notice n : SchoolNoticeParser.findNew(list, lastSeen)) out.append(parts[0]).append("\\tnew>").append(lastSeen).append('\\t').append(n.no).append('\\n');
+    }
+    for (SchoolNoticeParser.Notice n : SchoolNoticeParser.parseJobPostings("job/posting", read(dir.resolve("plain.json")), read(dir.resolve("picked.json"))))
+      out.append("P\\t").append(n.no).append('\\t').append(n.title).append('\\n');
+    System.out.write(out.toString().getBytes("UTF-8")); System.out.flush();
+  }
+}`
+    );
+    const parserSrc = fileURLToPath(new URL('../android/app/src/main/java/kr/ac/hs/lmsnotifier/SchoolNoticeParser.java', import.meta.url));
+    execFileSync('javac', ['-encoding', 'UTF-8', '-d', tmp, parserSrc, path.join(tmp, 'Main.java')]);
+    const javaRows = execFileSync('java', ['-cp', tmp, 'Main', tmp], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    assert.deepStrictEqual(javaRows, tsRows, 'Java/TS 학교 새 글 번호·제목·새 글 판단이 같아야 함');
+    console.log(`  ${tsRows.length} rows identical (${cases.length + 1} lists)`);
+  }
+  // 손으로 확인한 값 (두 쪽이 함께 틀리는 것 방지)
+  assert.ok(tsRows.includes('0\t338901\t휴학 신청 📢 \'안내\''), '유니코드 공백·엔티티');
+  assert.ok(tsRows.includes('3\t4976\t2027년 2월 학위논문 제출 안내'), '맨 앞 행, <br>');
+  assert.ok(tsRows.includes('6\t5647\t[홍보] 아카데미 & 모집'), 'JSON \\u 이스케이프');
+  assert.deepStrictEqual(tsRows.filter(r => r.startsWith('P\t')), ['P\t1310\t<추천채용> 인턴', 'P\t1305\t인턴십 채용', 'P\t1301\t상시 채용']);
+  console.log('  -> Test 59 Java/TS school notice parity PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 60: 온라인 강의 출석 요약 (과목 상세). 진도 100% = 들음, 종료시한 지남 + 100% 아님 = 놓침, 나머지 = 남음
+// -------------------------------------------------------------
+console.log('\nTest 60: Online lecture attendance summary...');
+{
+  const { lectureAttendance } = await import('../src/utils/lectureAttendance.ts');
+  const { LmsScraperService } = await import('../src/services/lmsScraper.ts');
+  const lec = (title, end, pct) => ({
+    id: title, courseId: 'C', courseNm: '과목', title: `${title}(${pct}%)`, periodStr: end ? `(종료시한 : ${end})` : '',
+    statusInfo: '', isAttended: pct >= 100, timeStr: `${pct}%`, progressPercent: pct,
+  });
+  const now = new Date(2026, 9, 2, 18, 0).getTime(); // 10월 2일 18:00
+  const list = [
+    lec('1주', '2026.09.07 23:59:59', 0), // 놓침
+    lec('2주', '2026.09.14 23:59:59', 100), // 들음(지난 강의)
+    lec('3주', '2026.10.02 17:59:59', 40), // 방금 지남 → 놓침
+    lec('4주', '2026.10.02 18:00:01', 40), // 아직 → 남음
+    lec('5주', '2026.10.20 23:59:59', 100), // 미리 다 들음 → 들음, 비율엔 안 셈
+    lec('보충', '', 0), // 마감 없음 → 남음
+  ];
+  assert.deepStrictEqual(lectureAttendance(list, now), { total: 6, attended: 2, missed: 2, remaining: 2, rate: 33 });
+  // 비율은 내림: 놓친 강의가 있으면 100%가 되지 않음
+  const many = Array.from({ length: 300 }, (_, i) => lec(`w${i}`, '2026.09.01 23:59:59', i === 0 ? 0 : 100));
+  assert.strictEqual(lectureAttendance(many, now).rate, 99);
+  assert.deepStrictEqual(lectureAttendance([], now), { total: 0, attended: 0, missed: 0, remaining: 0, rate: null });
+  assert.strictEqual(lectureAttendance([list[3], list[4]], now).rate, null, '마감 지난 강의가 없으면 비율 없음');
+
+  // 실제 todo 'all' 응답(HAR 2026-10-02)으로: 과목별 합이 전체와 맞고, 미완료(incomplete) 목록의 강의가 모두 '놓침'
+  const harPath = harFile('lms.hs.ac.kr_Archive [26-10-02 18-36-01].har');
+  if (fs.existsSync(harPath)) {
+    const har = JSON.parse(fs.readFileSync(harPath, 'utf8'));
+    const todos = har.log.entries.filter(e => e.request.url.includes('doTodoList.dunet'));
+    const entry = type => todos.find(e => (e.request.postData?.text || '').includes(`to_do_type=${type}`));
+    const pick = type => entry(type).response.content.text;
+    const harNow = new Date(entry('all').startedDateTime).getTime(); // all 요청 시각 기준
+    const all = LmsScraperService.parseTodoListHtml(pick('all'), [], new Set()).lectures;
+    const missedIds = new Set(LmsScraperService.parseTodoListHtml(pick('incomplete'), [], new Set()).lectures.map(l => l.id));
+    assert.ok(all.length > 0 && missedIds.size > 0);
+    const s = lectureAttendance(all, harNow);
+    assert.strictEqual(s.attended + s.missed + s.remaining, all.length);
+    const byCourse = [...new Set(all.map(l => l.courseId))].map(c => lectureAttendance(all.filter(l => l.courseId === c), harNow));
+    assert.ok(byCourse.length > 1, '과목이 여러 개로 나뉨');
+    assert.strictEqual(byCourse.reduce((n, x) => n + x.missed, 0), s.missed);
+    assert.strictEqual(new Set(all.map(l => l.id)).size, all.length, 'all 목록에 같은 id 없음');
+    // 양방향: 놓침으로 센 강의 = 서버의 기한 지난 미완료(incomplete) 목록
+    assert.deepStrictEqual(all.filter(l => lectureAttendance([l], harNow).missed).map(l => l.id).sort(), [...missedIds].sort());
+    for (const id of missedIds) {
+      const l = all.find(x => x.id === id);
+      assert.ok(l, `incomplete 강의가 all에도 있음: ${id}`);
+      assert.strictEqual(lectureAttendance([l], harNow).missed, 1, `incomplete 강의는 놓침: ${id}`);
+    }
+  } else {
+    console.log('  (HAR 없음 → 실제 응답 확인 건너뜀)');
+  }
+  console.log('  -> Test 60 Online lecture attendance PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 61: 전자출결(강의실 출석) — 내 기록만 남기기, 민감값 버리기, 걸러지지 않은 응답 버리기, 세션 열기 흐름, LMS 과목 연결
+//   요청 모양과, 받은 줄을 내 기록으로 다시 거르는지 함께 확인
+// -------------------------------------------------------------
+console.log('\nTest 61: U-Check class attendance...');
+{
+  const ua = await import('../src/services/ucheckAuth.ts');
+  const us = await import('../src/services/ucheckScraper.ts');
+  const { matchClassAttendance } = await import('../src/utils/classAttendance.ts');
+  const { HttpClient } = await import('../src/services/httpClient.ts');
+  const ME = '20990001';
+  const acc = { studentNo: ME, year: 2026, term: 2 };
+  const SECRET = { mobile_phone: '010-0000-0000', mobile_model: 'SM-X', mobile_os: 'android', app_version: '9', mobile_addr: 'aa:bb', photo_url: '/p.jpg', student_nm: '홍길동', user_id: 'u' };
+  const lecRow = (o) => ({ rnum: 1, page_count: 3, lecture_year: 2026, lecture_term: 2, student_no: ME, lecture_no: 15876, curriculum_cd: 'AS012', curdetail_cd: 'A', curriculum_nm: '데이터베이스',
+    attend_cnt: 12, tardiness_cnt: 1, early_leave_cnt: 0, absence_cnt: 2, ...SECRET, ...o });
+
+  // 과목별: 다른 학기·같은 과목 중복은 버리고, 민감값은 결과에 없음
+  const lec = us.parseLectureRows({ data: [lecRow({}), lecRow({ lecture_term: 1, lecture_no: 2 }), lecRow({})] }, acc);
+  assert.strictEqual(lec.length, 1);
+  assert.deepStrictEqual(lec[0], { lectureNo: '15876', code: 'AS012', section: 'A', name: '데이터베이스', year: 2026, term: 2, attend: 12, late: 1, early: 0, absent: 2, weeks: null });
+  assert.ok(!/010-|SM-X|홍길동|p\.jpg|20990001/.test(JSON.stringify(lec)), '휴대폰·기기·사진·이름·학번은 남기지 않음');
+
+  // 내 것이 아닌 응답은 통째로 버림: 건수가 크거나(쉼표 문자열 포함), 내 학번이 아닌 줄이 하나라도 있으면
+  assert.throws(() => us.parseLectureRows({ data: [lecRow({ page_count: 999999 })] }, acc), us.UcheckUnfilteredError);
+  assert.throws(() => us.parseLectureRows({ data: [lecRow({ page_count: '999,999' })] }, acc), us.UcheckUnfilteredError);
+  assert.throws(() => us.parseLectureRows({ data: [lecRow({}), lecRow({ student_no: '20990002', lecture_no: 1 })] }, acc), us.UcheckUnfilteredError);
+  assert.throws(() => us.parseWeekRows({ data: Array.from({ length: 301 }, () => ({ student_no: ME, lecture_no: 1 })) }, ME, '1'), us.UcheckUnfilteredError);
+
+  // 주차별: 내 그 과목만, 출결 코드, 휴강 수업, 아직 안 한 수업(null), 주차·차시 순
+  const w = (o) => ({ page_count: 5, student_no: ME, lecture_no: 15876, lecture_week: 1, class_no: 1, lecture_date: '20260907', start_time: '1600', end_time: '1650', room_nm: '18105(강의실)', attend_type: '1', lecture_type: '1', ...SECRET, ...o });
+  const weeks = us.parseWeekRows({ data: [
+    w({ lecture_week: 3, attend_type: null }),
+    w({ lecture_week: 2, class_no: 2, attend_type: '4' }),
+    w({ lecture_week: 2, class_no: 1, attend_type: '2' }),
+    w({ attend_type: '1' }),
+    w({ lecture_week: 4, attend_type: null, lecture_type: '3' }),
+    w({ lecture_week: 5, attend_type: '9' }),
+    w({ lecture_week: 6, attend_type: '0' }),
+    w({ lecture_no: 999, attend_type: '4' }),
+  ] }, ME, '15876');
+  assert.deepStrictEqual(weeks.map(x => `${x.week}-${x.cls}:${x.status}`), ['1-1:attend', '2-1:late', '2-2:absent', '3-1:null', '4-1:cancel', '5-1:other', '6-1:null']);
+  assert.throws(() => us.parseWeekRows({ data: [w({}), w({ student_no: '20990002' })] }, ME, '15876'), us.UcheckUnfilteredError);
+  assert.deepStrictEqual(Object.keys(weeks[0]).sort(), ['cls', 'date', 'end', 'room', 'start', 'status', 'week']);
+
+  // 요청 모양: 학번·과목 번호가 조건에 들어감
+  const wq = us.weekQuery(ME, '15876');
+  assert.deepStrictEqual(wq.sel.search_conditions, [{ table: 'sac_attend', column: 'lecture_no', keyword: '15876' }, { table: 'sac_attend', column: 'student_no', keyword: ME }]);
+  assert.deepStrictEqual(us.lectureQuery(acc).sel.search_conditions.map(c => `${c.column}=${c.keyword}`), ['lecture_year=2026', 'lecture_term=2', `student_no=${ME}`]);
+
+  // accountInfo·토큰 파싱
+  assert.deepStrictEqual(ua.parseAccountInfo({ data: { student_no: ` ${ME} `, target_yearterm: { lecture_year: 2026, lecture_term: 2 } } }), acc);
+  assert.deepStrictEqual(ua.parseAccountInfo({ data: { student_no: Number(ME), target_yearterm: {}, base_yearterm: { lecture_year: 2026, lecture_term: 2 } } }), acc, '숫자 학번, 빈 target');
+  assert.strictEqual(ua.parseAccountInfo({ result_code: 'fail', data: null }), null);
+  assert.strictEqual(ua.extractAccessToken('<form><input type="hidden" name="access_token" value="TOK123"/></form>'), 'TOK123');
+  assert.strictEqual(ua.extractAccessToken('<html>login</html>'), '');
+
+  // 세션 열기 흐름: 세션 없음 → checkSession(전자출결 client_id) → checkRefreshToken(토큰) → hsSso.do → GET https 첫 화면 → accountInfo
+  //   (12-12 에뮬레이터: 마지막 첫 화면 GET에서 서버가 로그인을 마무리함. 빼면 session_expired)
+  //   리다이렉트는 따라가지 않음(http로 가므로), 비밀번호 로그인(authoriza.do)은 하지 않음
+  const origGet = HttpClient.get, origPost = HttpClient.post;
+  const calls = [];
+  let opened = false, tokenSent = false, hsSsoDone = false;
+  const accountResp = () => ({ status: 200, headers: {}, url: '', data: opened ? { data: { student_no: ME, target_yearterm: { lecture_year: 2026, lecture_term: 2 } } } : '<html>로그인</html>' });
+  try {
+    HttpClient.get = async (o) => {
+      calls.push(`GET ${o.url.replace(/^https:\/\/[^/]+/, '')}${o.disableRedirects ? ' noredir' : ''}`);
+      if (o.url.includes('checkSession.do')) {
+        assert.strictEqual(o.params.client_id, 'c8c37debce43483088c9dc7524feeaca');
+        assert.strictEqual(o.params.redirect_uri, 'https://ucheck.hs.ac.kr/sso/main/checkRefreshToken.jsp');
+        return { status: 200, headers: {}, url: '', data: '<input type="hidden" name="access_token" value="TOK"/>' };
+      }
+      if (o.url.endsWith('/hsSso.do') && tokenSent) hsSsoDone = true;
+      if (o.url === 'https://ucheck.hs.ac.kr/' && hsSsoDone) opened = true; // 세션은 hsSso.do 뒤 https 첫 화면에서 열림
+      return { status: 302, headers: { Location: 'http://ucheck.hs.ac.kr/' }, url: '', data: '' };
+    };
+    HttpClient.post = async (o) => {
+      const path = o.url.replace(/^https:\/\/[^/]+/, '');
+      calls.push(`POST ${path}${o.disableRedirects ? ' noredir' : ''}`);
+      assert.ok(!path.includes('authoriza') && !path.includes('token2'), '비밀번호 로그인 안 함');
+      if (path.includes('checkRefreshToken')) { assert.ok(o.data.includes('access_token=TOK')); tokenSent = true; return { status: 302, headers: {}, url: '', data: '' }; }
+      if (path.includes('accountInfo')) return accountResp();
+      if (path.includes('/lecture/lecture/student/page/select.json')) {
+        assert.ok(JSON.stringify(o.data).includes(ME));
+        return { status: 200, headers: {}, url: '', data: { data: [lecRow({}), lecRow({ lecture_no: 16213, curriculum_cd: 'KY201', curriculum_nm: '채플' })] } };
+      }
+      if (path.includes('/attend/attend/lecture/student/page/select.json')) {
+        const lno = o.data.sel.search_conditions[0].keyword;
+        if (lno === '16213') return { status: 500, headers: {}, url: '', data: 'err' }; // 한 과목 주차별 실패 → 그 과목만 weeks null
+        return { status: 200, headers: {}, url: '', data: { data: [w({}), w({ lecture_week: 2, attend_type: '4' })] } };
+      }
+      throw new Error('unexpected ' + path);
+    };
+    const got = await us.fetchClassAttendance(ME);
+    assert.deepStrictEqual(calls.slice(0, 6), [
+      'POST /common/account/ajax/accountInfo.json noredir',
+      'GET /oauth2/checkSession.do',
+      'POST /sso/main/checkRefreshToken.jsp noredir',
+      'GET /hsSso.do noredir',
+      'GET / noredir',
+      'POST /common/account/ajax/accountInfo.json noredir',
+    ]);
+    assert.strictEqual(got.length, 2);
+    assert.deepStrictEqual(got[0].weeks.map(x => x.status), ['attend', 'absent']);
+    assert.strictEqual(got[1].weeks, null);
+
+    // 열린 세션이 다른 계정이면 쓰지 않고 새로 열려 하며, 새로 연 것도 다르면 실패
+    calls.length = 0;
+    await assert.rejects(() => us.fetchClassAttendance('20990009'), /계정/);
+    assert.ok(calls.includes('GET /oauth2/checkSession.do'), '다른 계정 세션은 재사용하지 않음');
+    await assert.rejects(() => us.fetchClassAttendance(''), /학번/);
+
+    // 주차별 응답에 내 학번이 아닌 줄이 섞이면 남은 과목 요청을 멈추고 전체 실패
+    calls.length = 0;
+    const postOk = HttpClient.post;
+    let weekCalls = 0;
+    HttpClient.post = async (o) => (o.url.includes('/attend/attend/') ? (weekCalls++, { status: 200, headers: {}, url: '', data: { data: [w({ student_no: '20990002' })] } }) : postOk(o));
+    await assert.rejects(() => us.fetchClassAttendance(ME), us.UcheckUnfilteredError);
+    assert.strictEqual(weekCalls, 1, '두 과목 중 첫 과목에서 멈춤');
+    HttpClient.post = postOk;
+
+    // SSO 세션이 없으면(토큰 없음) 실패 → 호출한 쪽이 이전 값 유지
+    opened = false; tokenSent = false; hsSsoDone = false; calls.length = 0;
+    HttpClient.get = async (o) => ({ status: 200, headers: {}, url: '', data: o.url.includes('checkSession') ? '<html>login</html>' : '' });
+    await assert.rejects(() => us.fetchClassAttendance(ME), /SSO/);
+  } finally {
+    HttpClient.get = origGet;
+    HttpClient.post = origPost;
+  }
+
+  // LMS 과목 연결: 연도·학기 + HS00 + 코드 + 분반, 코드가 안 맞으면 이름이 하나만 같을 때
+  const list = [
+    { lectureNo: '1', code: 'AS012', section: 'A', name: '데이터베이스', year: 2026, term: 2 },
+    { lectureNo: '2', code: 'AS012', section: 'B', name: '데이터베이스', year: 2026, term: 2 },
+    { lectureNo: '3', code: 'KY410', section: 'AE', name: '진로와상담', year: 2026, term: 2 },
+  ];
+  assert.strictEqual(matchClassAttendance({ course_id: '202620HS00AS012B', course_nm: '데이터베이스' }, list).lectureNo, '2');
+  assert.strictEqual(matchClassAttendance({ course_id: '202620HS00KY410AE', course_nm: '진로와 상담' }, list).lectureNo, '3');
+  assert.strictEqual(matchClassAttendance({ course_id: 'X', course_nm: '데이터베이스' }, list), undefined, '이름이 둘 이상이면 연결 안 함');
+  assert.strictEqual(matchClassAttendance({ course_id: 'X', course_nm: '진로와상담(AE반)' }, list).lectureNo, '3');
+  assert.strictEqual(matchClassAttendance({ course_id: '202510HS00AS012A', course_nm: '?' }, list), undefined, '다른 연도');
+  assert.strictEqual(matchClassAttendance({ course_id: '202610HS00KY410AE', course_nm: '?' }, list), undefined, '같은 연도 다른 학기');
+  assert.strictEqual(matchClassAttendance({ course_id: 'X', course_nm: '(특강)' }, [...list, { lectureNo: '9', code: 'Z', section: 'A', name: '(특강)', year: 2026, term: 2 }]), undefined, '이름이 비면 연결 안 함');
+  console.log('  -> Test 61 U-Check class attendance PASSED');
+}
+
+// -------------------------------------------------------------
+// Test 62: 이룸 교내비교과 (9c) — 목록 카드 파싱(12-12 실제 카드 구조), 나에게 해당하는지, 새 프로그램, 학교 일정·알림, 세션 열기
+// -------------------------------------------------------------
+console.log('\nTest 62: e-Room non-subject programs...');
+{
+  const es = await import('../src/services/eroomScraper.ts');
+  const ns = await import('../src/utils/nonsubject.ts');
+  const sc = await import('../src/utils/schedule.ts');
+  const { HttpClient } = await import('../src/services/httpClient.ts');
+  // 12-12 이룸 목록 카드 구조 그대로 (이미지·썸네일 주소만 줄임)
+  const card = (o) => `<li class="first"><!-- cont_box --><div class="cont_box"><!-- img_wrap --><div class="img_wrap"><a href="#" class="detailBtn" data-params="{&quot;encSddpbSeq&quot;:&quot;${o.id}&quot;,&quot;paginationInfo.currentPageNo&quot;:&quot;1&quot;}"><img src="/t.do" id="repnImg" alt=".."></a></div><!-- //img_wrap --><div class="desc_wrap"><!-- text_wrap --><div class="text_wrap"><!-- label_box --><div class="label_box"><a href="#" class="btn01 col08 detailBtn" data-params="{&quot;encSddpbSeq&quot;:&quot;${o.id}&quot;}"><span>${o.label || '모집중'}</span></a></div><!-- //label_box --><ul class="major_type"><li class="first">학생상담센터</li><li>진로심리상담프로그램</li><li>상담</li><li class="last">상담/컨설팅</li></ul><a href="#" class="tit ellipsis detailBtn" data-params="{&quot;encSddpbSeq&quot;:&quot;${o.id}&quot;,&quot;paginationInfo.currentPageNo&quot;:&quot;1&quot;}">${o.title || '[학생상담센터] 자존감 향상 집단상담 &#39;나답게 살기&#39;'}</a><p class="desc ellipsis">설명</p></div><!-- //text_wrap --><!-- info_wrap --><div class="info_wrap"><dl><dt>신청기간</dt><dd>${o.apply}</dd></dl><dl><dt>교육기간</dt><dd>2026.12.22 10:00~2027.01.06 13:00</dd></dl><dl><!-- 2019-07-11 김형섭 신청대상 표시 학과로 변경--><dt>신청대상</dt><dd> ${o.target || '학부'}&nbsp; </dd></dl><dl><dt>신청신분</dt><dd><div class="cdDiv">학생</div></dd></dl></div><!-- //info_wrap --></div></div><!-- //cont_box --><div class="etc_cont"><ul class="rq_desc"><li class="info first"><dl><dt>마일리지</dt><dd>75</dd></dl></li><li class="cnt"><dl><dt>신청자</dt><dd>6</dd></dl><dl><dt>대기자</dt><dd>3</dd></dl><dl><dt>모집정원</dt><dd>6</dd></dl><p class="cnt_desc">모집이 마감된 프로그램입니다.</p></li></ul></div></li>`;
+  const page = (cards) => `<html><form id="sppiinpSearch" action="/ptfol/imng/icmpNsbjtPgm/findIcmpNsbjtPgmList.do"></form><ul>${cards.join('')}</ul><div class="pageList"></div></html>`;
+
+  const list = es.parseProgramList(page([
+    card({ id: 'ac0a1014df13bb9fe7349db4ab4724a8', apply: '2026.11.30 00:00~2026.12.21 00:00' }),
+    card({ id: 'bb01', apply: '2026.11.13 00:00~ 2026.11.17 18:00', title: '[사회복지학] 나눔제 &amp; 축제', target: '사회복지학' }),
+    card({ id: 'bb01', apply: '2026.11.13 00:00~2026.11.17 18:00' }), // 같은 id 두 번
+    card({ id: 'bad', apply: '미정' }), // 신청기간 없음 → 뺌
+    card({ id: 'staff', apply: '2026.12.01 00:00~2026.12.30 18:00' }).replace('<div class="cdDiv">학생</div>', '<div class="cdDiv">교직원</div>'), // 학생 신청 불가 → 뺌
+    card({ id: 'notitle', apply: '2026.12.01 00:00~2026.12.30 18:00', title: ' ' }), // 제목 없음 → 뺌
+  ]));
+  assert.strictEqual(list.length, 2);
+  assert.strictEqual(es.splitCards(page([card({ id: 'a', apply: 'x' }), card({ id: 'b', apply: 'x' })])).length, 2, '걸러지기 전 카드 수');
+  // 마지막 카드에 교육기간이 없어도 쪽 아래 다른 글을 읽지 않음, dt 속성·주석이 끼어도 읽음
+  const tail = es.parseProgramList(page([card({ id: 'z', apply: '2026.12.01 00:00~2026.12.30 18:00' }).replace(/<dl><dt>교육기간<\/dt><dd>[^<]*<\/dd><\/dl>/, '').replace('<dt>신청대상</dt>', '<dt class="x">신청대상</dt><!-- c -->')]).replace('<div class="pageList"></div>', '<div class="pageList"><dl><dt>교육기간</dt><dd>2020.01.01 00:00~2020.01.02 00:00</dd></dl></div>'));
+  assert.strictEqual(tail[0].eduStart, '');
+  assert.strictEqual(tail[0].target, '학부');
+  assert.deepStrictEqual(list[0], {
+    id: 'ac0a1014df13bb9fe7349db4ab4724a8', title: "[학생상담센터] 자존감 향상 집단상담 '나답게 살기'", org: '학생상담센터',
+    kinds: ['진로심리상담프로그램', '상담', '상담/컨설팅'], applyStart: '2026-11-30 00:00', applyEnd: '2026-12-21 00:00',
+    eduStart: '2026-12-22 10:00', eduEnd: '2027-01-06 13:00', target: '학부', mileage: 75, applicants: 6, capacity: 6,
+  });
+  assert.strictEqual(list[1].title, '[사회복지학] 나눔제 & 축제');
+  assert.strictEqual(list[1].applyEnd, '2026-11-17 18:00', '물결 뒤 공백');
+  assert.deepStrictEqual(es.parseRange('2026.3.2~2026.3.9'), ['2026-03-02 00:00', '2026-03-09 23:59'], '시각 없으면 끝은 23:59');
+
+  // 나에게 해당하는지: 한신대학교·학부만은 모두, 학과 묶음은 이름이 같을 때만 ('과' 끝말 무시, 비슷한 이름은 아님)
+  const P = (target) => ({ ...list[0], target });
+  const me = ['사회학', undefined, ''];
+  assert.ok(ns.isProgramForMe(P('한신대학교'), []));
+  assert.ok(ns.isProgramForMe(P('학부'), []));
+  assert.ok(!ns.isProgramForMe(P(''), ['사회학']), '대상 칸을 못 읽으면 숨김');
+  assert.ok(ns.isProgramForMe(P('철학 철학과 인문융합대학'), ['철학과']));
+  assert.ok(ns.isProgramForMe(P('재활학과 재활상담학과 재활학 재활상담학'), ['재활상담학']));
+  assert.ok(!ns.isProgramForMe(P('사회복지학'), me), '사회학 ↔ 사회복지학은 다름');
+  assert.ok(ns.isProgramForMe(P('사회학'), me));
+  assert.ok(!ns.isProgramForMe(P('인문융합대학 중국어문화콘텐츠학 학부'), me), '학과 묶음에 학부가 섞여도 학과 기준');
+  assert.ok(!ns.isProgramForMe(P('AI·SW계열'), []), '내 학과를 모르면 학과 한정은 숨김');
+
+  // 마감 전 + 나에게 해당
+  const NOW = new Date(2026, 11, 12, 12, 0).getTime();
+  const mine = ns.myOpenPrograms([...list, { ...list[0], id: 'late', applyEnd: '2026-12-12 11:59' }], ['국어국문학'], NOW);
+  assert.deepStrictEqual(mine.map(p => p.id), ['ac0a1014df13bb9fe7349db4ab4724a8']);
+  assert.deepStrictEqual(ns.schedulePrograms({ academicData: { nonsubject: { fetchedAt: 0, programs: list }, studentRecord: { dept: '사회복지학', major: '' } } }, NOW).map(p => p.id),
+    ['ac0a1014df13bb9fe7349db4ab4724a8'], '마감 지난 사회복지학 프로그램은 빠짐');
+
+  // 새 프로그램: 처음은 기록만, 그다음부터 처음 보는 것
+  const first = ns.findNewPrograms(mine, undefined);
+  assert.deepStrictEqual(first.fresh, []);
+  assert.deepStrictEqual(first.seen, ['ac0a1014df13bb9fe7349db4ab4724a8']);
+  const second = ns.findNewPrograms([...mine, { ...list[0], id: 'new1' }], first.seen);
+  assert.deepStrictEqual(second.fresh.map(p => p.id), ['new1']);
+  assert.deepStrictEqual(second.seen, ['ac0a1014df13bb9fe7349db4ab4724a8', 'new1']);
+  // 지금 보이는 것은 뒤로 옮겨 500개 밖으로 밀려나지 않음
+  const kept = ns.findNewPrograms(mine, ['ac0a1014df13bb9fe7349db4ab4724a8', ...Array.from({ length: 600 }, (_, i) => `x${i}`)]);
+  assert.strictEqual(kept.seen[kept.seen.length - 1], 'ac0a1014df13bb9fe7349db4ab4724a8');
+  assert.deepStrictEqual(kept.fresh, []);
+  assert.strictEqual(ns.findNewPrograms(mine, Array.from({ length: 600 }, (_, i) => `x${i}`)).seen.length, 500);
+
+  // 학교 일정: 'er_' id, 자정 마감은 전날까지, 이룸이 준 마감 시각 그대로, 카테고리 '비교과'
+  const items = sc.buildScheduleItems(undefined, undefined, mine);
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].id, 'er_ac0a1014df13bb9fe7349db4ab4724a8');
+  assert.strictEqual(items[0].startDate, '2026-11-30');
+  assert.strictEqual(items[0].endDate, '2026-12-20', '12.21 00:00 마감 = 20일까지');
+  assert.strictEqual(items[0].deadlineMs, new Date(2026, 11, 21, 0, 0).getTime());
+  assert.strictEqual(items[0].rawDate, '11.30 00:00 ~ 12.20 24:00', '자정 마감은 전날 24:00으로 표시');
+  assert.strictEqual(ns.displayEnd('2027-01-01 00:00'), '2026-12-31 24:00');
+  assert.strictEqual(ns.displayEnd('2026-12-21 18:00'), '2026-12-21 18:00');
+  // 알림: 기본 꺼짐, '비교과' 카테고리나 일정 상세에서 켜면. 제목에 '수강'이 있어도 수업 카테고리로 가지 않음
+  const lec = { ...mine[0], id: 'c2', title: '[교수학습지원센터] 수강 전략 특강' };
+  assert.deepStrictEqual(sc.buildScheduleAlertReminders(undefined, undefined, {}, NOW, [mine[0], lec]), []);
+  assert.deepStrictEqual(sc.buildScheduleAlertReminders(undefined, undefined, { scheduleAlertCategories: ['class'] }, NOW, [mine[0], lec]), []);
+  const on = sc.buildScheduleAlertReminders(undefined, undefined, { scheduleAlertCategories: ['nonsubject'] }, NOW, [mine[0], lec]);
+  assert.deepStrictEqual(on.map(r => r.id), ['er_ac0a1014df13bb9fe7349db4ab4724a8', 'er_c2']);
+  assert.strictEqual(on[0].kind, 'schedule');
+  const one = sc.buildScheduleAlertReminders(undefined, undefined, { scheduleAlertOverrides: { er_c2: true } }, NOW, [mine[0], lec]);
+  assert.deepStrictEqual(one.map(r => r.id), ['er_c2']);
+  assert.ok(sc.scheduleAlertCandidateIds(undefined, undefined, NOW, mine).has('er_ac0a1014df13bb9fe7349db4ab4724a8'));
+  assert.ok(!sc.isScheduleAlertOn({ ...items[0] }, { scheduleAlertCategories: ['class', 'other'] }));
+
+  // 받기: 세션 없음(로그인 화면으로 302) → checkSession(이룸 client_id) → loginProc(토큰, Referer sso2, 리다이렉트 안 따라감) → 목록
+  //   한 쪽 10개가 모두 마감 전이면 다음 쪽, 마감 전이 하나도 없는 쪽에서 멈춤. 비밀번호 로그인은 하지 않음
+  const origGet = HttpClient.get, origPost = HttpClient.post;
+  const calls = [];
+  let loggedIn = false;
+  const open10 = Array.from({ length: 10 }, (_, i) => card({ id: `o${i}`, apply: '2026.12.01 00:00~2026.12.30 18:00' }));
+  const pages = {
+    1: page(open10),
+    2: page([card({ id: 'o10', apply: '2026.12.01 00:00~2026.12.31 18:00' }), ...Array.from({ length: 9 }, (_, i) => card({ id: `c${i}`, apply: '2026.11.01 00:00~2026.11.30 18:00' }))]),
+    3: page(Array.from({ length: 10 }, (_, i) => card({ id: `d${i}`, apply: '2026.10.01 00:00~2026.10.30 18:00' }))),
+    4: page(open10),
+  };
+  try {
+    HttpClient.get = async (o) => {
+      const path = o.url.replace(/^https:\/\/[^/]+/, '');
+      if (path.includes('checkSession.do')) {
+        calls.push('GET checkSession');
+        assert.strictEqual(o.params.client_id, '9942b96973b3473e9a745dcfbf0025d6');
+        assert.strictEqual(o.params.redirect_uri, 'https://result.hs.ac.kr/comm/login/user/loginProc.do');
+        assert.ok(o.disableRedirects, 'SSO 리다이렉트는 따라가지 않음');
+        // 12-13 실제 응답 모양 (세션이 있으면 action이 redirect_uri)
+        return { status: 200, headers: {}, url: '', data: '<form id="returnForm" action="https://result.hs.ac.kr/comm/login/user/loginProc.do" method="POST">\r\n\t<input type="hidden" id="access_token" name="access_token" value="TOK"/>\r\n\t<input type="hidden" id="request_redirect_uri" name="request_redirect_uri" value=""/></form>' };
+      }
+      assert.strictEqual(path, '/ptfol/imng/icmpNsbjtPgm/findIcmpNsbjtPgmList.do');
+      assert.ok(o.disableRedirects);
+      assert.strictEqual(o.params.sort, '0002');
+      assert.strictEqual(o.params.operYySh, '0000');
+      const n = o.params['paginationInfo.currentPageNo'];
+      calls.push(`GET list ${n}`);
+      if (!loggedIn) return { status: 302, headers: { Location: '/comm/login/user/login.do' }, url: '', data: '' };
+      return { status: 200, headers: {}, url: '', data: pages[n] };
+    };
+    HttpClient.post = async (o) => {
+      const path = o.url.replace(/^https:\/\/[^/]+/, '');
+      calls.push(`POST ${path}${o.disableRedirects ? ' noredir' : ''}`);
+      assert.ok(!/authoriza|token2/.test(path), '비밀번호 로그인 안 함');
+      assert.strictEqual(path, '/comm/login/user/loginProc.do');
+      assert.strictEqual(o.headers.Referer, 'https://sso2.hs.ac.kr/', 'Referer가 없으면 error_referer');
+      assert.ok(o.data.includes('access_token=TOK'));
+      loggedIn = true;
+      return { status: 303, headers: { Location: '/index.do' }, url: '', data: '' };
+    };
+    const got = await es.fetchOpenPrograms(NOW);
+    assert.deepStrictEqual(calls, ['GET list 1', 'GET checkSession', 'POST /comm/login/user/loginProc.do noredir', 'GET list 1', 'GET list 2', 'GET list 3']);
+    assert.deepStrictEqual(got.map(p => p.id), [...Array.from({ length: 10 }, (_, i) => `o${i}`), 'o10']);
+
+    // 세션이 있으면 바로 받음, 마감 전이 섞인 쪽(2)에서 이어서 3쪽까지 → 3쪽에서 멈춤
+    calls.length = 0;
+    await es.fetchOpenPrograms(NOW);
+    assert.deepStrictEqual(calls, ['GET list 1', 'GET list 2', 'GET list 3']);
+
+    // 중간 쪽에서 세션이 끊기면 일부만 돌려주지 않고 실패
+    const getAll = HttpClient.get;
+    HttpClient.get = async (o) => (o.params?.['paginationInfo.currentPageNo'] === '2' ? { status: 302, headers: {}, url: '', data: '' } : getAll(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /이룸/);
+    // 첫 쪽에 카드가 없으면(화면 구조 변경) 실패 → 저장된 값을 비우지 않음
+    HttpClient.get = async (o) => (o.url.includes('List.do') ? { status: 200, headers: {}, url: '', data: page([]) } : getAll(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /읽지 못했/);
+    HttpClient.get = getAll;
+
+    // SSO 세션이 없으면(토큰 없음) 실패 → 호출한 쪽이 이전 값 유지
+    loggedIn = false;
+    const getOk = HttpClient.get;
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<html>login</html>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    // 세션이 없을 때 SSO 응답(12-13 실제): 빈 토큰으로 sso2 첫 화면에 보내는 폼 → 이룸에 아무것도 보내지 않고 실패
+    let posted = 0;
+    const postOk2 = HttpClient.post;
+    HttpClient.post = async (o) => { posted++; return postOk2(o); };
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<form id="returnForm" action="https://sso2.hs.ac.kr" method="POST"><input type="hidden" id="access_token" name="access_token" value=""/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    // 다른 곳으로 가는 폼의 토큰은 이룸에 넘기지 않음 (다른 서비스용 토큰)
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<form action="https://ucheck.hs.ac.kr/sso/main/checkRefreshToken.jsp"><input type="hidden" name="access_token" value="OTHER"/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 200, headers: {}, url: '', data: '<form action="https://result.hs.ac.kr/comm/login/user/loginProc.do.evil.example/"><input type="hidden" name="access_token" value="OTHER"/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    // SSO가 리다이렉트로 답하면(로그인 화면) 따라가지 않고 실패
+    HttpClient.get = async (o) => (o.url.includes('checkSession') ? { status: 302, headers: { Location: 'https://sso2.hs.ac.kr/login.do' }, url: '', data: '<form action="https://result.hs.ac.kr/comm/login/user/loginProc.do"><input name="access_token" value="TOK"/></form>' } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /SSO/);
+    assert.strictEqual(posted, 0, '토큰을 이룸에 보내지 않음');
+    HttpClient.post = postOk2;
+    // 너무 큰 응답은 읽지 않음
+    loggedIn = true;
+    HttpClient.get = async (o) => (o.url.includes('List.do') ? { status: 200, headers: {}, url: '', data: page(open10) + ' '.repeat(2_000_001) } : getOk(o));
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /너무 커서/);
+    loggedIn = false;
+    // 로그인했는데도 목록이 로그인 화면이면 실패
+    HttpClient.get = getOk;
+    HttpClient.post = async () => ({ status: 303, headers: {}, url: '', data: '' });
+    await assert.rejects(() => es.fetchOpenPrograms(NOW), /이룸/);
+  } finally {
+    HttpClient.get = origGet;
+    HttpClient.post = origPost;
+  }
+  console.log('  -> Test 62 e-Room non-subject programs PASSED');
+}
+
 console.log('\n======================================================');
-console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (55/55)');
+console.log('🎉 ALL HSCTIS, NEXACRO, LMS NOTICES, TODOLIST, NOTIFICATIONS & DDAY TESTS PASSED! (62/62)');
 console.log('======================================================\n');
 
 
