@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
 import { UserConfig } from '../types';
-import { SCHOOL_SOURCES, SOURCE_GROUPS, deptSourcesFor } from '../data/schoolSources';
+import { deptSourcesFor } from '../data/schoolSources';
 import { SCHEDULE_CATEGORIES } from '../utils/schedule';
 import { getBackgroundSyncStatus, BackgroundSyncStatus } from '../services/backgroundSync';
 import { isDebugBuild } from '../services/debugLog';
@@ -13,7 +12,9 @@ import {
   openNotificationSettings,
   SystemStatus,
 } from '../services/appShell';
-import { CheckRow, RowText, SectionTitle, SelectRow, ToggleRow, sectionClass } from './settingsUi';
+import { CheckRow, NavRow, RowText, SectionNote, SectionTitle, SelectRow, ToggleRow, sectionClass } from './settingsUi';
+import { NoticeBanner, V2Icon } from './v2';
+import { SourcesScreen, useSourceSets } from './v2/SourcesScreen';
 
 interface NotificationSettingsViewProps {
   config: UserConfig;
@@ -21,6 +22,7 @@ interface NotificationSettingsViewProps {
   onUpdate: (patch: Partial<UserConfig>) => Promise<void>;
   /** 학적·LMS의 학과·전공 이름 (학과 게시판 자동 추적) */
   deptNames?: Array<string | undefined>;
+  onToast?: (msg: string) => void;
 }
 
 /** 목록 설정(config의 id 배열)에 하나를 넣거나 빼기 */
@@ -29,14 +31,13 @@ const toggleId = (list: string[] | undefined, id: string, on: boolean) =>
 
 /**
  * 설정 > 알림. 알림 항목이 많아 설정 첫 화면에서 분리하고 종류별로 나눔:
- * 전체 → LMS → 마감 → 학교 일정 → 학교 게시판 → 백그라운드 확인 → 알림이 안 올 때
+ * 전체 → LMS → 마감 → 학교 일정 → 학교 게시판(구독 관리) → 백그라운드 확인 → 알림이 안 올 때
  */
-export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> = ({ config, onUpdate, deptNames = [] }) => {
+export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> = ({ config, onUpdate, deptNames = [], onToast }) => {
   const release = isReleaseBuild();
-  const on = new Set(config.schoolBoardAlerts || []);
+  const { subscribed, alerts } = useSourceSets(config);
   const myDepts = deptSourcesFor(...deptNames);
-  const myDeptIds = new Set(myDepts.map(s => s.id));
-  const [showAllDepts, setShowAllDepts] = useState(myDepts.length === 0);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [bgStatus, setBgStatus] = useState<BackgroundSyncStatus | null>(null);
   const refreshBgStatus = () => getBackgroundSyncStatus().then(setBgStatus);
   useEffect(() => {
@@ -72,7 +73,7 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
   const bgStatusText = !bgOn || !pushOn ? '꺼짐' : bgStatus?.lastStatus || '대기 중';
 
   return (
-    <div className="space-y-2">
+    <div className="pt-1.5">
       <div className={sectionClass}>
         <ToggleRow
           title="푸시 알림"
@@ -118,7 +119,6 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
 
       {/* 학교 일정(학사일정·신청 기간) 열림·마감 알림: 카테고리별, 기본 모두 꺼짐. 일정 상세에서 하나씩도 켜고 끔 */}
       <SectionTitle>학교 일정</SectionTitle>
-      <p className="px-1 text-body-m text-on-surface-muted break-keep">마감 전날과 당일에 알려 줘요. 신청이 열린 건 학사를 새로고침할 때 확인해요.</p>
       <div className={sectionClass}>
         {SCHEDULE_CATEGORIES.map(c => (
           <ToggleRow
@@ -140,46 +140,23 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
         />
       </div>
 
-      {/* 학교 새 글 출처: 묶음별. 기본 5개는 늘 받고 알림만 켬, 나머지는 켜면 받아서 소식 > 학교에 보이고 알림도 옴 (기본 모두 꺼짐, 내 학과만 자동으로 켬) */}
+      <SectionNote>마감 전날과 당일에 알려 줘요. 신청이 열린 건 학사를 새로고침할 때 확인해요.</SectionNote>
+
+      {/* 출처마다 구독(목록)과 알림(새 글)을 따로 켬 → 캠퍼스 > 소식과 같은 구독 관리 화면 */}
       <SectionTitle>학교 게시판 새 글</SectionTitle>
-      <p className="px-1 text-body-m text-on-surface-muted break-keep">
-        켠 게시판은 소식 &gt; 학교에 보이고 새 글이 오면 알려 드려요. 앱을 열어 새로고침할 때 확인해요.
-      </p>
-      {SOURCE_GROUPS.map(g => {
-        const all = SCHOOL_SOURCES.filter(s => s.group === g.id);
-        const shown = g.id === 'dept' && !showAllDepts ? all.filter(s => myDeptIds.has(s.id) || on.has(s.id)) : all;
-        return (
-          <React.Fragment key={g.id}>
-            <h3 className="px-1 pt-1 text-body-m font-semibold text-on-surface-muted">{g.name}</h3>
-            {g.id === 'dept' && (
-              <p className="px-1 text-body-s text-on-surface-muted break-keep">
-                {myDepts.length > 0
-                  ? `학적에서 찾은 내 학과: ${myDepts.map(s => s.name).join(', ')}`
-                  : '학적에서 학과 게시판을 찾지 못했어요. 아래에서 직접 골라 주세요.'}
-              </p>
-            )}
-            <div className={sectionClass}>
-              {shown.map(s => (
-                <ToggleRow
-                  key={s.id}
-                  title={s.name}
-                  description={s.backgroundCheck === false ? '앱을 열 때만 확인해요' : s.base ? undefined : myDeptIds.has(s.id) ? '내 학과' : undefined}
-                  checked={on.has(s.id)}
-                  onChange={v => onUpdate({ schoolBoardAlerts: toggleId(config.schoolBoardAlerts, s.id, v) })}
-                  // 기본 5개는 알림만이라 푸시가 꺼지면 의미가 없음. 나머지는 받기도 겸해서 늘 고를 수 있음
-                  disabled={s.base && !pushOn}
-                />
-              ))}
-              {/* 내 학과도 켠 학과도 없으면 접을 것이 없음 (접으면 목록이 비어 버림) */}
-              {g.id === 'dept' && (myDepts.length > 0 || all.some(s => on.has(s.id))) && (
-                <button onClick={() => setShowAllDepts(v => !v)} className="w-full min-h-12 text-body-m font-semibold text-primary">
-                  {showAllDepts ? (myDepts.length > 0 ? '내 학과만 보기' : '켠 학과만 보기') : `다른 학과 게시판 보기 (${all.length}개)`}
-                </button>
-              )}
-            </div>
-          </React.Fragment>
-        );
-      })}
+      <div className={sectionClass}>
+        <NavRow
+          title="학교 출처별 새 글"
+          description={`구독 ${subscribed.size}곳 · 알림 ${alerts.size}곳`}
+          value="출처 관리"
+          onClick={() => setSourcesOpen(true)}
+        />
+      </div>
+      <SectionNote>
+        {myDepts.length > 0
+          ? `학적에서 찾은 내 학과: ${myDepts.map(s => s.name).join(', ')}`
+          : '학적에서 학과 게시판을 찾지 못했어요. 출처 관리에서 직접 골라 주세요.'}
+      </SectionNote>
 
       <SectionTitle>앱이 꺼져 있을 때</SectionTitle>
       <div className={sectionClass}>
@@ -203,14 +180,21 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
           onChange={v => onUpdate({ syncIntervalMinutes: Number(v) })}
           disabled={!bgOn || !pushOn}
         />
-        <div className="min-h-[56px] flex items-center gap-3 pl-4 pr-1 py-1.5">
+        <div className="min-h-[56px] flex items-center gap-3 pl-4 pr-1.5 py-1.5">
           <RowText title="마지막 확인" description={[bgStatus?.lastSyncTime, bgStatusText].filter(Boolean).join(', ')} />
-          <button onClick={refreshBgStatus} aria-label="상태 새로고침" className="w-12 h-12 flex items-center justify-center text-on-surface-muted">
-            <RefreshCw className="w-5 h-5" />
+          <button
+            type="button"
+            onClick={refreshBgStatus}
+            aria-label="상태 새로고침"
+            className="w-11 h-11 rounded-full grid place-items-center text-ink-2 active:bg-surface-2"
+          >
+            <V2Icon name="sync" size={19} />
           </button>
         </div>
       </div>
-      <p className="px-1 text-body-m text-on-surface-muted break-keep">PC에서 LMS를 쓰는 중에 로그아웃되지 않게, 로그인이 끊겨 있으면 다시 로그인하지 않고 건너뛰어요.</p>
+      <NoticeBanner icon="shield">
+        PC에서 LMS를 쓰는 중에 로그아웃되지 않게, 로그인이 끊겨 있으면 다시 로그인하지 않고 건너뛰어요.
+      </NoticeBanner>
 
       {sysStatus && pushOn && (
         <>
@@ -246,6 +230,15 @@ export const NotificationSettingsView: React.FC<NotificationSettingsViewProps> =
             />
           </div>
         </>
+      )}
+
+      {sourcesOpen && (
+        <SourcesScreen
+          config={config}
+          onUpdateConfig={onUpdate}
+          onBack={() => setSourcesOpen(false)}
+          onToast={onToast}
+        />
       )}
     </div>
   );

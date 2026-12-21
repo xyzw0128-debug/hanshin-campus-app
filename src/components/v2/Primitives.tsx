@@ -62,6 +62,66 @@ export function SegmentedControl<T extends string>({
 }
 
 /* ============================================================================
+   SlidingSegments — 학습 탭 세그먼트: 선택 칸이 미끄러지고, 새 소식은 숫자 대신 점으로 알림
+   ============================================================================ */
+export function SlidingSegments<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  className = '',
+}: {
+  options: ReadonlyArray<{ id: T; label: string; dot?: boolean }>;
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel?: string;
+  className?: string;
+}) {
+  const index = Math.max(0, options.findIndex(o => o.id === value));
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className={`relative grid h-[42px] p-[3px] mx-4 mt-1 rounded-[12px] bg-surface-2 ${className}`}
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute inset-y-[3px] left-[3px] rounded-[9px] bg-raise shadow-[0_1px_2px_rgba(17,19,26,0.12)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
+        style={{
+          width: `calc((100% - 6px) / ${options.length})`,
+          transform: `translateX(${index * 100}%)`,
+        }}
+      />
+      {options.map(opt => {
+        const active = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(opt.id)}
+            className={`relative z-[1] rounded-[9px] inline-flex items-center justify-center gap-1 text-[13.5px] font-semibold whitespace-nowrap transition-colors after:content-[''] after:absolute after:-inset-y-1 after:inset-x-0 ${
+              active ? 'text-ink' : 'text-ink-3'
+            }`}
+          >
+            {opt.label}
+            {opt.dot && (
+              <span
+                role="img"
+                aria-label="새 글 있음"
+                className="w-1.5 h-1.5 rounded-full bg-accent shrink-0 self-start mt-2.5"
+              />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ============================================================================
    FilterChips — 가로 스크롤 필터 칩 (우측 페이드 + 44px 터치 확장)
    ============================================================================ */
 export interface ChipOption<T extends string> {
@@ -76,16 +136,64 @@ export function FilterChips<T extends string>({
   value,
   onChange,
   soft = false,
+  pill = false,
+  ariaLabel,
   className = '',
 }: {
   options: ReadonlyArray<ChipOption<T>>;
   value: T;
   onChange: (next: T) => void;
   soft?: boolean;
+  /** 학습 탭의 둥근 과목 칩 (양쪽 페이드) */
+  pill?: boolean;
+  ariaLabel?: string;
   className?: string;
 }) {
+  if (pill) {
+    return (
+      <div
+        role="group"
+        aria-label={ariaLabel}
+        className={`flex gap-1.5 px-4 pt-2.5 pb-1 overflow-x-auto no-scrollbar v2-chips-fade-both ${className}`}
+      >
+        {options.map(opt => {
+          const active = opt.id === value;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(opt.id)}
+              className={`relative shrink-0 h-[34px] px-[13px] rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 transition active:scale-95 after:content-[''] after:absolute after:-inset-y-[5px] after:-inset-x-0.5 ${
+                active ? 'bg-ink text-bg' : 'bg-bg text-ink-2 ring-1 ring-inset ring-line-strong'
+              }`}
+            >
+              {opt.dotColor && (
+                <span
+                  aria-hidden="true"
+                  className="w-[7px] h-[7px] rounded-[3px] shrink-0"
+                  style={{ backgroundColor: opt.dotColor }}
+                />
+              )}
+              <span>{opt.label}</span>
+              {typeof opt.count === 'number' && opt.count > 0 && (
+                <span className={`text-[11.5px] font-bold ${active ? 'opacity-70' : 'text-accent-ink'}`}>
+                  {opt.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+        <span aria-hidden="true" className="shrink-0 w-[18px]" />
+      </div>
+    );
+  }
   return (
-    <div className={`flex gap-1.5 px-4 py-2 overflow-x-auto no-scrollbar v2-chips-fade ${className}`}>
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={`flex gap-1.5 px-4 py-2 overflow-x-auto no-scrollbar v2-chips-fade ${className}`}
+    >
       {options.map(opt => {
         const active = opt.id === value;
         return (
@@ -122,6 +230,102 @@ export function FilterChips<T extends string>({
     </div>
   );
 }
+
+/* ============================================================================
+   StatusPill — 학습·홈 목록 오른쪽의 상태 알약 (solid = 24시간 안 마감)
+   ============================================================================ */
+export type PillTone = 'default' | 'solid' | 'urgent' | 'warn' | 'ok' | 'accent' | 'line';
+
+const PILL_CLASSES: Record<PillTone, string> = {
+  default: 'bg-surface-2 text-ink-2',
+  solid: 'bg-urgent text-white dark:text-[#1A0710]',
+  urgent: 'bg-urgent-soft text-urgent',
+  warn: 'bg-soon-soft text-soon-ink',
+  ok: 'bg-ok-soft text-ok',
+  accent: 'bg-accent text-on-accent',
+  line: 'bg-transparent text-ink-3 ring-1 ring-inset ring-line-strong',
+};
+
+export const StatusPill: React.FC<{
+  tone?: PillTone;
+  icon?: V2IconName;
+  children: React.ReactNode;
+  className?: string;
+  ariaLabel?: string;
+}> = ({ tone = 'default', icon, children, className = '', ariaLabel }) => (
+  <span
+    aria-label={ariaLabel}
+    className={`inline-flex items-center gap-1 h-[22px] px-2 rounded-full text-[11.5px] font-bold whitespace-nowrap shrink-0 ${PILL_CLASSES[tone]} ${className}`}
+  >
+    {icon && <V2Icon name={icon} size={12} strokeWidth={2.2} />}
+    {children}
+  </span>
+);
+
+/* ============================================================================
+   KvList — 이름·값 목록 (학사 화면). total 줄은 굵은 윗줄로 합계 표시
+   ============================================================================ */
+export interface KvItem {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  total?: boolean;
+  tone?: 'ok' | 'urgent' | 'soon';
+}
+
+export const KvList: React.FC<{ items: ReadonlyArray<KvItem>; className?: string }> = ({
+  items,
+  className = '',
+}) => (
+  <dl className={`mx-4 ${className}`}>
+    {items.map((it, i) => (
+      <div
+        key={i}
+        className={`flex justify-between gap-3 py-[11px] ${
+          it.total ? 'border-t-[1.5px] border-ink text-[16px]' : 'border-t border-line text-[14px]'
+        }`}
+      >
+        <dt className="text-ink-2 min-w-0">{it.label}</dt>
+        <dd
+          className={`font-semibold text-right break-words min-w-0 ${
+            it.tone === 'ok'
+              ? 'text-ok'
+              : it.tone === 'urgent'
+                ? 'text-urgent'
+                : it.tone === 'soon'
+                  ? 'text-soon-ink'
+                  : 'text-ink'
+          }`}
+        >
+          {it.value}
+        </dd>
+      </div>
+    ))}
+  </dl>
+);
+
+/** 서브화면·탭 안의 작은 섹션 이름 (13px) */
+export const SectionLabel: React.FC<{
+  children: React.ReactNode;
+  action?: { label: string; onClick: () => void };
+  meta?: React.ReactNode;
+  className?: string;
+}> = ({ children, action, meta, className = '' }) => (
+  <div
+    className={`flex items-baseline justify-between gap-2 px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2 ${className}`}
+  >
+    <h2 className="min-w-0">{children}</h2>
+    {meta && <span className="text-[12px] font-medium text-ink-3">{meta}</span>}
+    {action && (
+      <button
+        type="button"
+        onClick={action.onClick}
+        className="text-[12px] font-medium text-accent-ink py-2.5 pl-2.5 -my-2.5"
+      >
+        {action.label}
+      </button>
+    )}
+  </div>
+);
 
 /* ============================================================================
    Badge — 6종 시맨틱 뱃지

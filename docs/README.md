@@ -13,6 +13,7 @@
 | --- | --- |
 | [`HANDOFF.md`](../HANDOFF.md) | 현재 작업 위치, 확정 결정(D1~D5), 단계별 로드맵, 세션 인수인계 |
 | [`docs/v2-ui-redesign.md`](v2-ui-redesign.md) | **`v2.0.0` UI 전면 재구성 설계·로드맵 (U0~U5)** — 5탭(`오늘·학습·수업·캠퍼스·나`), 새 디자인 토큰, 신규 수집기 화면 연결 |
+| [`docs/in-app-browser-plan.md`](in-app-browser-plan.md) | **인앱 LMS WebView 브라우저 도입 메모** — Opus 기술·보안 검토 반영(보류 · 추후 착수) |
 | [`docs/db-redesign.md`](db-redesign.md) | 내장 SQLite DB 재설계 문서 트리 목차 (`docs/db-redesign/**`) |
 | [`docs/ia-redesign.md`](ia-redesign.md) | 구 5탭(`오늘`·`할 일`·`소식`·`수업`·`학사`) 화면 구성·딥링크 변환표 *(구현 중 참고)* |
 | [`docs/design-tokens.md`](design-tokens.md) | 구 디자인 토큰 규칙 *(U0에서 새 시맨틱 토큰으로 교체 예정)* |

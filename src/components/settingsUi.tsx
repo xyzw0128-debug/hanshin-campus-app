@@ -1,22 +1,35 @@
 import React from 'react';
-import { CheckCircle2, AlertCircle, ChevronRight, ExternalLink } from 'lucide-react';
-import { Toggle } from './Toggle';
+import { SectionLabel, SwitchToggle, V2Icon, type V2IconName } from './v2';
 
-/** 설정·알림·앱 정보 화면이 같이 쓰는 줄·묶음 모양 */
-export const sectionClass = 'bg-surface-container border border-outline-variant rounded-card overflow-hidden inset-lines';
+/** 설정·알림·앱 정보 화면이 같이 쓰는 줄·묶음 모양 (바깥 틀 SubScreen에는 좌우 여백이 없음) */
+export const sectionClass = 'mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line';
 export const smallButtonClass =
-  'min-h-11 px-3.5 text-body-m font-semibold rounded-[10px] bg-primary text-on-primary disabled:opacity-40 whitespace-nowrap';
+  "relative shrink-0 h-8 px-2.5 rounded-[7px] bg-accent text-on-accent text-[12px] font-semibold whitespace-nowrap disabled:opacity-40 after:content-[''] after:absolute after:-inset-1.5";
 const rowClass = 'w-full min-h-[56px] flex items-center gap-3 px-4 py-2.5 text-left';
 
-export const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <h2 className="text-title-m text-on-surface px-1 pt-3">{children}</h2>
+export const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => <SectionLabel>{children}</SectionLabel>;
+
+/** 묶음 아래·위 짧은 설명 */
+export const SectionNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p className="px-4 pt-2 text-[12px] leading-[18px] text-ink-2 break-keep">{children}</p>
+);
+
+/** 줄 앞 32px 아이콘 칸 */
+export const RowLead: React.FC<{ icon: V2IconName; urgent?: boolean }> = ({ icon, urgent }) => (
+  <span
+    className={`w-8 h-8 rounded-[8px] bg-bg dark:bg-surface-2 grid place-items-center shrink-0 ${
+      urgent ? 'text-urgent' : 'text-ink-2'
+    }`}
+  >
+    <V2Icon name={icon} size={18} />
+  </span>
 );
 
 /** 제목과 그 아래 설명 */
 export const RowText: React.FC<{ title: React.ReactNode; description?: React.ReactNode }> = ({ title, description }) => (
   <span className="flex-1 min-w-0">
-    <span className="block text-body-l font-semibold text-on-surface break-keep">{title}</span>
-    {description && <span className="block text-body-m text-on-surface-muted break-keep">{description}</span>}
+    <span className="block text-[15px] leading-[21px] font-medium text-ink break-keep">{title}</span>
+    {description && <span className="block mt-0.5 text-[12px] leading-4 text-ink-2 break-keep">{description}</span>}
   </span>
 );
 
@@ -29,28 +42,24 @@ export const ToggleRow: React.FC<{
 }> = ({ title, description, checked, onChange, disabled }) => (
   <div className={`${rowClass} ${disabled ? 'opacity-50' : ''}`}>
     <RowText title={title} description={description} />
-    <Toggle checked={checked} onChange={onChange} label={title} disabled={disabled} />
+    <SwitchToggle checked={checked} onChange={onChange} ariaLabel={title} disabled={disabled} />
   </div>
 );
 
 /** 누르면 다른 화면이나 바깥 사이트로 가는 줄 */
 export const NavRow: React.FC<{
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   value?: string;
-  icon?: React.ComponentType<{ className?: string }>;
+  icon?: V2IconName;
   external?: boolean;
   onClick: () => void;
-}> = ({ title, description, value, icon: Icon, external, onClick }) => (
-  <button onClick={onClick} className={rowClass}>
-    {Icon && <Icon className="w-[22px] h-[22px] text-primary flex-none" />}
+}> = ({ title, description, value, icon, external, onClick }) => (
+  <button type="button" onClick={onClick} className={`${rowClass} active:bg-surface-2`}>
+    {icon && <RowLead icon={icon} />}
     <RowText title={title} description={description} />
-    {value && <span className="text-body-m text-on-surface-muted whitespace-nowrap">{value}</span>}
-    {external ? (
-      <ExternalLink className="w-[18px] h-[18px] text-on-surface-muted flex-none" />
-    ) : (
-      <ChevronRight className="w-[18px] h-[18px] text-on-surface-muted flex-none" />
-    )}
+    {value && <span className="text-[13px] font-semibold text-accent-ink whitespace-nowrap">{value}</span>}
+    <V2Icon name={external ? 'ext' : 'chev'} size={16} className="text-ink-3 shrink-0" />
   </button>
 );
 
@@ -68,7 +77,7 @@ export const SelectRow: React.FC<{
       value={value}
       disabled={disabled}
       onChange={e => onChange(e.target.value)}
-      className="min-h-11 max-w-[60%] bg-surface-container text-body-m text-on-surface-muted text-right focus:outline-none"
+      className="h-11 max-w-[60%] bg-surface text-[13px] font-semibold text-accent-ink text-right outline-none"
     >
       {options.map(([v, label]) => (
         <option key={v} value={v}>
@@ -79,17 +88,38 @@ export const SelectRow: React.FC<{
   </label>
 );
 
-export const ThemeRow: React.FC<{ value: string; onChange: (v: 'system' | 'light' | 'dark') => void }> = ({ value, onChange }) => (
-  <SelectRow
-    title="테마"
-    value={value}
-    options={[
-      ['system', '휴대폰 설정대로'],
-      ['light', '밝게'],
-      ['dark', '어둡게'],
-    ]}
-    onChange={v => onChange(v as 'system' | 'light' | 'dark')}
-  />
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+/** 화면 테마 3칸 고르기 */
+export const ThemePicker: React.FC<{ value: string; onChange: (v: ThemeMode) => void }> = ({ value, onChange }) => (
+  <div className="flex gap-1.5 px-4 pt-1" role="radiogroup" aria-label="화면 테마">
+    {(
+      [
+        ['light', '라이트', 'sun'],
+        ['dark', '다크', 'moon'],
+        ['system', '시스템', 'auto'],
+      ] as const
+    ).map(([k, label, icon]) => {
+      const checked = value === k;
+      return (
+        <button
+          key={k}
+          type="button"
+          role="radio"
+          aria-checked={checked}
+          onClick={() => onChange(k)}
+          className={`flex-1 h-[72px] rounded-surface flex flex-col items-center justify-center gap-1.5 text-[13px] transition-colors ${
+            checked
+              ? 'bg-accent-soft text-accent-ink font-bold ring-[1.5px] ring-inset ring-accent'
+              : 'bg-surface text-ink-2 font-medium'
+          }`}
+        >
+          <V2Icon name={icon} size={22} />
+          <span>{label}</span>
+        </button>
+      );
+    })}
+  </div>
 );
 
 /** 알림이 늦거나 안 오는 원인 한 줄: 괜찮으면 체크, 아니면 설정 열기 버튼 */
@@ -102,10 +132,14 @@ export const CheckRow: React.FC<{ title: string; ok: boolean; okText: string; ba
   onFix,
 }) => (
   <div className={rowClass}>
-    {ok ? <CheckCircle2 className="w-5 h-5 text-done flex-none" /> : <AlertCircle className="w-5 h-5 text-soon flex-none" />}
+    <span
+      className={`w-[26px] h-[26px] rounded-full grid place-items-center shrink-0 ${ok ? 'bg-ok-soft text-ok' : 'bg-soon-soft text-soon-ink'}`}
+    >
+      <V2Icon name={ok ? 'check' : 'warn'} size={15} />
+    </span>
     <RowText title={title} description={ok ? okText : badText} />
     {!ok && (
-      <button onClick={onFix} className={smallButtonClass}>
+      <button type="button" onClick={onFix} className={smallButtonClass}>
         {action}
       </button>
     )}

@@ -15,6 +15,7 @@ import {
   loadCachedPhonebook,
   type V2IconName,
 } from './v2';
+import { Highlight } from './v2/Highlight';
 
 const SUGGESTIONS = ['과제', '퀴즈', '강의실', '기말고사', '수강철회', '교무팀', '도서관'];
 
@@ -194,7 +195,7 @@ export const SearchOverlay: React.FC<{
       aria-label="통합 검색"
       className="fixed inset-0 max-w-md mx-auto z-40 flex flex-col bg-bg v2-view-in"
     >
-      <div className="flex items-center gap-1 pl-3 pr-2 py-2 shrink-0 border-b border-line">
+      <div className="flex items-center gap-1 pl-3 pr-2 py-2 shrink-0">
         <label className="flex-1 flex items-center gap-2 h-11 px-3 rounded-surface bg-surface text-ink-3">
           <V2Icon name="search" size={18} />
           <input
@@ -285,8 +286,8 @@ export const SearchOverlay: React.FC<{
                       <V2Icon name={g.icon} size={16} />
                     </span>
                     <span className="flex-1 min-w-0">
-                      <b className="block text-[14px] font-semibold text-ink truncate">{r.title}</b>
-                      <span className="block text-[12px] text-ink-2 truncate">{r.sub}</span>
+                      <b className="block text-[14px] font-semibold text-ink truncate"><Highlight text={r.title} query={q} /></b>
+                      <span className="block text-[12px] text-ink-2 truncate"><Highlight text={r.sub} query={q} /></span>
                     </span>
                     <V2Icon name="chev" size={16} className="text-ink-3 shrink-0" />
                   </button>

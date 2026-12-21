@@ -5,9 +5,8 @@ import { RotateCw } from 'lucide-react';
 import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice, StudentProfile, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
 import { displayEnd, findNewPrograms, schedulePrograms } from './utils/nonsubject';
-import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, nearestScheduleHint, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
 import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
-import { Toggle } from './components/Toggle';
 import { loadConfig, saveConfig, clearSecureStorage, removeLegacyAppState } from './services/storage';
 import { loadAppStateFromDb, mergeHomepage, migrateLegacyStateIfNeeded } from './services/appStateDb';
 import { LmsScraperService } from './services/lmsScraper';
@@ -118,11 +117,10 @@ import { accountScopeFor, GUEST_SCOPE, normalizeUserId, type AccountScope } from
 import { DetailBottomSheet } from './components/DetailBottomSheet';
 import { TodayView, HomeHeader } from './components/TodayView';
 import { buildNewsRows } from './components/NewsInbox';
-import type { GuestTab } from './components/GuestView';
 import { SetupState, setupSteps, SetupView } from './components/SetupView';
-import { BottomNav, PageHeader } from './components/v2/Shell';
+import { BottomNav, HeaderIconButton, PageHeader, ThemeFlipButton, type PageHeaderProps } from './components/v2/Shell';
+import { SwitchToggle } from './components/v2/Primitives';
 import { OperationalBanners } from './components/v2/OperationalBanners';
-import { V2Icon } from './components/v2/Icons';
 import type { MeDetailScreen } from './components/v2/MeView';
 import { resolveV2OpenTarget, type CampusSeg, type ClassSeg, type LearnSeg, type V2Tab } from './utils/v2Nav';
 import { SchoolNoticeSheet, ScheduleSheet, ScheduleItem, buildScheduleItems } from './components/NewsViews';
@@ -136,8 +134,9 @@ const CampusView = lazy(() => import('./components/v2/CampusView').then(m => ({ 
 const MeView = lazy(() => import('./components/v2/MeView').then(m => ({ default: m.MeView })));
 const CourseLinkSubScreen = lazy(() => import('./components/v2/MeView').then(m => ({ default: m.CourseLinkSubScreen })));
 const GuestView = lazy(() => import('./components/GuestView').then(m => ({ default: m.GuestView })));
-const ClassesHeader = lazy(() => import('./components/ClassesView').then(m => ({ default: m.ClassesHeader })));
-const CourseDetail = lazy(() => import('./components/ClassesView').then(m => ({ default: m.CourseDetail })));
+const CourseScreen = lazy(() => import('./components/v2/CourseScreen').then(m => ({ default: m.CourseScreen })));
+const AlertsScreen = lazy(() => import('./components/v2/AlertsScreen').then(m => ({ default: m.AlertsScreen })));
+const SyncSheet = lazy(() => import('./components/v2/SyncSheet').then(m => ({ default: m.SyncSheet })));
 const SearchOverlay = lazy(() => import('./components/SearchOverlay').then(m => ({ default: m.SearchOverlay })));
 const RulesScreen = lazy(() => import('./components/AcademicScreens').then(m => ({ default: m.RulesScreen })));
 const WidgetView = lazy(() => import('./components/WidgetView').then(m => ({ default: m.WidgetView })));
@@ -240,7 +239,7 @@ export const App: React.FC = () => {
   const authEpochRef = useRef(0);
   // 로그인 직후 게스트 DB의 학교 공지 캐시·기준 번호를 옮겨 받을 대상 키 (`u:<정규화 아이디>`, 5단계). 한 번 쓰면 비움
   const guestImportKeyRef = useRef<string | null>(null);
-  // 진행 중인 로그아웃 정리 작업: 직후 onLogin·openGuestNews가 쿠키/DB 삭제와 겹치지 않게 기다린다
+  // 진행 중인 로그아웃 정리 작업: 직후 onLogin·loadGuestNews가 쿠키/DB 삭제와 겹치지 않게 기다린다
   const logoutPromiseRef = useRef<Promise<void> | null>(null);
   const applyConfig = useCallback((next: UserConfig | null, bumpAuthEpoch = false) => {
     if (bumpAuthEpoch) authEpochRef.current += 1;
@@ -361,13 +360,11 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [todoSub, setTodoSub] = useState<ViewState['todoSub']>('all');
   const [newsSub, setNewsSub] = useState<ViewState['newsSub']>('all');
-  // 소식 > 학교 공지의 게시판 칩, 열어 둔 일정 상세, 학사 규정에서 바로 보여 줄 섹션
-  const [schoolBoard, setSchoolBoard] = useState<string>('all');
+  // 열어 둔 학교 공지·일정 상세
   const [selectedSchool, setSelectedSchool] = useState<HomepageNotice | null>(null);
   const [selectedSchedule, setSelectedSchedule] = useState<ScheduleItem | null>(null);
-  // 로그인 전 학교 소식 보기 (홈페이지는 로그인이 필요 없음, docs/ia-redesign.md 2.2·3.3)
-  const [guestNews, setGuestNews] = useState(false);
-  const [guestSub, setGuestSub] = useState<GuestTab>('school');
+  // 로그인 전에는 공개 5탭(GuestView)이 기본이고, 로그인 화면은 그 위에 열린다 (뒤로가기로 닫음)
+  const [loginOpen, setLoginOpen] = useState(false);
   const [guestLoading, setGuestLoading] = useState(false);
   const [academicSub, setAcademicSub] = useState<ViewState['academic']>('schedule');
   const [classesSub, setClassesSub] = useState<ViewState['classesSub']>('timetable');
@@ -385,6 +382,11 @@ export const App: React.FC = () => {
   const [campusSeg, setCampusSeg] = useState<CampusSeg>('news');
   const [meScreen, setMeScreen] = useState<MeDetailScreen>(null);
   const [courseLinkOpen, setCourseLinkOpen] = useState(false);
+  // 헤더: 알림함 서브화면 · 동기화 상태 시트 · 본문을 내렸을 때만 보이는 아래 선
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
   const [courseLinks, setCourseLinks] = useState<Record<string, string>>({});
   const [todoDoneIds, setTodoDoneIds] = useState<Set<string>>(() => new Set());
   const [todoHiddenIds, setTodoHiddenIds] = useState<Set<string>>(() => new Set());
@@ -444,22 +446,19 @@ export const App: React.FC = () => {
     return true;
   }, []);
 
-  /**
-   * 상단 ‹ 버튼: 안드로이드 뒤로가기와 같게 같은 탭 안에서 온 화면이 있으면 그리로(규정 → 학업 점검),
-   * 없으면 탭 안의 위 화면으로 (홈을 거쳐 온 과목 상세 → 과목 목록)
-   */
-  const goBackInTab = () => {
+  /** 과목 상세 닫기 (상단 ‹ 와 안드로이드 뒤로가기 공용): 열기 전에 보던 화면으로, 기록이 없으면 시간표로 */
+  const closeCourse = () => {
     const h = navHistoryRef.current;
-    const cur = viewRef.current;
     const prev = h[h.length - 1];
-    if (!prev || prev.tab !== cur.tab) {
+    if (!prev) {
       goUp();
       return;
     }
     const rest = h.slice(0, -1);
     navHistoryRef.current = rest;
     setNavHistory(rest);
-    const next = restoreView(cur, prev);
+    // 수업 탭에 과목 상세가 남아 나중에 다시 열리지 않게 과목은 비움
+    const next: ViewState = { ...restoreView({ ...viewRef.current, classesSub: 'timetable', courseId: null }, prev) };
     viewRef.current = next;
     applyView(next);
   };
@@ -484,16 +483,18 @@ export const App: React.FC = () => {
     applyView(v);
     academicSyncFailedRef.current = false;
     pendingOpenItemRef.current = null;
-    setSchoolBoard('all');
     setMeScreen(null);
     setCourseLinkOpen(false);
+    setAlertsOpen(false);
+    setSyncOpen(false);
+    setSourcesOpen(false);
     setSelectedSchool(null);
     setSelectedSchedule(null);
-    setGuestNews(false);
     setSearchOpen(false);
   }, []);
 
   const openCourse = (id: string) => {
+    setAlertsOpen(false);
     goTo({ tab: 'classes', classesSub: 'courses', courseId: id });
   };
 
@@ -548,7 +549,9 @@ export const App: React.FC = () => {
     setCourseLinks({});
     setSearchOpen(false);
     resetView();
+    // 화면·세션을 비운 뒤라 바로 로그인 화면을 연다. 이 화면은 스스로 로그인하지 않으므로 틀린 비밀번호를 다시 보내지 않음
     setLoginNotice(CREDENTIALS_REJECTED_NOTICE);
+    setLoginOpen(true);
     try {
       await saveConfig(next); // 비밀번호가 비면 보안 저장소의 비밀번호도 지움
       await configureBackgroundSync(false, base.syncIntervalMinutes ?? 30);
@@ -600,8 +603,8 @@ export const App: React.FC = () => {
     setSelectedSchool(null);
     setSelectedSchedule(null);
   };
+  // 뒤로가기는 SubpageLayout(SubScreen)이 등록함
   const closeTopSubpage = () => setSubpages(prev => prev.slice(0, -1));
-  useBackHandler(subpages.length > 0, closeTopSubpage);
 
   // 할 일·소식 검색 (null = 닫힘). 뒤로가기로 닫고, 다른 탭으로 가면 닫음
   const isLmsTab = activeTab === 'todo' || activeTab === 'news';
@@ -1022,14 +1025,16 @@ export const App: React.FC = () => {
   // ---------- 로그인 전 학교 소식 ----------
   // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 하루 1번, 공지 2시간에 1번).
   // 새 글 기준만 잡고 알림은 보내지 않음
-  const openGuestNews = async (force = false) => {
+  const loadGuestNews = async (force = false) => {
     if (logoutPromiseRef.current) await logoutPromiseRef.current;
-    setGuestNews(true);
+    const epoch = authEpochRef.current;
     setGuestLoading(true);
     try {
       const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), force, followedSources(config?.schoolBoardAlerts, config?.schoolBoardSubscribed));
       if (changed) {
-        const next = { ...stateRef.current, homepage: data };
+        // 받는 사이 로그인했으면 그 계정의 소식에 합침 (게스트 때 받은 것으로 덮지 않게)
+        const homepage = authEpochRef.current === epoch ? data : mergeHomepage(stateRef.current.homepage, data);
+        const next = { ...stateRef.current, homepage };
         stateRef.current = next;
         setState(next);
       }
@@ -1037,29 +1042,29 @@ export const App: React.FC = () => {
       // 새로고침인데 changed=false면 모두 실패, 처음 열 때는 받은 것도 저장된 것도 없을 때 실패로 봄
       const has =
         Object.values(data.notices || {}).some(l => l.length > 0) || Object.values(data.schedules || {}).some(l => l.length > 0);
-      if (!changed && (force || !has)) showToast('학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+      if (!changed && (force || !has) && authEpochRef.current === epoch) showToast('학교 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
     } catch (e) {
       console.warn('Guest homepage sync failed', e);
     } finally {
       setGuestLoading(false);
     }
   };
-  // 로그인 전 보기를 닫을 때 게시판·하위 탭도 처음으로 (로그인 뒤 소식 > 학교 공지와 같은 값을 씀)
-  const closeGuestNews = () => {
-    setGuestNews(false);
-    setSubpages([]);
-    setGuestSub('school');
-    setSchoolBoard('all');
-    setSelectedSchedule(null);
-  };
-  useBackHandler(guestNews && !(config?.userId && config?.userPw), closeGuestNews);
-  // 게시판을 열어 뒀으면 게시판 목록으로 먼저
-  useBackHandler(guestNews && !(config?.userId && config?.userPw) && schoolBoard !== 'all', () => setSchoolBoard('all'));
-  // 로그인 전 보기 중에 바로가기·알림이 오면 로그인 화면으로 (target은 로그인 뒤 처리)
   const hasAccount = !!(config?.userId && config?.userPw);
+  const configReady = !!config;
+  // 로그인하지 않은 채 열었거나 로그아웃하면 바로 공개 소식·학사일정을 채움 (받은 지 얼마 안 됐으면 요청하지 않음)
+  useEffect(() => {
+    if (configReady && !hasAccount) loadGuestNews();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configReady, hasAccount]);
+  // 로그인 전에 바로가기·알림이 오면 로그인 화면으로 (target은 로그인 뒤 처리)
   useEffect(() => {
     if (hasAccount) return;
-    const onEvent = () => closeGuestNews();
+    const onEvent = () => {
+      setSubpages([]);
+      setSelectedSchedule(null);
+      setSelectedSchool(null);
+      setLoginOpen(true);
+    };
     window.addEventListener('hsOpenTarget', onEvent);
     return () => window.removeEventListener('hsOpenTarget', onEvent);
   }, [hasAccount]);
@@ -1705,6 +1710,16 @@ export const App: React.FC = () => {
     [state.homepage, state.academicData?.applicationPeriods, nowMs, myPrograms]
   );
 
+  /** 일정 하나의 알림 켜기/끄기 (일정 상세의 스위치 · 달력의 종 공용). DB에 쓴 뒤 마감 알림을 다시 예약 */
+  const setScheduleAlert = (id: string, on: boolean) => {
+    userStateRevRef.current += 1;
+    const t = userStateTarget();
+    persistScheduleAlertOverride(t, id, on).then(ok => {
+      if (ok && t.isCurrent()) refreshRemindersFromDb();
+    });
+    updateConfig({ scheduleAlertOverrides: { ...(configRef.current?.scheduleAlertOverrides || {}), [id]: on } });
+  };
+
   // 과목 색: 시간표와 LMS 과목을 이름으로 이어 같은 색으로 (+ 과목별 개별 오버라이드 · 수동 연결 M5)
   const { byCourse: colors, bySubject } = useMemo(
     () => subjectColors(state.courses, state.academicData?.timetable, config?.courseColorOverrides, courseLinks),
@@ -1804,14 +1819,13 @@ export const App: React.FC = () => {
         setSelectedAssignment(a);
       }
     } else if (pending.kind === 'school') {
-      // hp_<출처 id>_<글번호>: 그 게시판을 고르고, 목록에 있으면 원문을 연다 (출처 id에 '/'가 있을 수 있음: 'domitory/1371')
+      // hp_<출처 id>_<글번호>: 목록에 있으면 원문을 연다 (출처 id에 '/'가 있을 수 있음: 'domitory/1371')
       const m = /^hp_(.+)_(\d+)$/.exec(pending.itemId);
       if (!m) {
         pendingOpenItemRef.current = null;
       } else {
-        // 모르거나 끈 출처면 전체로 (빈 게시판이 열리지 않게). 끈 출처의 글은 다시 받지 않으므로 기다리지 않음
+        // 모르거나 끈 출처의 글은 다시 받지 않으므로 기다리지 않음
         const followed = followedSources(configRef.current?.schoolBoardAlerts, configRef.current?.schoolBoardSubscribed).some(s => s.id === m[1]);
-        setSchoolBoard(followed ? m[1] : 'all');
         if (!followed) pendingOpenItemRef.current = null;
         const n = (st.homepage?.notices?.[m[1]] || []).find(x => x.artclNo === m[2]);
         // 아직 받지 않은 새 글이면 홈페이지 갱신 뒤 다시 찾음 (아래 state.homepage 효과)
@@ -1856,6 +1870,9 @@ export const App: React.FC = () => {
     closeSheet();
     setCourseLinkOpen(false);
     setSearchOpen(false);
+    setSyncOpen(false);
+    setAlertsOpen(r.sub?.kind === 'alerts');
+    setSourcesOpen(r.sub?.kind === 'sources');
     const mainTab = V2_TO_MAIN_TAB[r.view.tab];
     if (r.view.learnSeg) setLearnSeg(r.view.learnSeg);
     if (r.view.classSeg) setClassSeg(r.view.classSeg);
@@ -1874,7 +1891,6 @@ export const App: React.FC = () => {
       setMeScreen(null);
     }
     if (mainTab === 'todo' || mainTab === 'news') setListResetKey(k => k + 1);
-    if (r.view.tab === 'campus' && r.view.campusSeg === 'news' && !t.itemId) setSchoolBoard('all');
     if (mainTab === 'home') goHome();
     else goTo({ tab: mainTab, courseId: null, todoSub: r.view.learnSeg === 'lectures' ? 'lectures' : 'all' });
     const pending = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
@@ -1937,12 +1953,11 @@ export const App: React.FC = () => {
     });
   }, [loggedIn]);
 
-  // ---------- 당겨서 새로고침 (오늘·학습·캠퍼스·과목 상세) ----------
+  // ---------- 당겨서 새로고침 (오늘·학습·캠퍼스) ----------
   // 수업·나는 새로고침마다 종합정보 SSO 로그인을 하므로 실수로 당겨 로그인되지 않게 버튼으로만
-  const isCoursesView = activeTab === 'classes' && !!courseId;
   const isSchoolNewsView = activeTab === 'news';
   const pullDistance = usePullToRefresh(contentRef, {
-    enabled: loggedIn && (activeTab === 'home' || isLmsTab || isCoursesView) && !isSyncing,
+    enabled: loggedIn && (activeTab === 'home' || isLmsTab) && !isSyncing,
     onRefresh: () => performSync(undefined, undefined, { schoolView: isSchoolNewsView }),
   });
 
@@ -1958,7 +1973,7 @@ export const App: React.FC = () => {
   // 화면(탭·하위 탭)을 바꾸면 본문을 맨 위부터 보여 줌
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
-  }, [activeTab, todoSub, newsSub, academicSub, classesSub, courseId, schoolBoard]);
+  }, [activeTab, todoSub, newsSub, academicSub, classesSub]);
 
   if (!config) {
     return (
@@ -1978,26 +1993,25 @@ export const App: React.FC = () => {
     );
   }
 
-  // 로그인 전: 학교 공지 · 일정 · 더보기 (모두 공개 정보, 알림 설정 없음)
-  if ((!config.userId || !config.userPw) && guestNews) {
+  // 로그인 전: 공개 정보만 보이는 5탭. 로그인 화면은 그 위에 열려 뒤로가기로 닫으면 보던 자리로 돌아온다
+  if (!config.userId || !config.userPw) {
     const page = subpages[subpages.length - 1];
     return (
       <Suspense fallback={<div className="min-h-screen max-w-md mx-auto bg-bg" />}>
       <GuestView
         homepage={state.homepage}
-        tab={guestSub}
-        onTabChange={setGuestSub}
-        board={schoolBoard}
-        onBoardChange={setSchoolBoard}
+        config={config}
+        isRead={n => isSchoolRead(n, state)}
         isLoading={guestLoading}
-        onRefresh={() => openGuestNews(true)}
-        onLogin={closeGuestNews}
+        onRefresh={() => loadGuestNews(true)}
+        onLogin={() => setLoginOpen(true)}
+        onUpdateConfig={updateConfig}
         onOpenSchedule={setSelectedSchedule}
         onOpenNotice={openSchoolNotice}
         onOpenRules={() => openSubpage('rules')}
         onOpenAppInfo={() => openSubpage('appInfo')}
-        themeMode={config.themeMode || 'system'}
-        onThemeChange={m => updateConfig({ themeMode: m })}
+        isDark={isDark}
+        onToast={showToast}
       >
         {page && (
           <SubpageLayout title={SUBPAGE_TITLES[page]} onBack={closeTopSubpage}>
@@ -2010,31 +2024,24 @@ export const App: React.FC = () => {
         )}
         <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)} />
         <SchoolNoticeSheet
-        notice={selectedSchool}
-        isRead={selectedSchool ? isSchoolRead(selectedSchool, state) : true}
-        onSetRead={(n, r) => setRead({ notices: [], school: [n] }, r, r ? '읽음으로 표시했어요' : '안 읽음으로 되돌렸어요')}
-        onClose={() => setSelectedSchool(null)}
-      />
+          notice={selectedSchool}
+          isRead={selectedSchool ? isSchoolRead(selectedSchool, state) : true}
+          onSetRead={(n, r) => setRead({ notices: [], school: [n] }, r, r ? '읽음으로 표시했어요' : '안 읽음으로 되돌렸어요')}
+          onClose={() => setSelectedSchool(null)}
+        />
         {toastMessage && (
-          <div role="status" className="absolute bottom-[76px] inset-x-5 bg-ink text-bg px-4 py-3 rounded-surface z-50 text-[13.5px] font-semibold">
+          <div role="status" className="absolute bottom-[76px] inset-x-5 bg-ink text-bg px-4 py-3 rounded-surface z-[60] text-[13.5px] font-semibold">
             {toastMessage}
           </div>
         )}
+        <ExitHint />
       </GuestView>
-      </Suspense>
-    );
-  }
-
-  // 최초 로그인 온보딩 화면
-  if (!config.userId || !config.userPw) {
-    return (
-      <div className="flex flex-col h-screen max-w-md mx-auto bg-surface-container">
-        <Suspense fallback={<div className="flex-1" />}>
+      {loginOpen && (
         <OnboardingView
           initialUserId={config.userId || ''}
           initialRememberId={config.rememberId !== false}
           notice={loginNotice}
-          onBrowseNews={() => openGuestNews()}
+          onBack={() => setLoginOpen(false)}
           onLogin={async (id, pw, options) => {
             // 직전 로그아웃의 세션 쿠키·DB 삭제 정리가 진행 중이면 먼저 끝나길 기다린다
             if (logoutPromiseRef.current) await logoutPromiseRef.current;
@@ -2056,7 +2063,9 @@ export const App: React.FC = () => {
             }
 
             if (switchingUser) resetView();
-            closeGuestNews();
+            setSubpages([]);
+            setSelectedSchedule(null);
+            setSelectedSchool(null);
 
             // 2. 검증 성공 시에만 config 저장 및 상태 반영 (다른 계정이면 이전 계정 개인 설정 제거 · M-2)
             const baseCfg = switchingUser ? stripPrivateConfig(prevCfg, false) : prevCfg;
@@ -2087,6 +2096,7 @@ export const App: React.FC = () => {
             applyConfig(updated, true);
             stateRef.current = nextState;
             setState(nextState);
+            setLoginOpen(false);
             // 다른 계정으로 로그인할 때는 이전 계정의 네이티브 워커 이력(PREF_SEEN_ITEM_IDS·PREF_NOTIFIED)이 이관되지 않게 먼저 비움
             if (switchingUser) await clearLmsSession();
             await activateNativeAccount();
@@ -2115,9 +2125,8 @@ export const App: React.FC = () => {
           }}
           isLoading={isSyncing}
         />
-        </Suspense>
-        <ExitHint bottomClass="bottom-6" />
-      </div>
+      )}
+      </Suspense>
     );
   }
 
@@ -2143,7 +2152,21 @@ export const App: React.FC = () => {
   }
 
   const topSubpage = subpages[subpages.length - 1];
-  const isV2Root = !(activeTab === 'classes' && !!courseId);
+  const syncText = syncPaused
+    ? '동기화 멈춤'
+    : isSyncing || isAcademicSyncing
+      ? '동기화 중'
+      : (state.lastSyncAt ? formatSyncTime(state.lastSyncAt, new Date(nowMs)) : state.lastSyncTime) || '동기화';
+  // 오늘 · 학습 · 수업 · 캠퍼스가 같이 쓰는 헤더 오른쪽: [동기화 칩 → 동기화 상태] [검색] [알림함]
+  const headerProps: Omit<PageHeaderProps, 'left'> = {
+    scrolled: headerScrolled,
+    syncing: isSyncing || isAcademicSyncing,
+    syncText,
+    onSyncClick: () => setSyncOpen(true),
+    onSearchClick: () => setSearchOpen(true),
+    alertCount: unreadNoticeCount,
+    onAlertsClick: () => setAlertsOpen(true),
+  };
   const followedBoardCount = followedSources(config.schoolBoardAlerts, config.schoolBoardSubscribed).length;
   const timetableSubjects = Array.from(new Set((state.academicData?.timetable || []).map(t => t.subjectNm).filter(Boolean))).sort((a, b) =>
     a.localeCompare(b, 'ko')
@@ -2176,126 +2199,29 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* 상단 바: v2 5탭 모두 v2 PageHeader, 과목 상세는 ClassesHeader */}
-      <header
-        className={`relative z-10 flex-shrink-0 ${
-          isV2Root
-            ? 'bg-bg border-b border-line'
-            : 'pl-5 pr-3 bg-surface border-b border-line'
-        }`}
-      >
-        {activeTab === 'home' && (
-          <HomeHeader
-            lastSyncTime={state.lastSyncTime}
-            lastSyncAt={state.lastSyncAt}
-            isSyncing={isSyncing}
-            syncPaused={syncPaused}
-            unreadCount={unreadNoticeCount}
-            onSync={() => performSync()}
-            onOpenSettings={openSettings}
-            onOpenSearch={() => setSearchOpen(true)}
-          />
-        )}
-        {activeTab === 'todo' && (
-          <PageHeader
-            left={<h1 className="text-display text-ink">학습</h1>}
-            syncing={isSyncing}
-            syncText={syncPaused ? '동기화 멈춤' : isSyncing ? '동기화 중' : (state.lastSyncAt ? formatSyncTime(state.lastSyncAt, new Date(nowMs)) : state.lastSyncTime) || '동기화'}
-            onSyncClick={() => performSync()}
-            onSearchClick={() => setSearchOpen(true)}
-            extraRight={
-              <button
-                type="button"
-                onClick={openSettings}
-                aria-label="설정"
-                className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 shrink-0"
-              >
-                <V2Icon name="gear" size={21} />
-              </button>
-            }
-          />
-        )}
-        {activeTab === 'news' && (
-          <PageHeader
-            left={<h1 className="text-display text-ink">캠퍼스</h1>}
-            syncing={isSyncing || isAcademicSyncing}
-            syncText={isSyncing || isAcademicSyncing ? '동기화 중' : '새로고침'}
-            onSyncClick={() => performSync(undefined, undefined, { schoolView: true })}
-            onSearchClick={() => setSearchOpen(true)}
-            extraRight={
-              <button
-                type="button"
-                onClick={openSettings}
-                aria-label="설정"
-                className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 shrink-0"
-              >
-                <V2Icon name="gear" size={21} />
-              </button>
-            }
-          />
-        )}
-        {activeTab === 'classes' && !courseId && (
-          <PageHeader
-            left={<h1 className="text-display text-ink">수업</h1>}
-            syncing={isAcademicSyncing}
-            syncText={isAcademicSyncing ? '불러오는 중' : '시간표 갱신'}
-            onSyncClick={handleSyncAcademic}
-            onSearchClick={() => setSearchOpen(true)}
-            extraRight={
-              <button
-                type="button"
-                onClick={openSettings}
-                aria-label="설정"
-                className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 shrink-0"
-              >
-                <V2Icon name="gear" size={21} />
-              </button>
-            }
-          />
-        )}
-        {activeTab === 'classes' && courseId && (
-          <Suspense fallback={<div className="h-14" />}>
-            <ClassesHeader
-              course={state.courses.find(c => c.course_id === courseId) || null}
-              courseId={courseId}
-              onCloseCourse={goBackInTab}
-              isAcademicLoading={isAcademicSyncing}
-              onRefreshAcademic={handleSyncAcademic}
-              isSyncing={isSyncing}
-              onSync={() => performSync()}
-              onOpenSettings={openSettings}
-              onOpenSearch={() => setSearchOpen(true)}
-            />
-          </Suspense>
-        )}
+      {/* 상단 바: 본문을 내리면 아래 선이 나타남. 설정 톱니와 라이트/다크 전환은 나 탭에만 */}
+      <div className="relative z-10 shrink-0">
+        {activeTab === 'home' && <HomeHeader hint={nearestScheduleHint(scheduleItems, nowMs)} {...headerProps} />}
+        {activeTab === 'todo' && <PageHeader left={<h1 className="text-display text-ink">학습</h1>} {...headerProps} />}
+        {activeTab === 'classes' && <PageHeader left={<h1 className="text-display text-ink">수업</h1>} {...headerProps} />}
+        {activeTab === 'news' && <PageHeader left={<h1 className="text-display text-ink">캠퍼스</h1>} {...headerProps} />}
         {activeTab === 'academics' && (
           <PageHeader
             left={<h1 className="text-display text-ink">나</h1>}
-            syncing={isAcademicSyncing}
-            syncText={isAcademicSyncing ? '갱신 중' : '학사 갱신'}
-            onSyncClick={handleSyncAcademic}
+            scrolled={headerScrolled}
+            leading={<ThemeFlipButton isDark={isDark} onThemeModeChange={m => updateConfig({ themeMode: m })} />}
             onSearchClick={() => setSearchOpen(true)}
-            extraRight={
-              <button
-                type="button"
-                onClick={openSettings}
-                aria-label="설정"
-                className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 shrink-0"
-              >
-                <V2Icon name="gear" size={21} />
-              </button>
-            }
+            trailing={<HeaderIconButton icon="gear" label="설정" onClick={openSettings} />}
           />
         )}
-      </header>
+      </div>
 
       {/* 메인 콘텐츠 */}
       <div
         ref={contentRef}
         data-scroll
-        className={`flex-1 overflow-y-auto overflow-x-hidden no-scrollbar ${
-          isV2Root ? 'px-0 pt-1 pb-20 bg-bg' : 'px-3 pt-3 pb-24 bg-bg'
-        }`}
+        onScroll={e => setHeaderScrolled(e.currentTarget.scrollTop > 4)}
+        className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pt-1 pb-7 bg-bg"
       >
         {/* 당겨서 새로고침 표시 */}
         {pullDistance > 0 && (
@@ -2310,8 +2236,8 @@ export const App: React.FC = () => {
           </div>
         )}
         <OperationalBanners
-          className={isV2Root ? 'mb-2' : '!mx-0 mb-3'}
-          syncPaused={syncPaused && !pcBannerDismissed && (activeTab === 'home' || isLmsTab || isCoursesView)}
+          className="mb-2"
+          syncPaused={syncPaused && !pcBannerDismissed && (activeTab === 'home' || isLmsTab)}
           isSyncing={isSyncing}
           onResumePcSync={() => {
             resumeSync();
@@ -2337,8 +2263,7 @@ export const App: React.FC = () => {
             courseLinks={courseLinks}
             todoDoneIds={todoDoneIds}
             todoHiddenIds={todoHiddenIds}
-            alertBoards={config.schoolBoardAlerts}
-            subscribedBoards={config.schoolBoardSubscribed}
+            boardConfig={config}
             schoolDeadlines={schoolDeadlines}
             upcomingSchedule={homeUpcomingSchedule}
             onOpenJob={openJob}
@@ -2413,14 +2338,20 @@ export const App: React.FC = () => {
             onUpdateConfig={updateConfig}
             onOpenSchoolNotice={openSchoolNotice}
             onOpenSchedule={setSelectedSchedule}
-            onOpenScheduleAlerts={() => openSubpage('notifications')}
+            sourcesOpen={sourcesOpen}
+            onSourcesOpenChange={setSourcesOpen}
+            isAlertOn={i => isScheduleAlertOn(i, config, scheduleCandidates.has(i.id))}
+            onToggleAlert={(i, on) => {
+              setScheduleAlert(i.id, on);
+              showToast(on ? '이 일정의 알림을 켰어요' : '이 일정의 알림을 껐어요');
+            }}
             onRefreshAcademic={handleSyncAcademic}
             isAcademicLoading={isAcademicSyncing}
             onToast={showToast}
           />
         )}
 
-        {activeTab === 'classes' && !courseId && (
+        {activeTab === 'classes' && (
           <ClassView
             state={state}
             seg={classSeg}
@@ -2435,24 +2366,6 @@ export const App: React.FC = () => {
             onOpenCourse={openCourse}
           />
         )}
-        {activeTab === 'classes' && courseId && (
-          <CourseDetail
-            key={courseId}
-            state={state}
-            courseId={courseId}
-            readNoticeIds={readNoticeIdSet}
-            colors={colors}
-            courseLinks={courseLinks}
-            subjectTheme={subjectTheme}
-            isDark={isDark}
-            onSelectCourseColor={(cid, idx) =>
-              updateConfig({ courseColorOverrides: { ...(config.courseColorOverrides || {}), [cid]: idx } })
-            }
-            onOpenAssignment={openAssignment}
-            onOpenNotice={openNotice}
-          />
-        )}
-
         {activeTab === 'academics' && (
           <MeView
             state={state}
@@ -2462,28 +2375,79 @@ export const App: React.FC = () => {
             onScreenChange={setMeScreen}
             schedule={scheduleItems}
             onOpenSchedule={setSelectedSchedule}
-            isSyncing={isSyncing}
+            syncText={syncText}
             isAcademicLoading={isAcademicSyncing}
-            syncPaused={syncPaused}
-            onSyncLms={() => performSync()}
+            onOpenSync={() => setSyncOpen(true)}
             onRefreshAcademic={handleSyncAcademic}
             onOpenSettings={openSettings}
-            onOpenCourseLink={() => setCourseLinkOpen(true)}
             onGoNonsubject={() => {
               setMeScreen(null);
               setCampusSeg('nonsubject');
               goTo({ tab: 'news', newsSub: 'school' });
             }}
-            subscribedCount={followedBoardCount}
           />
         )}
         </Suspense>
 
-        {(isLmsTab || isCoursesView) && state.lastSyncAt && (
-          <p className="mt-2 px-4 text-body-s text-ink-3">LMS에서 {formatSyncTime(state.lastSyncAt, new Date(nowMs))}에 받은 거예요</p>
-        )}
         </div>
       </div>
+
+      <Suspense fallback={null}>
+        {/* 과목 상세 (수업 탭 위에 열림) */}
+        {activeTab === 'classes' && courseId && (
+          <CourseScreen
+            key={courseId}
+            state={state}
+            courseId={courseId}
+            readIds={readNoticeIdSet}
+            colors={colors}
+            courseLinks={courseLinks}
+            todoDoneIds={todoDoneIds}
+            todoHiddenIds={todoHiddenIds}
+            subjectTheme={subjectTheme}
+            isDark={isDark}
+            isSyncing={isSyncing}
+            onSync={() => performSync()}
+            onBack={closeCourse}
+            onSelectColor={(cid, idx) =>
+              updateConfig({ courseColorOverrides: { ...(config.courseColorOverrides || {}), [cid]: idx } })
+            }
+            onOpenAssignment={openAssignment}
+            onOpenLecture={openLecture}
+            onOpenNotice={openNotice}
+          />
+        )}
+        {alertsOpen && (
+          <AlertsScreen
+            state={state}
+            readIds={readNoticeIdSet}
+            onBack={() => setAlertsOpen(false)}
+            onOpenNotice={openNotice}
+            onOpenSchoolNotice={openSchoolNotice}
+            onReadAll={rows => setRead(rows, true, '모두 읽음으로 했어요')}
+          />
+        )}
+        {syncOpen && (
+          <SyncSheet
+            open
+            onClose={() => setSyncOpen(false)}
+            state={state}
+            subscribedCount={followedBoardCount}
+            isSyncing={isSyncing}
+            isAcademicLoading={isAcademicSyncing}
+            syncPaused={syncPaused}
+            backgroundMinutes={isBackgroundSyncOn(config) ? config.syncIntervalMinutes ?? 30 : null}
+            nowMs={nowMs}
+            onSync={() => {
+              if (syncPaused) {
+                resumeSync();
+                performSync(undefined, undefined, { forceLogin: true });
+              } else performSync();
+            }}
+            onRefreshAcademic={handleSyncAcademic}
+          />
+        )}
+      </Suspense>
 
       {/* 하위 화면 (설정 · 앱 정보) */}
       {topSubpage && (
@@ -2494,6 +2458,11 @@ export const App: React.FC = () => {
               config={config}
               onUpdate={updateConfig}
               onChangeAccount={changeAccount}
+              syncText={syncText}
+              isSyncing={isSyncing}
+              onOpenSync={() => setSyncOpen(true)}
+              academicConnected={!!state.academicData}
+              onToast={showToast}
               onOpenNotifications={() => openSubpage('notifications')}
               onOpenWidget={() => openSubpage('widget')}
               onOpenCourseLink={() => {
@@ -2512,6 +2481,7 @@ export const App: React.FC = () => {
             <NotificationSettingsView
               config={config}
               onUpdate={updateConfig}
+              onToast={showToast}
               deptNames={[state.academicData?.studentRecord?.dept, state.academicData?.studentRecord?.major, state.profile?.dept]}
             />
           )}
@@ -2603,25 +2573,22 @@ export const App: React.FC = () => {
       />
       <ScheduleSheet item={selectedSchedule} onClose={() => setSelectedSchedule(null)}>
         {selectedSchedule && selectedSchedule.deadlineMs > nowMs && (
-          <div className="flex items-center gap-3 px-4 py-2 rounded-control bg-surface-container-high">
+          <div className="flex items-center gap-3 py-2.5">
             <div className="flex-1 min-w-0">
-              <div className="text-body-l font-semibold text-on-surface">이 일정 알림 받기</div>
-              <div className="text-body-m text-on-surface-muted break-keep">
-                {selectedSchedule.source === 'hsctis' ? '열릴 때, 마감 전날, 마감 당일' : '마감 전날과 당일'}
+              <div className="text-[14px] font-semibold text-ink">일정 알림</div>
+              <div className="text-[12px] leading-4 text-ink-2 break-keep">
+                {config.pushNotificationsEnabled === false
+                  ? '설정에서 푸시 알림을 켜면 받을 수 있어요'
+                  : selectedSchedule.source === 'hsctis'
+                    ? '열릴 때, 마감 전날, 마감 당일에 알려 드려요'
+                    : '마감 전날과 당일에 알려 드려요'}
               </div>
             </div>
-            <Toggle
-              label="이 일정 알림"
-              checked={isScheduleAlertOn(selectedSchedule, config, scheduleCandidates.has(selectedSchedule.id))}
+            <SwitchToggle
+              ariaLabel="이 일정 알림"
+              checked={config.pushNotificationsEnabled !== false && isScheduleAlertOn(selectedSchedule, config, scheduleCandidates.has(selectedSchedule.id))}
               disabled={config.pushNotificationsEnabled === false}
-              onChange={v => {
-                userStateRevRef.current += 1;
-                const t = userStateTarget();
-                persistScheduleAlertOverride(t, selectedSchedule.id, v).then(ok => {
-                  if (ok && t.isCurrent()) refreshRemindersFromDb();
-                });
-                updateConfig({ scheduleAlertOverrides: { ...(configRef.current?.scheduleAlertOverrides || {}), [selectedSchedule.id]: v } });
-              }}
+              onChange={v => setScheduleAlert(selectedSchedule.id, v)}
             />
           </div>
         )}

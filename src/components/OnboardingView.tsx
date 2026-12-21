@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { isReleaseBuild } from '../services/buildPolicy';
-import { V2Icon } from './v2';
+import { SubScreen, V2Icon } from './v2';
 
 interface OnboardingViewProps {
   onLogin: (userId: string, userPw: string, options?: { rememberId: boolean; autoLogin: boolean }) => Promise<void>;
@@ -9,8 +9,8 @@ interface OnboardingViewProps {
   initialRememberId?: boolean;
   /** 로그인 화면으로 돌아온 이유 (예: 저장된 비밀번호가 틀림) */
   notice?: string | null;
-  /** 로그인 없이 공개 정보(학교 소식·학사일정·전화번호부) 둘러보기 */
-  onBrowseNews?: () => void;
+  /** 닫고 로그인 전 화면(공개 정보)으로 돌아감 */
+  onBack: () => void;
 }
 
 /**
@@ -23,7 +23,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   initialUserId = '',
   initialRememberId = true,
   notice,
-  onBrowseNews,
+  onBack,
 }) => {
   const release = isReleaseBuild();
   const [userId, setUserId] = useState(initialUserId);
@@ -35,6 +35,10 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isBusy = isLoading || isSubmitting;
+  // 로그인 확인 중에는 닫지 않음 (닫은 뒤에 갑자기 로그인된 화면으로 바뀌지 않게)
+  const close = () => {
+    if (!isBusy) onBack();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,14 +70,15 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto no-scrollbar bg-bg text-ink px-5 pt-10 pb-10 flex flex-col">
+    <SubScreen title="로그인" onBack={close} zIndex={40}>
+    <div className="px-5 pt-2 min-h-full text-ink flex flex-col">
       <div className="self-center w-[60px] h-[60px] rounded-[18px] bg-accent text-on-accent grid place-items-center text-[26px] font-extrabold shadow-sm">
         한
       </div>
       <h1 className="text-center text-[21px] leading-[28px] font-bold tracking-[-0.01em] mt-3.5">
         한신대 통합 로그인
       </h1>
-      <p className="text-center text-[13.5px] leading-[20px] text-ink-2 mt-1.5 mb-6 max-w-[300px] self-center">
+      <p className="text-center text-[13.5px] leading-[20px] text-ink-2 mt-1.5 mb-5 max-w-[300px] self-center">
         포털 아이디와 비밀번호로 한 번 로그인하면 LMS · 종합정보 · 전자출결 · 이룸이 함께 연결돼요.
       </p>
 
@@ -198,22 +203,20 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           <span>{isBusy ? '로그인 확인 중이에요' : '로그인'}</span>
         </button>
 
-        {onBrowseNews && (
-          <button
-            type="button"
-            onClick={onBrowseNews}
-            disabled={isBusy}
-            className="mt-2 self-center min-h-11 px-3 text-[13.5px] font-semibold text-accent-ink inline-flex items-center gap-1 disabled:opacity-50"
-          >
-            <span>로그인 없이 둘러보기</span>
-            <V2Icon name="chev" size={14} />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={close}
+          disabled={isBusy}
+          className="mt-1 self-center min-h-11 px-3 text-[13.5px] font-semibold text-accent-ink disabled:opacity-50"
+        >
+          로그인 없이 둘러보기
+        </button>
       </form>
 
       <p className="mt-auto pt-6 text-center text-[11.5px] leading-[17px] text-ink-3">
         비밀번호는 이 기기의 암호화 저장소에만 보관되며 학교 로그인 서버에만 전송돼요.
       </p>
     </div>
+    </SubScreen>
   );
 };

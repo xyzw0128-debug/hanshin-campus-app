@@ -1,6 +1,7 @@
 export { V2Icon, FileTypeIcon, type V2IconName } from './Icons';
 export {
   DeadlineRing,
+  DueRing,
   HomeItemRing,
   LectureProgressBar,
   AttendanceIcon,
@@ -18,8 +19,12 @@ export {
 } from './DataGraphics';
 export {
   SegmentedControl,
+  SlidingSegments,
   FilterChips,
   Badge,
+  StatusPill,
+  KvList,
+  SectionLabel,
   SwitchToggle,
   SectionHeader,
   NoticeBanner,
@@ -27,10 +32,14 @@ export {
   type SegmentOption,
   type ChipOption,
   type BadgeTone,
+  type KvItem,
+  type PillTone,
 } from './Primitives';
 export {
   BottomNav,
   PageHeader,
+  HeaderIconButton,
+  ThemeFlipButton,
   SubScreen,
   BottomSheet,
   Toast,

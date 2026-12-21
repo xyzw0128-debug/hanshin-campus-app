@@ -8,10 +8,10 @@
 
 ## 1. 현재 위치
 
-- **브랜치**: `main` (최신 커밋 `0300555` + `data_extraction_rules.xml` lint 수정 커밋, `origin/main` 푸시 완료)
-- **최근 커밋**: `0300555` (`feat(v2): UI 전면 재구성(U0~U5) 및 Opus·Carbon 보안 교차 리뷰 반영`)
-- **워킹트리 상태**: 2단계 UI 전면 재구성([`docs/v2-ui-redesign.md`](docs/v2-ui-redesign.md)) **U0 ~ U5 + Opus 교차 리뷰 + Carbon High 보안 전용 리뷰(H-1, M-1~M-4, L-1~L-3) 완료** 및 **서명된 `v2.0.0` 릴리스 APK(`lms-notifier-v2.0.0.apk`, `2.62 MB`, `versionCode 12`, `apksigner` 통과)** 빌드 완료.
-- **다음 할 일**: (선택) 실기기/에뮬레이터에서 `v1.4.0 → v2.0.0` 덮어쓰기 업데이트 실계정 확인 후 GitHub Release `v2.0.0` 게시.
+- **브랜치**: `main` (최신 커밋 반영 후 `origin/main` 푸시 및 태그 `v2.0.0` 갱신)
+- **최근 커밋**: HTML 시안 1:1 UI 정합성 반영 + 인앱 브라우저 검토 메모(`docs/in-app-browser-plan.md`)
+- **워킹트리 상태**: Opus(`claude-opus-5-5`, high)로 기준 HTML 시안 대비 누락·구 UI 잔존 항목 전면 정비 완료(비로그인 게스트 첫 화면, 공용 헤더·알림함·동기화 시트·`나` 테마 토글, 구 `ClassesView` 제거→`CourseScreen`·`AttendanceScreen`·`ScheduleCalendar`·`AcademicScreens`·`SettingsView` v2 전환, `학습` 탭 슬라이딩 세그먼트·알약 칩·원형 링·확장자 배지·아바타, `나` 3×2 대칭, `Highlight` 검색 강조), **서명된 `v2.0.0` 릴리스 APK(`lms-notifier-v2.0.0.apk`, `2.63 MB`, `versionCode 12`, `apksigner` 통과) 재생성 및 GitHub Release `v2.0.0` 갱신 완료**.
+- **다음 할 일**: 실기기 설치·`v1.4.0 → v2.0.0` 덮어쓰기 동작 확인 및 후속 개선(인앱 LMS WebView 브라우저[`docs/in-app-browser-plan.md`], 학기 전환 안내, 식단표 서버 연동 등) 기획.
 
 ---
 
@@ -79,8 +79,8 @@
 
 | 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
 | --- | --- | --- | --- | --- |
-| 2026-12-21 | **7단계 완료 + Opus 교차 리뷰 보완 + 저장소·v1.4.0 정리**: D3(`lib/academic` 제외), `SchoolNoticeChecker` DB 이전, Opus 리뷰 반영, 실험 파일·스킬·원격 브랜치 17개 정리, `v1.4.0` APK/Release·`legacy/v1-lms` 동결·`hanshin-campus-app` 리네임 | `8a26dda`, `4ef275a`, `87cc57f` | `build`(`487.15 kB`) · `test`(13스크립트) · `cap sync` · `testDebugUnitTest`(40/40) · `v1.4.0` APK(`1.58 MB`) 빌드·릴리스 완료 | **8단계(정리 · `v2.0.0` 전환) 착수** |
 | 2026-12-21 | **8단계 완료 + 교차 리뷰 + `lmsTest36`(API 36) 에뮬레이터 검증 + `main` 병합**: `hs_lms_state` 제거·1회 이관(`appStateDb`), 워커 `rc_todo` 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0`(`한신대 앱`) 전환, Carbon 리뷰 반영, 분업 규칙 고정, 에뮬레이터 실측 및 `main` 병합 완료 | `dae7618`, `9c276d3` | `build`(`501.79 kB`) · `test`(14스크립트, `test_state_migration` 17건) · JUnit(40/40) · **에뮬레이터(API 36) `LocalDbInstrumentedTest` 13/13 · `bmgr` 백업 차단 · `hs_lms_state` 자동 이관·삭제(`68ms`) 통과** | **v2.0.0 수집기 보강(1단계) → UI 전면 재구성(2단계)** |
 | 2026-12-21 | **v2.0.0 1단계(데이터 수집기 보강) 커밋·푸시 + 2단계 UI 로드맵 수립**: 1단계 `main` 커밋(`74c5992`)·임시 파일 정리·`feature/v2-ui-redesign` 분기, [`docs/v2-ui-redesign.md`](docs/v2-ui-redesign.md) U0~U5 로드맵 작성 | `74c5992` | `npm test`(16스크립트) · `npm run build` · `cap sync android` 통과 | **U0(새 디자인 토큰·5탭 뼈대·SVG 키트) 착수** |
 | 2026-12-21 | **2단계 UI 전면 재구성 U0 ~ U5 완료 + Opus 독립 교차 리뷰 반영 + 에뮬레이터(API 36) 검증**: v2 5탭(`오늘·학습·수업·캠퍼스·나`)·게스트·ID/PW 로그인·온보딩·운영 배너·당해학기 성적 `1483`·학업 점검·졸업 진단·조건부 도서관·전화번호부·`us_item_flag`/`us_course_link`·구 UI 6파일/`--zinc-*` 제거·코드 스플리팅(`321.50 kB`)·Opus 리뷰(C0·H1·M9·L14·N5) 전면 반영 | *(워킹트리)* | `npm run build`(`321.50 kB`, 경고 0건) · `npm test`(17스위트) · `cap sync` · JUnit(40/40) · `assembleDebug` · **`lmsTest36` 라이트/다크 실확인(오류 0건)** | **Carbon High 보안 전용 리뷰** |
-| 2026-12-22 | **Carbon High 보안 리뷰(H-1·M-1~M-4·L-1~L-3) 반영 + `main` 병합·푸시 + 서명된 `v2.0.0` 릴리스 APK 빌드**: 인증 일괄 정리, `openExternal`/학교 호스트/릴리스 URL 검증, 로그아웃 개인 설정·아이디·로그·알림 파기, 프로덕션 CSP, 프록시 격리, KeyStore 세션 쿠키 암호화, 런처 화이트리스트, `data_extraction_rules.xml` lint 수정 | `0300555` | `build`(`324.41 kB`) · `test`(17스위트) · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.62 MB`, `apksigner` 통과)** | **실기기 확인 및 GitHub Release `v2.0.0` 게시** |
+| 2026-12-22 | **Carbon High 보안 리뷰(H-1·M-1~M-4·L-1~L-3) 반영 + `main` 병합·푸시 + `v2.0.0` 릴리스 APK 빌드·GitHub Release 배포**: 인증 일괄 정리, `openExternal`/학교 호스트/릴리스 URL 검증, 로그아웃 개인 설정·아이디·로그·알림 파기, 프로덕션 CSP, 프록시 격리, KeyStore 세션 쿠키 암호화, 런처 화이트리스트, `data_extraction_rules.xml` lint 수정, 태그 `v2.0.0`·Release 게시 | `0300555`, `4fc4b28` | `build`(`324.41 kB`) · `test`(17스위트) · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.62 MB`, `apksigner` 통과) · GitHub Release `v2.0.0` 게시 완료** | **실기기 확인 및 v2.1 후속 개선 기획** |
+| 2026-12-22 | **HTML 시안 1:1 UI 정합성 전면 반영(Opus) + 인앱 브라우저 검토 메모 + `v2.0.0` APK·릴리스 갱신**: 비로그인 게스트 첫 화면, 공용 헤더·알림함(`AlertsScreen`)·동기화 시트(`SyncSheet`)·`나` 테마 토글, 구 `ClassesView` 제거→`CourseScreen`·`AttendanceScreen`·`ScheduleCalendar`·`AcademicScreens`·`SettingsView` v2 전환, `학습` 탭 시안 일치, `나` 3×2 대칭, `Highlight` 검색 강조, [`docs/in-app-browser-plan.md`](docs/in-app-browser-plan.md) 저장 | *(main 최신)* | `build`(`327.64 kB`) · `test`(17스위트) · `cap sync` · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.63 MB`, `apksigner` 통과) · 태그·Release `v2.0.0` 갱신 완료** | **실기기 확인 및 인앱 브라우저 등 후속 개선** |

@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { ClipboardCopy, RefreshCw, Share2, Trash2, FileText } from 'lucide-react';
 import pkg from '../../package.json';
 import { getLaunchLogs } from '../utils/campusLauncher';
 import {
@@ -10,13 +9,15 @@ import {
   shareDebugLog,
   clearDebugLogs,
 } from '../services/debugLog';
-import { Toggle } from './Toggle';
-import { NavRow, RowText, SectionTitle, sectionClass } from './settingsUi';
+import { NavRow, RowText, SectionTitle, ToggleRow, sectionClass } from './settingsUi';
+import { NoticeBanner } from './v2';
 import { checkForUpdate, ISSUES_PAGE, UpdateInfo } from '../services/updateCheck';
 import { openExternal } from '../services/appShell';
 
 /** 배포 앱에서 버전을 이만큼 연속으로 누르면 숨김 메뉴(문제 신고용 로그)가 열림 */
 const REVEAL_TAPS = 7;
+
+const logButtonClass = 'flex-1 h-10 rounded-surface bg-bg dark:bg-surface-2 text-ink text-[13px] font-semibold';
 
 /** 로그 보기 · 공유 · 지우기 */
 const LogTools: React.FC = () => {
@@ -24,13 +25,12 @@ const LogTools: React.FC = () => {
   const refresh = async () => setLogText(await getCombinedDebugLog());
 
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-3 gap-1.5">
+    <div className="px-4 py-3">
+      <div className="flex gap-1.5">
         <button
           onClick={() => (logText === null ? refresh() : setLogText(null))}
-          className="py-2 bg-surface-container-high text-on-surface-variant font-semibold text-xs rounded-xl flex items-center justify-center gap-1"
+          className={logButtonClass}
         >
-          <FileText className="w-3.5 h-3.5" />
           {logText === null ? '보기' : '닫기'}
         </button>
         <button
@@ -42,9 +42,8 @@ const LogTools: React.FC = () => {
               alert('로그 공유 실패: ' + (e?.message || String(e)));
             }
           }}
-          className="py-2 bg-primary-container text-primary font-semibold text-xs rounded-xl flex items-center justify-center gap-1"
+          className={`${logButtonClass} !bg-accent-soft !text-accent-ink`}
         >
-          <Share2 className="w-3.5 h-3.5" />
           공유
         </button>
         <button
@@ -53,18 +52,17 @@ const LogTools: React.FC = () => {
             await clearDebugLogs();
             if (logText !== null) await refresh();
           }}
-          className="py-2 bg-surface-container-high text-on-surface-variant font-semibold text-xs rounded-xl flex items-center justify-center gap-1"
+          className={logButtonClass}
         >
-          <Trash2 className="w-3.5 h-3.5" />
           지우기
         </button>
       </div>
       {logText !== null && (
-        <div className="space-y-1">
-          <button onClick={refresh} className="text-label-s font-bold text-primary flex items-center gap-1">
-            <RefreshCw className="w-3 h-3" /> 새로고침
+        <div className="mt-2">
+          <button type="button" onClick={refresh} className="h-9 text-[12px] font-semibold text-accent-ink">
+            새로고침
           </button>
-          <pre className="max-h-96 overflow-auto p-2 bg-surface-2 text-ink rounded-lg text-[9px] leading-snug whitespace-pre-wrap break-all">
+          <pre className="max-h-96 overflow-auto p-2 bg-bg dark:bg-surface-2 text-ink rounded-[8px] text-[9px] leading-snug whitespace-pre-wrap break-all">
             {logText}
           </pre>
         </div>
@@ -102,8 +100,23 @@ const UpdateRow: React.FC = () => {
     : status === 'error'
     ? '확인 실패 (다시 시도)'
     : '';
-  return <NavRow title="업데이트 확인" description="스토어 앱이 아니라서 직접 받아 설치해요" value={value} external={!!update} onClick={check} />;
+  return <NavRow title="업데이트 확인" description="GitHub 릴리스에서 새 버전을 찾아요" value={value} external={!!update} onClick={check} />;
 };
+
+/** 버전 · 업데이트 확인 · 문의 · 라이선스 (앱 정보 화면과 로그인 전 설정이 같이 씀) */
+export const AppVersionGroup: React.FC<{ onVersionTap?: () => void; children?: React.ReactNode }> = ({ onVersionTap, children }) => (
+  <div className={sectionClass}>
+    <div className="min-h-[56px] flex items-center px-4 select-none" onClick={onVersionTap}>
+      <RowText title="버전" />
+      <span className="text-[13px] font-semibold text-ink-2">
+        v{pkg.version}
+        {isDebugBuild() ? ' 디버그' : ''}
+      </span>
+    </div>
+    <UpdateRow />
+    {children}
+  </div>
+);
 
 export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLicenses }) => {
   const debugBuild = isDebugBuild();
@@ -120,24 +133,16 @@ export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLi
   };
 
   return (
-    <div className="space-y-2">
-      <div className={sectionClass}>
-        <div className="min-h-[56px] flex items-center px-4 select-none" onClick={onVersionTap}>
-          <RowText title="버전" />
-          <span className="text-body-m text-on-surface-muted">
-            {pkg.version}
-            {debugBuild ? ' 디버그' : ''}
-          </span>
-        </div>
-        <UpdateRow />
+    <div className="pt-1.5">
+      <AppVersionGroup onVersionTap={onVersionTap}>
         <NavRow title="문의와 오류 제보" external onClick={() => openExternal(ISSUES_PAGE)} />
         <NavRow title="오픈소스 라이선스" onClick={onOpenLicenses} />
-      </div>
+      </AppVersionGroup>
 
-      <SectionTitle>학교 공식 앱이 아니에요</SectionTitle>
-      <p className="px-1 text-body-m text-on-surface break-keep">
-        학생이 만든 앱이에요. 학교 사이트의 정보를 대신 불러와 보여 줘요. 중요한 내용은 학교 사이트에서 꼭 확인해 주세요.
-      </p>
+      <NoticeBanner icon="info">
+        <b className="text-ink font-semibold">학교 공식 앱이 아니에요</b> · 학생이 만든 앱이에요. 학교 사이트의 정보를 대신 불러와 보여
+        줘요. 중요한 내용은 학교 사이트에서 꼭 확인해 주세요.
+      </NoticeBanner>
 
       <SectionTitle>개인정보</SectionTitle>
       <div className={sectionClass}>
@@ -156,10 +161,9 @@ export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLi
 
       {/* 디버그 빌드: 개발용 로그 (항상 기록) */}
       {debugBuild && (
-        <div className="p-3 bg-surface-container border border-outline-variant rounded-2xl space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-on-surface">디버그 로그</span>
-            <span className="text-label-s text-on-surface-muted">비밀번호·쿠키는 마스킹</span>
+        <div className={`${sectionClass} mt-5`}>
+          <div className="px-4 py-3 flex">
+            <RowText title="디버그 로그" description="비밀번호·쿠키는 가려져요" />
           </div>
           <LogTools />
           <button
@@ -177,9 +181,8 @@ export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLi
                 prompt('아래 로그를 복사하세요:', text);
               }
             }}
-            className="w-full py-2 bg-surface-container-high text-on-surface-variant font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5"
+            className="w-full h-12 px-4 text-[13px] font-semibold text-accent-ink"
           >
-            <ClipboardCopy className="w-3.5 h-3.5" />
             캠퍼스 퀵허브 성능 로그 복사 ({getLaunchLogs().length}건)
           </button>
         </div>
@@ -187,20 +190,13 @@ export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLi
 
       {/* 배포 앱: 숨김 메뉴 "문제 신고용 로그" (기본 꺼짐) */}
       {!debugBuild && revealed && (
-        <div className="p-3 bg-surface-container border border-outline-variant rounded-2xl space-y-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-semibold text-on-surface">문제 신고용 로그</div>
-              <div className="text-label-s text-on-surface-muted mt-0.5 leading-snug">
-                문제가 생겼을 때만 켜 주세요. 다시 겪은 뒤 공유로 보내 주시면 돼요. 비밀번호·쿠키는 가려져요.
-              </div>
-            </div>
-            <Toggle
-              checked={reportOn}
-              label="문제 신고용 로그"
-              onChange={async v => setReportOn(await setReportLogEnabled(v))}
-            />
-          </div>
+        <div className={`${sectionClass} mt-5`}>
+          <ToggleRow
+            title="문제 신고용 로그"
+            description="문제가 생겼을 때만 켜 주세요. 다시 겪은 뒤 공유로 보내 주시면 돼요. 비밀번호·쿠키는 가려져요."
+            checked={reportOn}
+            onChange={async v => setReportOn(await setReportLogEnabled(v))}
+          />
           <LogTools />
         </div>
       )}

@@ -1,33 +1,46 @@
-import React, { useMemo, useState } from 'react';
-import { HOMEPAGE_BOARDS } from '../services/homepageScraper';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { SourceGroup } from '../data/schoolSources';
 import { openExternal } from '../services/appShell';
 import { useBackHandler } from '../services/backNav';
 import { launchCampusApp } from '../utils/campusLauncher';
-import { parseNoticeDate } from '../utils/date';
-import { buildScheduleItems, ScheduleItem } from '../utils/schedule';
+import {
+  buildScheduleItems,
+  nearestScheduleHint,
+  SCHEDULE_CATEGORY_COLOR,
+  scheduleCategoryLabel,
+  scheduleCategoryOf,
+  type ScheduleItem,
+} from '../utils/schedule';
 import type { CampusSeg, V2Tab } from '../utils/v2Nav';
 import { useNow } from '../hooks/useNow';
-import type { HomepageData, HomepageNotice, PhonebookData } from '../types';
-import { mergeSchoolNotices } from './NewsViews';
+import type { HomepageData, HomepageNotice, PhonebookData, UserConfig } from '../types';
+import { formatRange } from './NewsViews';
 import { ScheduleCalendar } from './ScheduleCalendar';
 import { dayGap } from './TodoAgenda';
 import {
+  Badge,
   BottomNav,
   EmptyState,
-  FilterChips,
+  HeaderIconButton,
   NoticeBanner,
   PageHeader,
   PhonebookPanel,
   SectionHeader,
+  SectionLabel,
   SegmentedControl,
   SubScreen,
+  ThemeFlipButton,
   V2Icon,
   dialPhoneNumber,
   loadCachedPhonebook,
   type V2IconName,
 } from './v2';
-
-export type GuestTab = 'school' | 'schedule' | 'more';
+import { Highlight } from './v2/Highlight';
+import { GROUP_TAG_TONE, HomeNewsRow } from './v2/HomeRows';
+import { newsWhen, SchoolNewsPanel, useSchoolNews } from './v2/SchoolNewsPanel';
+import { SourcesScreen } from './v2/SourcesScreen';
+import { AppVersionGroup } from './AppInfoView';
+import { NavRow, ThemePicker } from './settingsUi';
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 const LOCKED_TABS: ReadonlySet<V2Tab> = new Set(['learn', 'class']);
@@ -99,9 +112,10 @@ const GuestEmptyCard: React.FC<{
     <button
       type="button"
       onClick={onLogin}
-      className="mt-3 w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+      className="mt-3 w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
     >
-      <span>로그인하기</span>
+      <V2Icon name="login" size={18} />
+      로그인하기
     </button>
     {onBrowseCampus && (
       <button
@@ -123,10 +137,8 @@ const GuestEmptyCard: React.FC<{
  */
 export const GuestView: React.FC<{
   homepage?: HomepageData;
-  tab: GuestTab;
-  onTabChange: (t: GuestTab) => void;
-  board: string;
-  onBoardChange: (id: string) => void;
+  config: UserConfig;
+  isRead: (n: HomepageNotice) => boolean;
   isLoading: boolean;
   onRefresh: () => void;
   onLogin: () => void;
@@ -134,8 +146,9 @@ export const GuestView: React.FC<{
   onOpenNotice: (n: HomepageNotice) => void;
   onOpenRules: () => void;
   onOpenAppInfo: () => void;
-  themeMode: string;
-  onThemeChange: (m: 'system' | 'light' | 'dark') => void;
+  onUpdateConfig: (patch: Partial<UserConfig>) => void;
+  isDark: boolean;
+  onToast: (msg: string) => void;
   children?: React.ReactNode;
 }> = p => {
   const now = useNow();
@@ -143,12 +156,19 @@ export const GuestView: React.FC<{
   const [activeTab, setActiveTab] = useState<V2Tab>('today');
   const [campusSeg, setCampusSeg] = useState<CampusSeg>('news');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const [sources, setSources] = useState<{ focus?: SourceGroup } | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const setTheme = (themeMode: 'system' | 'light' | 'dark') => p.onUpdateConfig({ themeMode });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [phonebook, setPhonebook] = useState<PhonebookData | null>(() => loadCachedPhonebook());
 
   useBackHandler(searchOpen, () => setSearchOpen(false));
-  useBackHandler(activeTab !== 'today' && !settingsOpen && !searchOpen, () => setActiveTab('today'));
+  useBackHandler(activeTab !== 'today' && !settingsOpen && !searchOpen && !sources, () => setActiveTab('today'));
+  useEffect(() => {
+    scrollRef.current?.scrollTo(0, 0);
+  }, [activeTab, campusSeg]);
 
   const handleQuick = (q: (typeof QUICK_LINKS)[number]) => {
     if (q.url) {
@@ -160,47 +180,25 @@ export const GuestView: React.FC<{
     }
   };
 
-  const when = (dateStr: string) => {
-    const ms = parseNoticeDate(dateStr);
-    if (!ms) return '';
-    const g = dayGap(nowMs, ms);
-    return g <= 0 ? '오늘' : g === 1 ? '어제' : `${new Date(ms).getMonth() + 1}/${new Date(ms).getDate()}`;
-  };
-
-  const allSchoolNotices = useMemo(() => {
-    const list: Array<HomepageNotice & { boardName: string }> = [];
-    for (const b of HOMEPAGE_BOARDS) {
-      for (const n of mergeSchoolNotices(p.homepage, b.id)) {
-        list.push({ ...n, boardName: b.name });
-      }
-    }
-    return list.sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
-  }, [p.homepage]);
-
-  const filteredSchoolNotices = useMemo(() => {
-    if (p.board === 'all') return allSchoolNotices;
-    return allSchoolNotices.filter(n => n.boardId === p.board);
-  }, [allSchoolNotices, p.board]);
-
-  const formatScheduleDate = (ev: ScheduleItem) =>
-    ev.startDate === ev.endDate ? ev.startDate : `${ev.startDate} ~ ${ev.endDate}`;
+  const news = useSchoolNews(p.homepage, p.config);
+  const newsUnread = news.filter(n => !p.isRead(n)).length;
 
   const publicSchedules = useMemo(() => buildScheduleItems(p.homepage, undefined), [p.homepage]);
   const upcomingPublicSchedules = useMemo(() => {
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     return publicSchedules
       .filter(ev => Number.isFinite(ev.deadlineMs) && ev.deadlineMs >= todayStart)
-      .slice(0, 4);
+      .slice(0, 3);
   }, [publicSchedules, now]);
 
   const searchResults = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     if (!q) return { notices: [], schedules: [], phones: [] };
-    const notices = allSchoolNotices
-      .filter(n => n.title.toLowerCase().includes(q) || n.boardName.toLowerCase().includes(q))
+    const notices = news
+      .filter(n => n.title.toLowerCase().includes(q) || n.sourceName.toLowerCase().includes(q))
       .slice(0, 12);
     const schedules = publicSchedules
-      .filter(s => s.title.toLowerCase().includes(q) || (s.category || '').toLowerCase().includes(q))
+      .filter(s => s.title.toLowerCase().includes(q) || scheduleCategoryLabel(scheduleCategoryOf(s)).toLowerCase().includes(q))
       .slice(0, 8);
     const phones = (phonebook?.entries || [])
       .filter(
@@ -212,7 +210,7 @@ export const GuestView: React.FC<{
       )
       .slice(0, 12);
     return { notices, schedules, phones };
-  }, [searchQ, allSchoolNotices, publicSchedules, phonebook]);
+  }, [searchQ, news, publicSchedules, phonebook]);
 
   const dateTitle = `${now.getMonth() + 1}월 ${now.getDate()}일 ${DOW[now.getDay()]}요일`;
   const emptyHint = p.isLoading
@@ -226,18 +224,23 @@ export const GuestView: React.FC<{
 
   return (
     <div className="flex flex-col h-screen max-w-md mx-auto bg-bg text-ink overflow-hidden relative">
-      <div className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pb-7">
+      <div
+        ref={scrollRef}
+        onScroll={e => setScrolled(e.currentTarget.scrollTop > 4)}
+        className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pb-7"
+      >
         {/* ================= 오늘 (게스트) ================= */}
         {activeTab === 'today' && (
           <div className="v2-view-in">
             <PageHeader
               guest
+              scrolled={scrolled}
               left={
-                <div className="flex flex-col">
+                <div className="flex flex-col min-w-0">
                   <b className="text-[19px] leading-6 font-bold tracking-[-0.01em] truncate">
                     {dateTitle}
                   </b>
-                  <span className="text-[12px] leading-4 text-ink-2">한신대 앱 · 로그인 전</span>
+                  <span className="text-[12px] leading-4 text-ink-2 truncate">{nearestScheduleHint(publicSchedules, nowMs) || '로그인 전 · 학교 소식과 일정'}</span>
                 </div>
               }
               onSearchClick={() => setSearchOpen(true)}
@@ -260,8 +263,9 @@ export const GuestView: React.FC<{
               <button
                 type="button"
                 onClick={p.onLogin}
-                className="col-span-2 h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold active:scale-[0.98] transition-transform"
+                className="col-span-2 h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
               >
+                <V2Icon name="login" size={18} />
                 로그인하기
               </button>
             </div>
@@ -294,31 +298,21 @@ export const GuestView: React.FC<{
               <SectionHeader
                 title="학교 소식"
                 icon="notice"
+                count={newsUnread || undefined}
                 action={{ label: '전체', onClick: () => goCampus('news') }}
               />
-              {allSchoolNotices.length > 0 ? (
-                <div className="divide-y divide-line">
-                  {allSchoolNotices.slice(0, 4).map(n => (
-                    <button
-                      key={`${n.boardId}_${n.artclNo}`}
-                      type="button"
-                      onClick={() => p.onOpenNotice(n)}
-                      className="w-full py-2.5 flex items-center gap-2.5 text-left active:bg-surface"
-                    >
-                      <span className="shrink-0 h-5 px-1.5 rounded-[5px] bg-info-soft text-info text-[11px] font-semibold inline-flex items-center">
-                        {n.boardName}
-                      </span>
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-[14.5px] font-semibold text-ink truncate">
-                          {n.title}
-                        </span>
-                        <span className="block text-[12px] text-ink-3 mt-0.5">
-                          학교 공지 · {when(n.dateStr)}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
+              {news.length > 0 ? (
+                news.slice(0, 4).map(n => (
+                  <HomeNewsRow
+                    key={`${n.boardId}_${n.artclNo}`}
+                    tag={n.sourceName}
+                    tone={GROUP_TAG_TONE[n.group]}
+                    title={n.title}
+                    meta={['학교 소식', newsWhen(n.dateStr, nowMs)].filter(Boolean).join(' · ')}
+                    unread={!p.isRead(n)}
+                    onClick={() => p.onOpenNotice(n)}
+                  />
+                ))
               ) : (
                 <div className="py-6 text-center text-[13px] text-ink-3">{emptyHint}</div>
               )}
@@ -332,26 +326,21 @@ export const GuestView: React.FC<{
                 action={{ label: '달력', onClick: () => goCampus('schedule') }}
               />
               {upcomingPublicSchedules.length > 0 ? (
-                <div className="divide-y divide-line">
-                  {upcomingPublicSchedules.map(ev => (
-                    <button
+                upcomingPublicSchedules.map(ev => {
+                  const cat = scheduleCategoryOf(ev);
+                  const [y, m, d] = ev.startDate.split('-').map(Number);
+                  const dd = dayGap(new Date(y, m - 1, d).getTime(), nowMs);
+                  return (
+                    <HomeNewsRow
                       key={ev.id}
-                      type="button"
+                      tag={scheduleCategoryLabel(cat)}
+                      tagColor={SCHEDULE_CATEGORY_COLOR[cat]}
+                      title={ev.title}
+                      meta={`${formatRange(ev)} · ${dd <= 0 ? '진행 중' : `D-${dd}`}`}
                       onClick={() => p.onOpenSchedule(ev)}
-                      className="w-full py-2.5 flex items-center gap-2.5 text-left active:bg-surface"
-                    >
-                      <span className="shrink-0 h-5 px-1.5 rounded-[5px] bg-accent-soft text-accent-ink text-[11px] font-semibold inline-flex items-center">
-                        학사
-                      </span>
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-[14.5px] font-semibold text-ink truncate">
-                          {ev.title}
-                        </span>
-                        <span className="block text-[12px] text-ink-3 mt-0.5">{formatScheduleDate(ev)}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                    />
+                  );
+                })
               ) : (
                 <div className="py-6 text-center text-[13px] text-ink-3">{emptyHint}</div>
               )}
@@ -364,6 +353,7 @@ export const GuestView: React.FC<{
           <div className="v2-view-in">
             <PageHeader
               guest
+              scrolled={scrolled}
               left={<h1 className="text-display text-ink">학습</h1>}
               onSearchClick={() => setSearchOpen(true)}
               onLoginClick={p.onLogin}
@@ -384,6 +374,7 @@ export const GuestView: React.FC<{
           <div className="v2-view-in">
             <PageHeader
               guest
+              scrolled={scrolled}
               left={<h1 className="text-display text-ink">수업</h1>}
               onSearchClick={() => setSearchOpen(true)}
               onLoginClick={p.onLogin}
@@ -404,8 +395,9 @@ export const GuestView: React.FC<{
           <div className="v2-view-in">
             <PageHeader
               guest
+              scrolled={scrolled}
               left={<h1 className="text-display text-ink">캠퍼스</h1>}
-              extraRight={
+              leading={
                 campusSeg !== 'phonebook' && campusSeg !== 'nonsubject' ? (
                   <button
                     type="button"
@@ -435,67 +427,25 @@ export const GuestView: React.FC<{
             />
 
             {campusSeg === 'news' && (
-              <>
-                <FilterChips
-                  value={p.board}
-                  onChange={p.onBoardChange}
-                  options={[
-                    { id: 'all', label: '전체', count: allSchoolNotices.length },
-                    ...HOMEPAGE_BOARDS.map(b => ({ id: b.id, label: b.name })),
-                  ]}
-                />
-                {filteredSchoolNotices.length > 0 ? (
-                  <div className="divide-y divide-line">
-                    {filteredSchoolNotices.map(n => (
-                      <button
-                        key={`${n.boardId}_${n.artclNo}`}
-                        type="button"
-                        onClick={() => p.onOpenNotice(n)}
-                        className="w-full px-4 py-3 flex items-start gap-3 text-left active:bg-surface"
-                      >
-                        <span className="w-7 h-7 rounded-[8px] bg-surface text-ink-2 grid place-items-center shrink-0 mt-0.5">
-                          <V2Icon name="portal" size={15} />
-                        </span>
-                        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                          <span className="text-[12px] text-ink-2 flex items-center gap-1.5">
-                            <span>{n.boardName}</span>
-                            {n.pinned && (
-                              <span className="px-1.5 py-0.5 rounded bg-accent-soft text-accent-ink text-[10.5px] font-semibold">
-                                고정
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-[15px] leading-[21px] font-semibold text-ink">
-                            {n.title}
-                          </span>
-                        </span>
-                        <span className="text-[12px] text-ink-3 shrink-0 pt-0.5">
-                          {when(n.dateStr)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <EmptyState
-                    icon="notice"
-                    description={emptyHint}
-                    action={{ label: '새로고침', onClick: p.onRefresh }}
-                  />
-                )}
-              </>
+              <SchoolNewsPanel
+                guest
+                homepage={p.homepage}
+                config={p.config}
+                isRead={p.isRead}
+                onOpen={p.onOpenNotice}
+                onOpenSources={focus => setSources({ focus })}
+                emptyHint={emptyHint}
+                emptyAction={{ label: '새로고침', onClick: p.onRefresh }}
+              />
             )}
 
             {campusSeg === 'schedule' && (
-              <div className="px-3 pt-2">
-                <NoticeBanner tone="info" icon="info" className="!mx-1 mb-3">
+              <>
+                <NoticeBanner icon="info" className="mb-1">
                   수강철회·휴학 신청 같은 <b className="text-ink font-semibold">종합정보 신청·조회 기간</b>은 로그인하면 이 달력에 함께 보여요.
                 </NoticeBanner>
-                <ScheduleCalendar
-                  items={publicSchedules}
-                  onOpen={p.onOpenSchedule}
-                  emptyHint={emptyHint}
-                />
-              </div>
+                <ScheduleCalendar items={publicSchedules} onOpen={p.onOpenSchedule} emptyHint={emptyHint} />
+              </>
             )}
 
             {campusSeg === 'nonsubject' && (
@@ -517,18 +467,10 @@ export const GuestView: React.FC<{
           <div className="v2-view-in">
             <PageHeader
               guest
+              scrolled={scrolled}
               left={<h1 className="text-display text-ink">나</h1>}
-              extraRight={
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  aria-label="설정"
-                  className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2"
-                >
-                  <V2Icon name="gear" size={22} />
-                </button>
-              }
-              onLoginClick={p.onLogin}
+              leading={<ThemeFlipButton isDark={p.isDark} onThemeModeChange={setTheme} />}
+              trailing={<HeaderIconButton icon="gear" label="설정" onClick={() => setSettingsOpen(true)} />}
             />
 
             <div className="mx-4 mt-1 px-[18px] pt-5 pb-4 rounded-[16px] bg-surface flex flex-col items-center text-center gap-1.5">
@@ -542,15 +484,14 @@ export const GuestView: React.FC<{
               <button
                 type="button"
                 onClick={p.onLogin}
-                className="w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold"
+                className="w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
               >
+                <V2Icon name="login" size={18} />
                 로그인하기
               </button>
             </div>
 
-            <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">
-              로그인 없이 볼 수 있어요
-            </div>
+            <SectionLabel>로그인 없이 볼 수 있어요</SectionLabel>
             <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
               <button
                 type="button"
@@ -598,7 +539,7 @@ export const GuestView: React.FC<{
               </button>
             </div>
 
-            <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">빠른 이동</div>
+            <SectionLabel>빠른 이동</SectionLabel>
             <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
               {QUICK_LINKS.map(q => (
                 <button
@@ -621,7 +562,7 @@ export const GuestView: React.FC<{
               ))}
             </div>
 
-            <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">로그인하면 열려요</div>
+            <SectionLabel>로그인하면 열려요</SectionLabel>
             <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
               {(
                 [
@@ -663,53 +604,13 @@ export const GuestView: React.FC<{
       {/* 게스트 설정 서브화면 */}
       {settingsOpen && (
         <SubScreen title="설정" onBack={() => setSettingsOpen(false)}>
-          <div className="px-4 pt-3 pb-2 text-[13px] font-semibold text-ink-2">화면 테마</div>
-          <div className="flex gap-1.5 px-4" role="radiogroup" aria-label="화면 테마">
-            {(
-              [
-                ['light', '라이트', 'sun'],
-                ['dark', '다크', 'moon'],
-                ['system', '시스템', 'auto'],
-              ] as const
-            ).map(([k, label, icName]) => {
-              const checked = (p.themeMode || 'system') === k;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  onClick={() => p.onThemeChange(k)}
-                  className={`flex-1 h-[72px] rounded-surface flex flex-col items-center justify-center gap-1.5 text-[13px] transition-colors ${
-                    checked
-                      ? 'bg-accent-soft text-accent-ink font-bold ring-[1.5px] ring-inset ring-accent'
-                      : 'bg-surface text-ink-2 font-medium'
-                  }`}
-                >
-                  <V2Icon name={icName} size={22} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <SectionLabel className="!pt-2">화면 테마</SectionLabel>
+          <ThemePicker value={p.config.themeMode || 'system'} onChange={setTheme} />
 
-          <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">앱 정보</div>
-          <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsOpen(false);
-                p.onOpenAppInfo();
-              }}
-              className="w-full px-4 py-3 min-h-[54px] flex items-center justify-between text-left active:bg-surface-2"
-            >
-              <div>
-                <div className="text-[15px] font-medium text-ink">앱 정보 · 오픈소스 라이선스</div>
-                <div className="text-[12px] text-ink-2">버전 · 개인정보 처리 안내</div>
-              </div>
-              <V2Icon name="chev" size={16} className="text-ink-3" />
-            </button>
-          </div>
+          <SectionLabel>앱 정보</SectionLabel>
+          <AppVersionGroup>
+            <NavRow title="앱 정보와 개인정보 안내" description="문의 · 오픈소스 라이선스" onClick={p.onOpenAppInfo} />
+          </AppVersionGroup>
 
           <NoticeBanner tone="info" icon="info" className="mt-4">
             알림·과목 색·동기화·계정 설정은 로그인하면 열려요.
@@ -721,12 +622,24 @@ export const GuestView: React.FC<{
                 setSettingsOpen(false);
                 p.onLogin();
               }}
-              className="w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold"
+              className="w-full h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5"
             >
+              <V2Icon name="login" size={18} />
               로그인하기
             </button>
           </div>
         </SubScreen>
+      )}
+
+      {sources && (
+        <SourcesScreen
+          guest
+          config={p.config}
+          onUpdateConfig={p.onUpdateConfig}
+          onBack={() => setSources(null)}
+          onToast={p.onToast}
+          focusGroup={sources.focus}
+        />
       )}
 
       {/* 게스트 공개 통합 검색 오버레이 (학교 공지 · 공개 학사일정 · 전화번호부만) */}
@@ -765,7 +678,7 @@ export const GuestView: React.FC<{
               <div className="px-4 pt-2">
                 <div className="text-[12px] font-semibold text-ink-2 mb-2">추천 검색어</div>
                 <div className="flex flex-wrap gap-1.5 mb-4">
-                  {['수강철회', '기말고사', '장학', '교무팀', '도서관', '학생지원팀'].map(s => (
+                  {['수강철회', '기말고사', '장학', '학생지원팀', '생활관', '도서관'].map(s => (
                     <button
                       key={s}
                       type="button"
@@ -776,8 +689,22 @@ export const GuestView: React.FC<{
                     </button>
                   ))}
                 </div>
-                <p className="text-[12px] text-ink-3">
-                  로그인 전에는 학교 공지·학사일정·전화번호부만 검색할 수 있어요.
+                <div className="text-[12px] font-semibold text-ink-2 mb-2">검색 범위</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['portal', '학교 공지'],
+                      ['cal', '학사일정'],
+                      ['phone', '전화번호부'],
+                    ] as const
+                  ).map(([icName, label]) => (
+                    <Badge key={label} tone="line" icon={icName} className="h-[26px] px-2">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+                <p className="mt-2.5 text-[11px] leading-4 text-ink-3">
+                  로그인 전에는 학교 공지·학사일정·전화번호만 찾을 수 있어요.
                 </p>
               </div>
             ) : (
@@ -801,9 +728,9 @@ export const GuestView: React.FC<{
                           <V2Icon name="notice" size={16} />
                         </span>
                         <span className="flex-1 min-w-0">
-                          <b className="block text-[14px] font-semibold text-ink truncate">{n.title}</b>
+                          <b className="block text-[14px] font-semibold text-ink truncate"><Highlight text={n.title} query={searchQ} /></b>
                           <span className="block text-[12px] text-ink-2">
-                            {n.boardName} · {when(n.dateStr)}
+                            {[n.sourceName, newsWhen(n.dateStr, nowMs)].filter(Boolean).join(' · ')}
                           </span>
                         </span>
                       </button>
@@ -830,8 +757,8 @@ export const GuestView: React.FC<{
                           <V2Icon name="cal" size={16} />
                         </span>
                         <span className="flex-1 min-w-0">
-                          <b className="block text-[14px] font-semibold text-ink truncate">{ev.title}</b>
-                          <span className="block text-[12px] text-ink-2">{formatScheduleDate(ev)}</span>
+                          <b className="block text-[14px] font-semibold text-ink truncate"><Highlight text={ev.title} query={searchQ} /></b>
+                          <span className="block text-[12px] text-ink-2">{formatRange(ev)}</span>
                         </span>
                       </button>
                     ))}
@@ -856,7 +783,7 @@ export const GuestView: React.FC<{
                             <V2Icon name="phone" size={16} />
                           </span>
                           <span className="flex-1 min-w-0">
-                            <b className="block text-[14px] font-semibold text-ink truncate">{title}</b>
+                            <b className="block text-[14px] font-semibold text-ink truncate"><Highlight text={title} query={searchQ} /></b>
                             <span className="block text-[12px] text-ink-2 truncate">
                               {item.dept} · {item.phone}
                             </span>

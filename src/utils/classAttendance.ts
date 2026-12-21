@@ -24,3 +24,30 @@ export const CLASS_STATUS_LABEL: Record<ClassAttendStatus, string> = {
   excused: '공결',
   other: '기타',
 };
+
+export interface AttendanceTotals {
+  attend: number;
+  late: number;
+  early: number;
+  absent: number;
+  excused: number;
+  /** 휴강을 뺀 진행 차시 */
+  held: number;
+  /** 결석이 아닌 비율(%). 아직 진행한 수업이 없으면 null */
+  rate: number | null;
+}
+
+/** 과목 여러 개(또는 하나)의 출결 합계. 전체와 과목별이 같은 식을 쓰게 한곳에서 계산 */
+export function sumClassAttendance(list: ClassAttendance[]): AttendanceTotals {
+  const t: AttendanceTotals = { attend: 0, late: 0, early: 0, absent: 0, excused: 0, held: 0, rate: null };
+  for (const c of list) {
+    t.attend += c.attend || 0;
+    t.late += c.late || 0;
+    t.early += c.early || 0;
+    t.absent += c.absent || 0;
+    t.excused += (c.weeks || []).filter(w => w.status === 'excused').length;
+  }
+  t.held = t.attend + t.late + t.early + t.absent + t.excused;
+  if (t.held > 0) t.rate = ((t.held - t.absent) / t.held) * 100;
+  return t;
+}

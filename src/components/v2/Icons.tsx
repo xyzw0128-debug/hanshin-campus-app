@@ -1,4 +1,5 @@
 import React from 'react';
+import { fileTypeOf } from '../../utils/materials';
 
 /**
  * 한신대 앱 v2.0 전용 24px 스트로크 SVG 아이콘 키트.
@@ -71,7 +72,8 @@ export type V2IconName =
   | 'phone'
   | 'lock'
   | 'battery'
-  | 'link';
+  | 'link'
+  | 'login';
 
 interface V2IconProps {
   name: V2IconName;
@@ -448,6 +450,13 @@ const renderGlyph = (name: V2IconName): React.ReactNode => {
           <path d="M13.5 9.5h4.5M13.5 12.2h4.5M13.5 14.9h2.5" />
         </>
       );
+    case 'login':
+      return (
+        <>
+          <path d="M13.5 4.5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4" />
+          <path d="M4.5 12h10M11 8.5l3.5 3.5-3.5 3.5" />
+        </>
+      );
     case 'enroll':
       return (
         <>
@@ -568,16 +577,16 @@ export const FileTypeIcon: React.FC<{ fileName: string; className?: string }> = 
   fileName,
   className = '',
 }) => {
-  const rawExt = (fileName.split('.').pop() || 'file').toLowerCase();
-  const ext = rawExt.length <= 4 ? rawExt.toUpperCase() : 'FILE';
+  const type = fileTypeOf(fileName);
+  const ext = type || 'FILE';
   const color =
-    rawExt === 'pdf'
+    type === 'PDF'
       ? 'var(--urgent)'
-      : rawExt === 'zip' || rawExt === '7z' || rawExt === 'rar'
+      : type === 'ZIP' || type === 'PPT'
         ? 'var(--soon)'
-        : rawExt === 'xlsx' || rawExt === 'xls' || rawExt === 'csv'
+        : type === 'XLS'
           ? 'var(--ok)'
-          : rawExt === 'hwp' || rawExt === 'hwpx' || rawExt === 'doc' || rawExt === 'docx'
+          : type === 'HWP' || type === 'DOC'
             ? 'var(--info)'
             : 'var(--ink-2)';
 

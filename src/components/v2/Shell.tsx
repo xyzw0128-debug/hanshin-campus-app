@@ -88,8 +88,41 @@ export interface PageHeaderProps {
   alertCount?: number;
   onAlertsClick?: () => void;
   onLoginClick?: () => void;
-  extraRight?: React.ReactNode;
+  /** 검색 왼쪽에 놓는 버튼 (나 탭의 라이트/다크 전환 등) */
+  leading?: React.ReactNode;
+  /** 맨 오른쪽에 놓는 버튼 (나 탭의 설정 톱니) */
+  trailing?: React.ReactNode;
 }
+
+/** 헤더의 44px 둥근 아이콘 버튼 */
+export const HeaderIconButton: React.FC<{
+  icon: V2IconName;
+  label: string;
+  onClick: () => void;
+  children?: React.ReactNode;
+}> = ({ icon, label, onClick, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-label={label}
+    className="relative w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 active:scale-95 transition-transform shrink-0"
+  >
+    <V2Icon name={icon} size={22} />
+    {children}
+  </button>
+);
+
+/** 나 탭: 누를 때마다 라이트 ↔ 다크 */
+export const ThemeFlipButton: React.FC<{
+  isDark: boolean;
+  onThemeModeChange: (mode: 'light' | 'dark') => void;
+}> = ({ isDark, onThemeModeChange }) => (
+  <HeaderIconButton
+    icon={isDark ? 'sun' : 'moon'}
+    label={`${isDark ? '라이트' : '다크'} 모드로 바꾸기`}
+    onClick={() => onThemeModeChange(isDark ? 'light' : 'dark')}
+  />
+);
 
 export const PageHeader: React.FC<PageHeaderProps> = ({
   left,
@@ -102,15 +135,16 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   alertCount = 0,
   onAlertsClick,
   onLoginClick,
-  extraRight,
+  leading,
+  trailing,
 }) => (
   <header
-    className={`sticky top-0 z-10 min-h-[56px] pl-4 pr-2 py-2 flex items-center gap-1 bg-bg/92 backdrop-blur-md transition-shadow ${
+    className={`sticky top-0 z-10 min-h-[56px] pl-4 pr-2 py-2 flex items-center gap-1 bg-bg/[0.92] backdrop-blur-md transition-shadow ${
       scrolled ? 'shadow-[0_1px_0_var(--line)]' : ''
     }`}
   >
     <div className="flex-1 min-w-0">{left}</div>
-    {extraRight}
+    {leading}
     {!guest && onSyncClick && syncText && (
       <button
         type="button"
@@ -122,41 +156,28 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         <span className="whitespace-nowrap">{syncText}</span>
       </button>
     )}
-    {onSearchClick && (
-      <button
-        type="button"
-        onClick={onSearchClick}
-        aria-label="통합 검색"
-        className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 active:scale-95 transition-transform shrink-0"
-      >
-        <V2Icon name="search" size={22} />
-      </button>
-    )}
+    {onSearchClick && <HeaderIconButton icon="search" label="통합 검색" onClick={onSearchClick} />}
     {guest && onLoginClick ? (
       <button
         type="button"
         onClick={onLoginClick}
-        className="h-[34px] px-3 ml-0.5 rounded-full bg-accent text-on-accent text-[13px] font-bold inline-flex items-center gap-1 shrink-0"
+        className="relative h-[34px] px-3 ml-0.5 mr-1 rounded-full bg-accent text-on-accent text-[13px] font-bold inline-flex items-center gap-[5px] shrink-0 after:content-[''] after:absolute after:-inset-y-[5px] after:-inset-x-0.5"
       >
+        <V2Icon name="login" size={16} />
         로그인
       </button>
     ) : (
       onAlertsClick && (
-        <button
-          type="button"
-          onClick={onAlertsClick}
-          aria-label={`알림 ${alertCount}개`}
-          className="relative w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 active:scale-95 transition-transform shrink-0"
-        >
-          <V2Icon name="bell" size={22} />
+        <HeaderIconButton icon="bell" label={`알림 ${alertCount}개`} onClick={onAlertsClick}>
           {alertCount > 0 && (
             <span className="absolute top-2 right-[7px] min-w-[16px] h-4 px-1 rounded-full bg-accent text-on-accent text-[11px] font-bold leading-4 text-center shadow-[0_0_0_2px_var(--bg)]">
               {alertCount > 99 ? '99+' : alertCount}
             </span>
           )}
-        </button>
+        </HeaderIconButton>
       )
     )}
+    {trailing}
   </header>
 );
 

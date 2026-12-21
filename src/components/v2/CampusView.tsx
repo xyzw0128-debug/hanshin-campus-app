@@ -1,32 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import {
-  followedSources,
-  SCHOOL_SOURCES,
-  SOURCE_GROUPS,
-  type SourceGroup,
-} from '../../data/schoolSources';
+import type { SourceGroup } from '../../data/schoolSources';
 import { openExternal } from '../../services/appShell';
 import type { AppStateData, HomepageNotice, NonsubjectProgram, UserConfig } from '../../types';
-import { parseNoticeDate } from '../../utils/date';
 import { displayEnd, programDetailUrl, programTimeMs, schedulePrograms } from '../../utils/nonsubject';
-import type { ScheduleItem } from '../../utils/schedule';
+import type { ScheduleCategory, ScheduleItem } from '../../utils/schedule';
 import { isSchoolRead } from '../../utils/schoolRead';
 import type { CampusSeg } from '../../utils/v2Nav';
 import { useNow } from '../../hooks/useNow';
-import { mergeSchoolNotices } from '../NewsViews';
 import { ScheduleCalendar } from '../ScheduleCalendar';
 import { dayGap } from '../TodoAgenda';
-import { V2Icon, type V2IconName } from './Icons';
+import { V2Icon } from './Icons';
 import { PhonebookPanel } from './PhonebookPanel';
-import { Badge, EmptyState, FilterChips, SegmentedControl, SwitchToggle } from './Primitives';
-import { SubScreen } from './Shell';
-
-const GROUP_ICON: Record<SourceGroup, V2IconName> = {
-  school: 'portal',
-  life: 'house',
-  dept: 'book',
-  outside: 'globe',
-};
+import { Badge, EmptyState, SegmentedControl } from './Primitives';
+import { SchoolNewsPanel, useSchoolNews } from './SchoolNewsPanel';
+import { SourcesScreen } from './SourcesScreen';
 
 export interface CampusViewProps {
   state: AppStateData;
@@ -37,7 +24,11 @@ export interface CampusViewProps {
   onUpdateConfig: (partial: Partial<UserConfig>) => void;
   onOpenSchoolNotice: (n: HomepageNotice) => void;
   onOpenSchedule: (s: ScheduleItem) => void;
-  onOpenScheduleAlerts: () => void;
+  /** 구독 관리 화면 (알림·바로가기로도 열 수 있어 App이 상태를 가짐) */
+  sourcesOpen: boolean;
+  onSourcesOpenChange: (open: boolean) => void;
+  isAlertOn: (i: ScheduleItem) => boolean;
+  onToggleAlert: (i: ScheduleItem, on: boolean) => void;
   onRefreshAcademic?: () => void;
   isAcademicLoading?: boolean;
   onToast?: (msg: string) => void;
@@ -59,105 +50,23 @@ export const CampusView: React.FC<CampusViewProps> = ({
   onUpdateConfig,
   onOpenSchoolNotice,
   onOpenSchedule,
-  onOpenScheduleAlerts,
+  sourcesOpen,
+  onSourcesOpenChange,
+  isAlertOn,
+  onToggleAlert,
   onRefreshAcademic,
   isAcademicLoading = false,
   onToast,
 }) => {
   const nowMs = useNow().getTime();
-  const [groupFilter, setGroupFilter] = useState<'all' | SourceGroup>('all');
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourceFocus, setSourceFocus] = useState<SourceGroup | undefined>();
   const [mileageExpanded, setMileageExpanded] = useState(false);
 
-  // 식단표('1463')는 D5에 따라 캠퍼스 소식·구독 관리에서 제외
-  const managedSources = useMemo(() => SCHOOL_SOURCES.filter(s => s.id !== '1463'), []);
-  const alertSet = useMemo(() => new Set(config.schoolBoardAlerts || []), [config.schoolBoardAlerts]);
-  const followedList = useMemo(
-    () =>
-      followedSources(config.schoolBoardAlerts, config.schoolBoardSubscribed).filter(
-        s => s.id !== '1463',
-      ),
-    [config.schoolBoardAlerts, config.schoolBoardSubscribed],
-  );
-  const subscribedSet = useMemo(() => new Set(followedList.map(s => s.id)), [followedList]);
-  const autoDeptSet = useMemo(
-    () => new Set((config.schoolDeptAuto || '').split(',').filter(Boolean)),
-    [config.schoolDeptAuto],
-  );
-
-  // 학교 소식 목록 (구독 출처만)
-  const schoolNotices = useMemo(() => {
-    const out: Array<HomepageNotice & { sourceName: string; group: SourceGroup; isAuto: boolean }> = [];
-    for (const src of followedList) {
-      for (const n of mergeSchoolNotices(state.homepage, src.id)) {
-        out.push({
-          ...n,
-          sourceName: src.name,
-          group: src.group,
-          isAuto: autoDeptSet.has(src.id),
-        });
-      }
-    }
-    return out.sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
-  }, [followedList, state.homepage, autoDeptSet]);
-
+  const schoolNotices = useSchoolNews(state.homepage, config);
   const unreadSchoolCount = useMemo(
     () => schoolNotices.filter(n => !isSchoolRead(n, state)).length,
     [schoolNotices, state],
   );
-
-  const visibleNotices = useMemo(
-    () => (groupFilter === 'all' ? schoolNotices : schoolNotices.filter(n => n.group === groupFilter)),
-    [schoolNotices, groupFilter],
-  );
-
-  const when = (dateStr: string) => {
-    const ms = parseNoticeDate(dateStr);
-    if (!ms) return '';
-    const g = dayGap(nowMs, ms);
-    return g <= 0 ? '오늘' : g === 1 ? '어제' : `${new Date(ms).getMonth() + 1}/${new Date(ms).getDate()}`;
-  };
-
-  // 구독/알림 2단 분리 토글
-  const toggleSubscribed = (id: string, next: boolean) => {
-    const src = SCHOOL_SOURCES.find(s => s.id === id);
-    if (src?.base && !next) {
-      onToast?.('기본 학교 공지 5곳은 항상 목록에 표시돼요. 알림만 끌 수 있어요.');
-      return;
-    }
-    const nextSub = new Set(subscribedSet);
-    const nextAlert = new Set(alertSet);
-    if (next) {
-      nextSub.add(id);
-    } else {
-      nextSub.delete(id);
-      nextAlert.delete(id);
-    }
-    onUpdateConfig({
-      schoolBoardSubscribed: [...nextSub],
-      schoolBoardAlerts: [...nextAlert],
-    });
-  };
-
-  const toggleAlert = (id: string, next: boolean) => {
-    const src = SCHOOL_SOURCES.find(s => s.id === id);
-    if (src?.backgroundCheck === false && next) {
-      onToast?.('도서관(서울)은 백그라운드 알림에서 제외돼 앱을 열 때만 확인해요.');
-      return;
-    }
-    const nextSub = new Set(subscribedSet);
-    const nextAlert = new Set(alertSet);
-    if (next) {
-      nextSub.add(id);
-      nextAlert.add(id);
-    } else {
-      nextAlert.delete(id);
-    }
-    onUpdateConfig({
-      schoolBoardSubscribed: [...nextSub],
-      schoolBoardAlerts: [...nextAlert],
-    });
-  };
 
   // 이룸 비교과 + 누적 마일리지 (마감 지난 항목·비대상 항목 제외 · L6)
   const mileage = state.academicData?.nonsubjectMileage;
@@ -179,88 +88,32 @@ export const CampusView: React.FC<CampusViewProps> = ({
 
       {/* ================= 1) 소식 ================= */}
       {seg === 'news' && (
-        <div>
-          <FilterChips<'all' | SourceGroup>
-            value={groupFilter}
-            onChange={setGroupFilter}
-            options={[
-              { id: 'all', label: '전체', count: schoolNotices.length },
-              ...SOURCE_GROUPS.map(g => ({
-                id: g.id,
-                label: g.id === 'outside' ? '외부' : g.name,
-                count: schoolNotices.filter(n => n.group === g.id).length,
-              })),
-            ]}
-          />
-
-          <button
-            type="button"
-            onClick={() => setSourcesOpen(true)}
-            className="w-full px-4 py-2 min-h-[44px] flex items-center gap-2 text-left active:bg-surface border-b border-line"
-          >
-            <span className="flex-1 text-[12.5px] text-ink-2">
-              구독 중인 출처 <b className="text-ink">{subscribedSet.size}</b>/{managedSources.length} · 새 글 알림{' '}
-              <b className="text-ink">{alertSet.size}</b>곳
-            </span>
-            <span className="text-[13px] font-semibold text-accent-ink">구독 관리</span>
-            <V2Icon name="chev" size={16} className="text-ink-3" />
-          </button>
-
-          {visibleNotices.length > 0 ? (
-            <div className="divide-y divide-line">
-              {visibleNotices.map(n => {
-                const read = isSchoolRead(n, state);
-                return (
-                  <button
-                    key={`${n.boardId}_${n.artclNo}`}
-                    type="button"
-                    onClick={() => onOpenSchoolNotice(n)}
-                    className="w-full px-4 py-3 flex items-start gap-3 text-left active:bg-surface"
-                  >
-                    <span className="w-7 h-7 rounded-[8px] bg-surface text-ink-2 grid place-items-center shrink-0 mt-0.5">
-                      <V2Icon name={GROUP_ICON[n.group]} size={15} />
-                    </span>
-                    <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                      <span className="text-[12px] text-ink-2 flex items-center gap-1.5 flex-wrap">
-                        <span>{n.sourceName}</span>
-                        {n.isAuto && <Badge tone="accent">내 학과</Badge>}
-                        {n.pinned && <Badge tone="line">고정</Badge>}
-                        {!read && (
-                          <span aria-label="새 글" className="w-1.5 h-1.5 rounded-full bg-urgent inline-block" />
-                        )}
-                      </span>
-                      <span
-                        className={`text-[15px] leading-[21px] ${
-                          read ? 'font-medium text-ink-2' : 'font-semibold text-ink'
-                        }`}
-                      >
-                        {n.title}
-                      </span>
-                    </span>
-                    <span className="text-[12px] text-ink-3 shrink-0 pt-0.5">{when(n.dateStr)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <EmptyState
-              icon="notice"
-              description="이 그룹에서 구독 중인 출처의 새 글이 없어요."
-              action={{ label: '구독 관리 열기', onClick: () => setSourcesOpen(true) }}
-            />
-          )}
-        </div>
+        <SchoolNewsPanel
+          homepage={state.homepage}
+          config={config}
+          isRead={n => isSchoolRead(n, state)}
+          onOpen={onOpenSchoolNotice}
+          onOpenSources={focus => {
+            setSourceFocus(focus);
+            onSourcesOpenChange(true);
+          }}
+        />
       )}
 
       {/* ================= 2) 일정 ================= */}
       {seg === 'schedule' && (
-        <div className="px-3 pt-2">
-          <ScheduleCalendar
-            items={scheduleItems}
-            onOpen={onOpenSchedule}
-            onOpenAlerts={onOpenScheduleAlerts}
-          />
-        </div>
+        <ScheduleCalendar
+          items={scheduleItems}
+          onOpen={onOpenSchedule}
+          isAlertOn={isAlertOn}
+          onToggleAlert={onToggleAlert}
+          alertCategories={config.scheduleAlertCategories}
+          onToggleCategory={(id: ScheduleCategory, on) => {
+            const cur = (config.scheduleAlertCategories || []).filter(c => c !== id);
+            onUpdateConfig({ scheduleAlertCategories: on ? [...cur, id] : cur });
+          }}
+          alertsDisabled={config.pushNotificationsEnabled === false}
+        />
       )}
 
       {/* ================= 3) 비교과 (이룸 + 누적 마일리지) ================= */}
@@ -409,74 +262,17 @@ export const CampusView: React.FC<CampusViewProps> = ({
       {/* ================= 4) 전화 ================= */}
       {seg === 'phonebook' && <PhonebookPanel />}
 
-      {/* ================= 44출처 구독/알림 2단 분리 관리 SubScreen ================= */}
       {sourcesOpen && (
-        <SubScreen title="출처 구독 · 알림 관리" onBack={() => setSourcesOpen(false)}>
-          <p className="px-4 pt-2 pb-1 text-[12.5px] leading-[18px] text-ink-2">
-            <b>구독</b>을 켜면 캠퍼스 소식에 글이 모이고, <b>알림</b>을 켜면 새 글이 올라올 때 푸시 알림을 받아요.
-          </p>
-          {SOURCE_GROUPS.map(g => {
-            const list = managedSources.filter(s => s.group === g.id);
-            if (!list.length) return null;
-            return (
-              <section key={g.id}>
-                <div className="flex items-center gap-2 px-4 pt-4 pb-1.5">
-                  <b className="text-[15px] font-bold text-ink">{g.name}</b>
-                  <span className="text-[12px] text-ink-3">{list.length}</span>
-                  <div className="ml-auto flex gap-2.5 text-[11px] text-ink-3">
-                    <span className="w-[38px] text-center">구독</span>
-                    <span className="w-[38px] text-center">알림</span>
-                  </div>
-                </div>
-                <div className="divide-y divide-line border-t border-line">
-                  {list.map(src => {
-                    const subOn = subscribedSet.has(src.id);
-                    const noBg = src.backgroundCheck === false;
-                    const alertOn = !noBg && subOn && alertSet.has(src.id);
-                    return (
-                      <div
-                        key={src.id}
-                        className={`flex items-center gap-2.5 px-4 py-2 min-h-[48px] ${
-                          subOn ? '' : 'opacity-70'
-                        }`}
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="text-[14px] text-ink flex items-center gap-1.5 flex-wrap">
-                            <span>{src.name}</span>
-                            {autoDeptSet.has(src.id) && <Badge tone="accent">내 학과</Badge>}
-                            {src.base && <Badge tone="line">기본</Badge>}
-                          </div>
-                          {noBg && (
-                            <span className="block text-[11.5px] text-soon-ink mt-0.5">
-                              앱을 열 때만 확인 · 백그라운드 알림 제외
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <SwitchToggle
-                            size="sm"
-                            checked={subOn}
-                            onChange={next => toggleSubscribed(src.id, next)}
-                            ariaLabel={`${src.name} 구독`}
-                          />
-                          <SwitchToggle
-                            size="sm"
-                            checked={alertOn}
-                            disabled={noBg}
-                            onChange={next => toggleAlert(src.id, next)}
-                            ariaLabel={
-                              noBg ? `${src.name} 알림 (백그라운드 알림 제외)` : `${src.name} 알림`
-                            }
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </SubScreen>
+        <SourcesScreen
+          config={config}
+          onUpdateConfig={onUpdateConfig}
+          onBack={() => {
+            setSourceFocus(undefined);
+            onSourcesOpenChange(false);
+          }}
+          onToast={onToast}
+          focusGroup={sourceFocus}
+        />
       )}
     </div>
   );

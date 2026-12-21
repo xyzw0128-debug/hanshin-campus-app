@@ -1,17 +1,27 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { ScheduleItem } from '../utils/schedule';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  SCHEDULE_CATEGORIES,
+  SCHEDULE_CATEGORY_COLOR,
+  scheduleCategoryLabel,
+  scheduleCategoryOf,
+  type ScheduleCategory,
+  type ScheduleItem,
+} from '../utils/schedule';
 import { useNow } from '../hooks/useNow';
 import { dayGap } from './TodoAgenda';
-import { Card, EmptyBox, Fold, Section } from './ui';
+import { V2Icon } from './v2/Icons';
+import { EmptyState, SectionLabel, SwitchToggle } from './v2/Primitives';
 
 const WEEK = '일월화수목금토';
-const DAY = 86_400_000;
 const isoMs = (iso: string) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).getTime();
 };
-const md = (ms: number) => `${new Date(ms).getMonth() + 1}월 ${new Date(ms).getDate()}일`;
+const md = (ms: number) => `${new Date(ms).getMonth() + 1}/${new Date(ms).getDate()}`;
+/** 달력에서 한 날짜 칸에 그리는 막대 줄 수 */
+const MAX_LANES = 2;
+/** 달 칩: 지금 달 기준 앞뒤로 이만큼까지만 */
+const MONTH_RANGE = 12;
 
 /** 일정마다 겹치지 않는 줄 번호를 정함 (달력에서 같은 일정이 이어진 막대로 보이게) */
 export function assignLanes<T extends { from: number; to: number }>(rows: T[]): Array<T & { lane: number }> {
@@ -26,155 +36,316 @@ export function assignLanes<T extends { from: number; to: number }>(rows: T[]): 
     });
 }
 
-/** 학사 > 일정: 달력 + 고른 날의 일정 + 다가오는 일정 (학사일정과 종합정보 신청 기간) */
-export const ScheduleCalendar: React.FC<{
+export interface ScheduleCalendarProps {
   items: ScheduleItem[];
   onOpen: (i: ScheduleItem) => void;
   emptyHint?: string;
-  /** 없으면(로그인 전) 숨김 */
-  onOpenAlerts?: () => void;
-}> = ({ items, onOpen, emptyHint, onOpenAlerts }) => {
+  /** 일정 하나의 알림 (로그인 상태에서만. 없으면 종 버튼을 숨김) */
+  isAlertOn?: (i: ScheduleItem) => boolean;
+  onToggleAlert?: (i: ScheduleItem, on: boolean) => void;
+  /** 카테고리별 알림 (로그인 상태에서만) */
+  alertCategories?: string[];
+  onToggleCategory?: (id: ScheduleCategory, on: boolean) => void;
+  /** 푸시 알림이 꺼져 있으면 종·스위치를 잠금 */
+  alertsDisabled?: boolean;
+}
+
+/**
+ * 캠퍼스 > 일정: 달 칩 → 7열 달력(일정 색 막대) → 카테고리 칩 → 이 달 일정 목록(개별 알림 종) → 카테고리별 알림.
+ * 날짜를 누르면 그날 일정만 보고, 한 번 더 누르면 풀린다.
+ */
+export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
+  items,
+  onOpen,
+  emptyHint,
+  isAlertOn,
+  onToggleAlert,
+  alertCategories,
+  onToggleCategory,
+  alertsDisabled = false,
+}) => {
   const nowMs = useNow().getTime();
   const n = new Date(nowMs);
   const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
   const [monthOffset, setMonthOffset] = useState(0);
-  const [picked, setPicked] = useState<number | null>(null); // null = 오늘 (자정이 지나면 따라감)
-  const sel = picked ?? today;
-  const events = useMemo(
-    () => assignLanes(items.filter(i => !i.long).map(i => ({ item: i, from: isoMs(i.startDate), to: isoMs(i.endDate) }))),
+  const [picked, setPicked] = useState<number | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<ScheduleCategory>>(() => new Set());
+
+  const rows = useMemo(
+    () => items.map(item => ({ item, cat: scheduleCategoryOf(item), from: isoMs(item.startDate), to: isoMs(item.endDate) })),
     [items]
   );
+  const usedCategories = useMemo(() => {
+    const used = new Set(rows.map(r => r.cat));
+    return SCHEDULE_CATEGORIES.filter(c => used.has(c.id));
+  }, [rows]);
+  const events = useMemo(() => assignLanes(rows.filter(r => !r.item.long && !hidden.has(r.cat))), [rows, hidden]);
+  const long = rows.filter(r => r.item.long && !hidden.has(r.cat));
+
+  // 달 칩: 받은 일정이 있는 첫 달부터 마지막 달까지 (지금 달은 늘 포함)
+  const monthIndex = (ms: number) => (new Date(ms).getFullYear() - n.getFullYear()) * 12 + new Date(ms).getMonth() - n.getMonth();
+  const offsets = useMemo(() => {
+    let lo = 0;
+    let hi = 0;
+    for (const r of rows) {
+      if (r.item.long) continue;
+      lo = Math.min(lo, monthIndex(r.from));
+      hi = Math.max(hi, monthIndex(r.to));
+    }
+    lo = Math.max(-MONTH_RANGE, lo);
+    hi = Math.min(MONTH_RANGE, hi);
+    return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, n.getFullYear(), n.getMonth()]);
+
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const firstScroll = useRef(true);
+  useEffect(() => {
+    const box = chipsRef.current;
+    const chip = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!box || !chip) return;
+    box.scrollTo({
+      left: chip.offsetLeft - box.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2,
+      behavior: firstScroll.current ? 'auto' : 'smooth',
+    });
+    firstScroll.current = false;
+  }, [monthOffset, offsets.length]);
+
   if (items.length === 0) {
-    return <EmptyBox text={emptyHint || '일정을 아직 불러오지 않았어요. 위의 새로고침을 눌러 주세요.'} />;
+    return <EmptyState icon="cal" description={emptyHint || '일정을 아직 불러오지 않았어요. 위의 동기화를 눌러 주세요.'} />;
   }
 
   const month = new Date(n.getFullYear(), n.getMonth() + monthOffset, 1);
   const lastDate = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const cells = Array.from(
-    { length: Math.ceil((month.getDay() + lastDate) / 7) * 7 },
-    (_, i) => new Date(month.getFullYear(), month.getMonth(), 1 - month.getDay() + i)
-  );
-  const onDay = events.filter(r => r.from <= sel && sel <= r.to).sort((a, b) => a.to - b.to);
-  const upcoming = events.filter(r => r.from > Math.max(sel, today));
-  const past = events.filter(r => r.to < today && r.to >= today - 60 * DAY).sort((a, b) => b.to - a.to);
-  const long = items.filter(i => i.long);
+  const monthFrom = month.getTime();
+  const monthTo = new Date(month.getFullYear(), month.getMonth(), lastDate).getTime();
+  const list = events
+    .filter(r => (picked === null ? r.from <= monthTo && r.to >= monthFrom : r.from <= picked && picked <= r.to))
+    .sort((a, b) => a.from - b.from || a.to - b.to);
 
-  const row = (i: ScheduleItem) => {
-    const from = isoMs(i.startDate);
-    const to = isoMs(i.endDate);
-    const left = dayGap(to, nowMs);
-    const until = dayGap(from, nowMs);
-    const closed = i.deadlineMs <= nowMs;
-    const end = i.long ? '' : closed ? '지남' : until > 0 ? `${until}일 뒤 시작` : left === 0 ? '오늘 마감' : `${left}일 남음`;
+  const pickMonth = (offset: number) => {
+    setMonthOffset(offset);
+    setPicked(null);
+  };
+  const toggleHidden = (id: ScheduleCategory) =>
+    setHidden(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const status = (r: (typeof rows)[number]) => {
+    if (r.item.deadlineMs <= nowMs) return '지남';
+    const until = dayGap(r.from, nowMs);
+    if (until > 0) return `D-${until}`;
+    const left = dayGap(r.to, nowMs);
+    return left <= 0 ? '오늘 마감' : `진행 중, ${left}일 남음`;
+  };
+
+  const renderRow = (r: (typeof rows)[number]) => {
+    const { item, cat, from, to } = r;
+    const closed = item.deadlineMs <= nowMs;
+    const always = new Date(to).getFullYear() > 2100;
+    const range = always ? '언제나 · ' : from === to ? '' : `${md(from)} – ${md(to)} · `;
+    const on = !closed && !!isAlertOn?.(item);
     return (
-      <button key={i.id} onClick={() => onOpen(i)} className="w-full min-h-[56px] px-4 py-2.5 flex items-center gap-3 text-left">
-        <span className="flex-1 min-w-0">
-          <span className="block text-body-l font-semibold text-on-surface break-keep">{i.title}</span>
-          <span className="block text-body-s text-on-surface-muted">
-            {i.program ? '이룸 비교과 신청 · ' : ''}
-            {new Date(to).getFullYear() > 2100 ? '언제나' : from === to ? md(from) : `${md(from)}부터 ${md(to)}까지`}
+      <div key={item.id} className="flex items-center gap-3 pl-4 pr-2 py-2.5">
+        <div className={`w-[50px] shrink-0 flex flex-col ${closed ? 'opacity-60' : ''}`}>
+          <b className="text-[15px] leading-5 font-bold text-ink">{md(from)}</b>
+          <span className="text-[11px] text-ink-3">{WEEK[new Date(from).getDay()]}요일</span>
+        </div>
+        <span
+          aria-hidden="true"
+          className="w-[3px] self-stretch rounded-full shrink-0"
+          style={{ backgroundColor: SCHEDULE_CATEGORY_COLOR[cat] }}
+        />
+        <button
+          type="button"
+          onClick={() => onOpen(item)}
+          className={`flex-1 min-w-0 min-h-[44px] py-0.5 flex flex-col justify-center gap-0.5 text-left ${closed ? 'opacity-60' : ''}`}
+        >
+          <span className="text-[15px] leading-5 font-semibold text-ink break-keep">{item.title}</span>
+          <span className="text-[12px] text-ink-2">
+            {range}
+            {scheduleCategoryLabel(cat)}
+            {always ? '' : ` · ${status(r)}`}
           </span>
-        </span>
-        <span className={`text-body-m whitespace-nowrap ${!closed && until <= 0 && left <= 1 ? 'text-urgent font-bold' : 'text-on-surface-muted'}`}>{end}</span>
-      </button>
+        </button>
+        {onToggleAlert && !closed && (
+          <button
+            type="button"
+            aria-pressed={on}
+            aria-label={`${item.title} 알림 ${on ? '끄기' : '켜기'}`}
+            disabled={alertsDisabled}
+            onClick={() => onToggleAlert(item, !on)}
+            className={`w-11 h-11 rounded-full shrink-0 inline-flex items-center justify-center transition active:scale-90 disabled:opacity-40 ${
+              on ? 'text-accent-ink' : 'text-ink-3'
+            }`}
+          >
+            <V2Icon name={on ? 'bell' : 'bellOff'} size={20} />
+          </button>
+        )}
+      </div>
     );
   };
-  const arrow = 'w-12 h-12 flex items-center justify-center text-on-surface';
 
   return (
-    <div className="space-y-3">
-      <div className="bg-surface-container border border-outline-variant rounded-card px-3 pt-1 pb-3">
-        <div className="flex items-center pl-1">
-          <b className="flex-1 text-[18px] font-bold text-on-surface">
-            {month.getFullYear()}년 {month.getMonth() + 1}월
-          </b>
-          {(monthOffset !== 0 || sel !== today) && (
+    <div>
+      {/* 달 고르기 */}
+      <div ref={chipsRef} role="group" aria-label="월 선택" className="flex gap-1.5 px-4 pt-2.5 pb-2.5 overflow-x-auto no-scrollbar">
+        {offsets.map(o => {
+          const m = new Date(n.getFullYear(), n.getMonth() + o, 1);
+          const active = o === monthOffset;
+          return (
             <button
-              onClick={() => {
-                setMonthOffset(0);
-                setPicked(null);
-              }}
-              className="min-h-12 px-2 text-body-m font-semibold text-primary"
+              key={o}
+              type="button"
+              aria-pressed={active}
+              onClick={() => pickMonth(o)}
+              className={`relative shrink-0 h-8 px-3 rounded-chip border text-[13px] font-medium whitespace-nowrap transition-colors after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 ${
+                active ? 'bg-ink border-ink text-bg' : 'bg-bg border-line text-ink-2'
+              }`}
             >
-              오늘
+              {m.getFullYear() !== n.getFullYear() ? `${m.getFullYear()}년 ` : ''}
+              {m.getMonth() + 1}월
             </button>
-          )}
-          <button onClick={() => setMonthOffset(monthOffset - 1)} aria-label="이전 달" className={arrow}>
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <button onClick={() => setMonthOffset(monthOffset + 1)} aria-label="다음 달" className={arrow}>
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </div>
-        <div className="grid grid-cols-7 text-center">
-          {[...WEEK].map(w => (
-            <span key={w} className="pt-1 pb-2 text-label-m text-on-surface-muted">
-              {w}
-            </span>
-          ))}
-          {cells.map(d => {
-            const ms = d.getTime();
-            const isToday = ms === today;
-            const isSel = ms === sel;
-            const es = events.filter(r => r.from <= ms && ms <= r.to);
-            return (
-              <button
-                key={ms}
-                onClick={() => setPicked(ms === today ? null : ms)}
-                aria-pressed={isSel}
-                aria-label={`${md(ms)}, 일정 ${es.length}개`}
-                className="relative h-14 pt-0.5 flex flex-col items-center"
+          );
+        })}
+      </div>
+
+      {/* 달력 */}
+      <div className="grid grid-cols-7 gap-y-0.5 px-4">
+        {[...WEEK].map(w => (
+          <span key={w} aria-hidden="true" className="py-1 text-center text-[11px] text-ink-3">
+            {w}
+          </span>
+        ))}
+        {Array.from({ length: month.getDay() }, (_, i) => (
+          <span key={`out${i}`} />
+        ))}
+        {Array.from({ length: lastDate }, (_, i) => {
+          const date = new Date(month.getFullYear(), month.getMonth(), i + 1);
+          const ms = date.getTime();
+          const isToday = ms === today;
+          const isPicked = ms === picked;
+          const es = events.filter(r => r.from <= ms && ms <= r.to);
+          return (
+            <button
+              key={ms}
+              type="button"
+              aria-pressed={isPicked}
+              aria-label={`${date.getMonth() + 1}월 ${i + 1}일${isToday ? ' 오늘' : ''}, 일정 ${es.length}개`}
+              onClick={() => setPicked(isPicked ? null : ms)}
+              className={`relative h-[38px] pt-1 flex flex-col items-center text-[13px] ${
+                date.getDay() === 0 ? 'text-urgent' : 'text-ink'
+              }`}
+            >
+              <span
+                className={`grid place-items-center w-6 h-6 -mt-[3px] rounded-full ${
+                  isToday ? 'bg-ink text-bg font-bold' : isPicked ? 'ring-[1.5px] ring-inset ring-accent font-bold' : ''
+                }`}
               >
-                <b
-                  className={`w-[30px] h-[30px] leading-[28px] rounded-full text-body-m !leading-[28px] tabular-nums ${
-                    isToday
-                      ? 'bg-primary text-on-primary font-bold'
-                      : isSel
-                      ? 'ring-2 ring-inset ring-primary font-bold text-on-surface'
-                      : d.getMonth() !== month.getMonth()
-                      ? 'font-normal text-on-surface-muted'
-                      : 'font-medium text-on-surface'
-                  }`}
-                >
-                  {d.getDate()}
-                </b>
-                {es
-                  .filter(r => r.lane < 3)
-                  .map(r => (
+                {i + 1}
+              </span>
+              {es
+                .filter(r => r.lane < MAX_LANES)
+                .map(r => {
+                  // 막대는 주(일~토)마다 끊어 그림: 시작·일요일은 왼쪽, 끝·토요일은 오른쪽을 둥글게 들임
+                  const s = r.from === ms || date.getDay() === 0;
+                  const e = r.to === ms || date.getDay() === 6;
+                  return (
                     <i
                       key={r.item.id}
-                      className="absolute h-1 bg-primary/40"
-                      style={{ top: 36 + r.lane * 6, left: r.from === ms ? 5 : 0, right: r.to === ms ? 5 : 0 }}
+                      aria-hidden="true"
+                      className={`absolute h-[3px] opacity-90 ${s ? 'rounded-l-[2px]' : ''} ${e ? 'rounded-r-[2px]' : ''}`}
+                      style={{
+                        bottom: 6 - r.lane * 5,
+                        left: s && e ? '30%' : s ? '20%' : 0,
+                        right: s && e ? '30%' : e ? '20%' : 0,
+                        backgroundColor: SCHEDULE_CATEGORY_COLOR[r.cat],
+                      }}
                     />
-                  ))}
-              </button>
-            );
-          })}
-        </div>
+                  );
+                })}
+            </button>
+          );
+        })}
       </div>
-      <Section
-        title={sel === today ? '오늘' : `${md(sel)} ${WEEK[new Date(sel).getDay()]}요일`}
-        note={onDay.length > 0 ? `일정 ${onDay.length}개` : undefined}
-      >
-        {onDay.length > 0 ? <Card>{onDay.map(r => row(r.item))}</Card> : <EmptyBox text="이 날은 일정이 없어요." />}
-      </Section>
-      {upcoming.length > 0 && (
-        <Section title="다가오는 일정">
-          <Card>{upcoming.map(r => row(r.item))}</Card>
-        </Section>
+
+      {/* 카테고리 보이기/숨기기 */}
+      <div role="group" aria-label="카테고리 표시" className="flex gap-1.5 px-4 pt-3 pb-2 overflow-x-auto no-scrollbar v2-chips-fade">
+        {usedCategories.map(c => {
+          const shown = !hidden.has(c.id);
+          return (
+            <button
+              key={c.id}
+              type="button"
+              aria-pressed={shown}
+              onClick={() => toggleHidden(c.id)}
+              className={`relative shrink-0 h-8 px-3 rounded-chip border text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors after:content-[''] after:absolute after:-inset-y-1.5 after:inset-x-0 ${
+                shown ? 'bg-accent-soft text-accent-ink border-transparent' : 'bg-bg text-ink-2 border-line'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rounded-[2px]"
+                style={{ backgroundColor: SCHEDULE_CATEGORY_COLOR[c.id] }}
+              />
+              {c.label}
+            </button>
+          );
+        })}
+        <span aria-hidden="true" className="shrink-0 w-3.5" />
+      </div>
+
+      {picked !== null && (
+        <SectionLabel className="!pt-2" action={{ label: `${month.getMonth() + 1}월 전체 보기`, onClick: () => setPicked(null) }}>
+          {new Date(picked).getMonth() + 1}월 {new Date(picked).getDate()}일 일정
+        </SectionLabel>
       )}
-      {(long.length > 0 || past.length > 0) && (
-        <Section title="나머지">
-          <div className="space-y-2">
-            {long.length > 0 && <Fold title={`오래 열려 있는 기간 ${long.length}개`}>{long.map(row)}</Fold>}
-            {past.length > 0 && <Fold title={`지난 일정 ${past.length}개`}>{past.map(r => row(r.item))}</Fold>}
+      {list.length > 0 ? (
+        <div className="divide-y divide-line">{list.map(renderRow)}</div>
+      ) : (
+        <EmptyState icon="cal" description={picked !== null ? '이 날은 일정이 없어요' : '표시할 일정이 없어요'} />
+      )}
+
+      {long.length > 0 && picked === null && (
+        <>
+          <SectionLabel meta={long.length}>오래 열려 있는 기간</SectionLabel>
+          <div className="divide-y divide-line">{long.map(renderRow)}</div>
+        </>
+      )}
+
+      {/* 카테고리별 알림 */}
+      {onToggleCategory && (
+        <>
+          <SectionLabel>카테고리별 알림</SectionLabel>
+          <div className="mx-4 rounded-surface bg-surface overflow-hidden">
+            {SCHEDULE_CATEGORIES.map((c, i) => (
+              <div key={c.id} className={`mx-4 min-h-[48px] flex items-center gap-3 ${i > 0 ? 'border-t border-line' : ''}`}>
+                <span
+                  aria-hidden="true"
+                  className="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                  style={{ backgroundColor: SCHEDULE_CATEGORY_COLOR[c.id] }}
+                />
+                <span className="flex-1 min-w-0 text-[14px] font-medium text-ink">{c.label}</span>
+                <SwitchToggle
+                  size="sm"
+                  checked={(alertCategories || []).includes(c.id)}
+                  disabled={alertsDisabled}
+                  onChange={v => onToggleCategory(c.id, v)}
+                  ariaLabel={`${c.label} 알림`}
+                />
+              </div>
+            ))}
           </div>
-        </Section>
-      )}
-      {onOpenAlerts && (
-        <button onClick={onOpenAlerts} className="w-full min-h-12 text-body-m font-semibold text-primary">
-          알림 받을 일정 고르기
-        </button>
+          <p className="px-4 pt-2.5 text-[12px] leading-[17px] text-ink-3 break-keep">
+            {alertsDisabled
+              ? '푸시 알림이 꺼져 있어요. 설정 > 알림에서 켜면 고를 수 있어요.'
+              : '켜면 신청·납부 같은 일정의 마감 전날과 당일에 알려 드려요. 그 밖의 일정은 옆의 종을 눌러 하나씩 켤 수 있어요.'}
+          </p>
+        </>
       )}
     </div>
   );

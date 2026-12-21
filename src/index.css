@@ -254,6 +254,12 @@ svg text {
   mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 
+/* 학습 탭 과목 칩: 양쪽 페이드 */
+.v2-chips-fade-both {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 30px), transparent 100%);
+}
+
 /* 모션 축소 환경 대응 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

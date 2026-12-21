@@ -1,4 +1,6 @@
 import React from 'react';
+import { sectionClass } from './settingsUi';
+import { Badge, V2Icon } from './v2';
 
 /** 앱에 포함된 오픈소스 (package.json 의존성과 안드로이드 라이브러리) */
 const LIBRARIES: Array<{ name: string; license: 'MIT' | 'ISC' | 'Apache-2.0' | 'OFL-1.1'; copyright: string }> = [
@@ -131,25 +133,28 @@ OTHER DEALINGS IN THE FONT SOFTWARE.`,
 };
 
 export const LicensesView: React.FC = () => (
-  <div className="space-y-3.5 pb-10">
-    <div className="bg-surface-container border border-outline-variant rounded-2xl divide-y divide-outline-variant">
+  <div className="pt-1.5">
+    <div className={sectionClass}>
       {LIBRARIES.map(lib => (
         <div key={lib.name} className="px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-on-surface">{lib.name}</span>
-            <span className="text-label-s font-bold text-primary bg-primary-container px-1.5 py-0.5 rounded-md whitespace-nowrap">
-              {lib.license}
-            </span>
+            <span className="text-[14px] font-medium text-ink">{lib.name}</span>
+            <Badge tone="accent">{lib.license}</Badge>
           </div>
-          <div className="text-label-s text-on-surface-muted mt-0.5">{lib.copyright}</div>
+          <div className="mt-0.5 text-[12px] text-ink-2">{lib.copyright}</div>
         </div>
       ))}
     </div>
-    {(['MIT', 'ISC', 'Apache-2.0', 'OFL-1.1'] as const).map(id => (
-      <details key={id} className="bg-surface-container border border-outline-variant rounded-2xl px-4 py-3">
-        <summary className="text-xs font-bold text-on-surface-variant cursor-pointer">{id} License 전문</summary>
-        <p className="text-label-s text-on-surface-muted whitespace-pre-line leading-relaxed mt-2">{LICENSE_TEXT[id]}</p>
-      </details>
-    ))}
+    <div className="mx-4 mt-5">
+      {(['MIT', 'ISC', 'Apache-2.0', 'OFL-1.1'] as const).map(id => (
+        <details key={id} className="group border-t border-line">
+          <summary className="list-none [&::-webkit-details-marker]:hidden min-h-[48px] py-3.5 flex items-center gap-2.5 text-[15px] font-medium text-ink cursor-pointer">
+            <span className="flex-1">{id} License 전문</span>
+            <V2Icon name="chev" size={16} className="text-ink-3 transition-transform group-open:rotate-90" />
+          </summary>
+          <p className="pb-3.5 text-[12px] leading-[18px] text-ink-2 whitespace-pre-line">{LICENSE_TEXT[id]}</p>
+        </details>
+      ))}
+    </div>
   </div>
 );

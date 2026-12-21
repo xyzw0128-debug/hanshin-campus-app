@@ -9,7 +9,6 @@ import type {
   UserConfig,
 } from '../../types';
 import { launchCampusApp } from '../../utils/campusLauncher';
-import { formatSyncTime } from '../../utils/date';
 import { checkAcademicWarnings, findRetakeCandidates } from '../../utils/gradeChecks';
 import { buildStudentContext, reviewGraduation } from '../../utils/graduationCheck';
 import { filterStudentPeriods } from '../../utils/applicationPeriods';
@@ -27,8 +26,8 @@ import type { ScheduleItem } from '../../utils/schedule';
 import { dayGap } from '../TodoAgenda';
 import { CreditRuler, GpaTrendChart, PeekHoldButton } from './DataGraphics';
 import { V2Icon, type V2IconName } from './Icons';
-import { Badge, EmptyState, NoticeBanner } from './Primitives';
-import { BottomSheet, SubScreen } from './Shell';
+import { Badge, EmptyState, NoticeBanner, SectionLabel } from './Primitives';
+import { SubScreen } from './Shell';
 
 export type MeDetailScreen =
   | null
@@ -58,8 +57,8 @@ const QUICK_LINKS: ReadonlyArray<{
   { id: 'portal', name: '종합정보시스템', kind: '웹', desc: '종합정보시스템 웹', icon: 'portal', url: 'https://hsctis.hs.ac.kr/' },
 ];
 
-const ACAD_MENU: ReadonlyArray<{ k: Exclude<MeDetailScreen, null | 'grades' | 'graduation' | 'library'>; name: string; sub: string; icon: V2IconName }> = [
-  { k: 'check', name: '학업 점검', sub: '학사경고·재수강·기준', icon: 'shield' },
+/** 3×2 여섯 칸. 학업 점검은 성적 조회 아래 `점검`에서 엶 */
+const ACAD_MENU: ReadonlyArray<{ k: Exclude<MeDetailScreen, null | 'grades' | 'graduation' | 'check' | 'library'>; name: string; sub: string; icon: V2IconName }> = [
   { k: 'multiMajor', name: '다전공', sub: '신청·이수 이력', icon: 'branch' },
   { k: 'record', name: '학적변동', sub: '휴·복학 신청', icon: 'swap' },
   { k: 'tuition', name: '등록금', sub: '납부·감면 내역', icon: 'wallet' },
@@ -81,15 +80,13 @@ export interface MeViewProps {
   onScreenChange: (s: MeDetailScreen) => void;
   schedule: ScheduleItem[];
   onOpenSchedule: (i: ScheduleItem) => void;
-  isSyncing: boolean;
+  /** 마지막 동기화 시각·상태 문구 (헤더 칩과 같음) */
+  syncText: string;
   isAcademicLoading: boolean;
-  syncPaused: boolean;
-  onSyncLms: () => void;
+  onOpenSync: () => void;
   onRefreshAcademic: () => void;
   onOpenSettings: () => void;
-  onOpenCourseLink?: () => void;
   onGoNonsubject: () => void;
-  subscribedCount: number;
 }
 
 /**
@@ -98,7 +95,7 @@ export interface MeViewProps {
  * - 성적 조회(3초 길게 눌러 엿보기 + 당해학기 성적 `1483` + 학기별 평점 SVG 차트)
  * - 졸업 진단(130학점 자 눈금 + 영역별 막대 + 필수 요건 + 마일리지)
  * - 조건부 도서관 대출/반납(1권 이상일 때만 노출 · D5)
- * - 학사 6메뉴 · 빠른 이동 · 설정 · 동기화 시트(PC 세션 보호 정정 문구)
+ * - 학사 6메뉴 · 빠른 이동 · 설정 · 동기화(헤더 칩과 같은 시트)
  */
 export const MeView: React.FC<MeViewProps> = ({
   state,
@@ -108,15 +105,12 @@ export const MeView: React.FC<MeViewProps> = ({
   onScreenChange,
   schedule,
   onOpenSchedule,
-  isSyncing,
+  syncText,
   isAcademicLoading,
-  syncPaused,
-  onSyncLms,
+  onOpenSync,
   onRefreshAcademic,
   onOpenSettings,
-  onOpenCourseLink,
   onGoNonsubject,
-  subscribedCount,
 }) => {
   const [ruleFocus, setRuleFocus] = useState<RuleTopicId | null>(null);
   const now = useNow();
@@ -132,7 +126,8 @@ export const MeView: React.FC<MeViewProps> = ({
   const hideDefault = config.hideGrades !== false;
   const [revealed, setRevealed] = useState(false);
   const [peeking, setPeeking] = useState(false);
-  const [syncSheetOpen, setSyncSheetOpen] = useState(false);
+  /** 규정 화면을 연 화면 (뒤로가기로 돌아갈 곳) */
+  const [ruleFrom, setRuleFrom] = useState<MeDetailScreen>(null);
   const [expandedSem, setExpandedSem] = useState<string | null>(null);
   const [expandedCurCourse, setExpandedCurCourse] = useState<string | null>(null);
 
@@ -163,14 +158,6 @@ export const MeView: React.FC<MeViewProps> = ({
   const warnings = useMemo(() => checkAcademicWarnings(grades), [grades]);
 
   const avatarText = (profile.name || '한신').slice(-2);
-  const syncText = syncPaused
-    ? '동기화 멈춤'
-    : isSyncing
-      ? '동기화 중'
-      : state.lastSyncAt
-        ? formatSyncTime(state.lastSyncAt, now)
-        : state.lastSyncTime || '동기화 안 됨';
-
   const handleQuick = (q: (typeof QUICK_LINKS)[number]) => {
     if (q.url) openExternal(q.url);
     else launchCampusApp(q.id as 'attendance' | 'library' | 'sugang').catch(() => {});
@@ -233,10 +220,36 @@ export const MeView: React.FC<MeViewProps> = ({
     () => schedule.filter(i => !i.long && i.deadlineMs >= nowMs),
     [schedule, nowMs],
   );
+  /** 취소하지 않은 다전공 신청. 아직 안 받았으면 null */
+  const activeMajors = academic?.majorRequests ? academic.majorRequests.filter(m => !m.cancelled) : null;
   const openRuleTopic = (topic: RuleTopicId) => {
     setRuleFocus(topic);
+    setRuleFrom(screen);
     onScreenChange('rules');
   };
+
+  /** 3초 엿보기 + 계속 보기 */
+  const maskTools = hideDefault && (
+    <div className="flex gap-1.5 px-4 pt-2.5">
+      <PeekHoldButton onPeekChange={setPeeking} />
+      <button
+        type="button"
+        aria-pressed={revealed}
+        aria-label={revealed ? '평점 가리기' : '평점 계속 보기'}
+        onClick={() => setRevealed(v => !v)}
+        className={`w-11 h-11 rounded-surface inline-flex items-center justify-center shrink-0 transition-colors ${
+          revealed ? 'bg-ink text-bg' : 'bg-surface text-ink'
+        }`}
+      >
+        <V2Icon name={revealed ? 'eyeOff' : 'eye'} size={20} />
+      </button>
+    </div>
+  );
+
+  /** 지금 열려 있는 성적 정정·이의신청 기간 */
+  const gradeFixPeriod = studentPeriods.find(
+    p => /성적/.test(p.name) && /정정|이의/.test(p.name) && dayGap(parseIsoMs(p.startDate), nowMs) <= 0,
+  );
 
   return (
     <div className="pb-8">
@@ -333,7 +346,7 @@ export const MeView: React.FC<MeViewProps> = ({
       )}
 
       {/* 학업 */}
-      <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">학업</div>
+      <SectionLabel>학업</SectionLabel>
       <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
         <button
           type="button"
@@ -351,7 +364,7 @@ export const MeView: React.FC<MeViewProps> = ({
               )}
             </span>
             <span className="block text-[12px] text-ink-2 mt-0.5">
-              {hideDefault ? '평점은 가려져 있어요 · 길게 눌러 3초 엿보기' : '학기별 평점·당해학기 공시 성적'}
+              {hideDefault ? '평점은 가려져 있어요 · 길게 눌러 엿보기' : '학기별 평점·당해학기 공시 성적'}
             </span>
           </span>
           <V2Icon name="chev" size={16} className="text-ink-3" />
@@ -414,7 +427,7 @@ export const MeView: React.FC<MeViewProps> = ({
       </div>
 
       {/* 학사 메뉴 6구 */}
-      <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">학사 메뉴</div>
+      <SectionLabel>학사 메뉴</SectionLabel>
       <div className="grid grid-cols-3 gap-1.5 mx-4">
         {ACAD_MENU.map(m => (
           <button
@@ -435,7 +448,7 @@ export const MeView: React.FC<MeViewProps> = ({
       </div>
 
       {/* 빠른 이동 */}
-      <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">빠른 이동</div>
+      <SectionLabel>빠른 이동</SectionLabel>
       <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
         {QUICK_LINKS.map(q => (
           <button
@@ -459,7 +472,7 @@ export const MeView: React.FC<MeViewProps> = ({
       </div>
 
       {/* 앱 */}
-      <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">앱</div>
+      <SectionLabel>앱</SectionLabel>
       <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
         <button
           type="button"
@@ -471,42 +484,42 @@ export const MeView: React.FC<MeViewProps> = ({
           </span>
           <span className="flex-1 min-w-0">
             <span className="block text-[15px] font-medium text-ink">설정</span>
-            <span className="block text-[12px] text-ink-2">알림 · 화면 테마 · 과목 색 · 계정</span>
+            <span className="block text-[12px] text-ink-2">알림 · 화면 테마 · 과목 색</span>
           </span>
           <V2Icon name="chev" size={16} className="text-ink-3" />
         </button>
 
         <button
           type="button"
-          onClick={() => setSyncSheetOpen(true)}
+          onClick={onOpenSync}
           className="w-full px-4 py-3 min-h-[54px] flex items-center gap-3 text-left active:bg-surface-2"
         >
           <span className="w-8 h-8 rounded-[8px] bg-bg dark:bg-surface-2 text-ink-2 grid place-items-center shrink-0">
-            <V2Icon name="sync" size={18} className={isSyncing ? 'animate-spin text-accent' : ''} />
+            <V2Icon name="sync" size={18} />
           </span>
           <span className="flex-1 min-w-0">
-            <span className="block text-[15px] font-medium text-ink">동기화 상태</span>
+            <span className="block text-[15px] font-medium text-ink">동기화</span>
             <span className="block text-[12px] text-ink-2">마지막 동기화 · {syncText}</span>
           </span>
           <V2Icon name="chev" size={16} className="text-ink-3" />
         </button>
 
-        {onOpenCourseLink && (
-          <button
-            type="button"
-            onClick={onOpenCourseLink}
-            className="w-full px-4 py-3 min-h-[54px] flex items-center gap-3 text-left active:bg-surface-2"
-          >
-            <span className="w-8 h-8 rounded-[8px] bg-bg dark:bg-surface-2 text-ink-2 grid place-items-center shrink-0">
-              <V2Icon name="link" size={18} />
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="w-full px-4 py-3 min-h-[54px] flex items-center gap-3 text-left active:bg-surface-2"
+        >
+          <span className="w-8 h-8 rounded-[8px] bg-bg dark:bg-surface-2 text-ink-2 grid place-items-center shrink-0">
+            <V2Icon name="person" size={18} />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-[15px] font-medium text-ink">계정</span>
+            <span className="block text-[12px] text-ink-2">
+              {academic ? 'LMS · 종합정보시스템 연결됨' : 'LMS 연결됨 · 학사 정보는 아직 안 받았어요'}
             </span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-[15px] font-medium text-ink">과목 수동 연결</span>
-              <span className="block text-[12px] text-ink-2">시간표와 LMS 과목 이름이 다를 때 직접 연결</span>
-            </span>
-            <V2Icon name="chev" size={16} className="text-ink-3" />
-          </button>
-        )}
+          </span>
+          <V2Icon name="chev" size={16} className="text-ink-3" />
+        </button>
       </div>
 
       {/* ================= 서브화면 1: 성적 조회 ================= */}
@@ -539,30 +552,12 @@ export const MeView: React.FC<MeViewProps> = ({
             />
           ) : (
             <div>
-              {/* 3초 엿보기 + 계속 보기 토글 */}
-              {hideDefault && (
-                <div className="flex gap-1.5 px-4 pt-2">
-                  <PeekHoldButton onPeekChange={setPeeking} />
-                  <button
-                    type="button"
-                    aria-pressed={revealed}
-                    aria-label={revealed ? '평점 가리기' : '평점 계속 보기'}
-                    onClick={() => setRevealed(v => !v)}
-                    className={`w-11 h-11 rounded-surface inline-flex items-center justify-center shrink-0 transition-colors ${
-                      revealed ? 'bg-ink text-bg' : 'bg-surface text-ink'
-                    }`}
-                  >
-                    <V2Icon name={revealed ? 'eyeOff' : 'eye'} size={20} />
-                  </button>
-                </div>
-              )}
-
               {/* 당해학기 공시 성적 (1483 · 1단계 수집기 연동) */}
               {currentTerm && currentTerm.subjects.length > 0 && (
-                <div className="mx-4 mt-3 px-3.5 pt-3 pb-3.5 rounded-card bg-accent-soft">
+                <div className="mx-4 mt-1.5 mb-3 px-3.5 pt-3 pb-3.5 rounded-card bg-accent-soft">
                   <div className="flex flex-col gap-0.5 mb-2">
-                    <Badge tone="accent" className="self-start">
-                      당해학기 성적
+                    <Badge tone="accent" className="self-start bg-bg">
+                      {gradeFixPeriod ? '성적 정정 기간' : '당해학기 성적'}
                     </Badge>
                     <b className="text-[16px] text-ink mt-1">
                       {currentTerm.year}-{currentTerm.semester}학기 공시 성적
@@ -618,45 +613,64 @@ export const MeView: React.FC<MeViewProps> = ({
                       );
                     })}
                   </div>
+                  {gradeFixPeriod && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openExternal('https://hsctis.hs.ac.kr/')}
+                        className="mt-2.5 w-full h-10 rounded-surface bg-bg text-ink text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <V2Icon name="ext" size={16} />
+                        종합정보에서 {gradeFixPeriod.name}
+                      </button>
+                      <p className="mt-1.5 text-center text-[11px] text-ink-2">
+                        {gradeFixPeriod.startDate} ~ {gradeFixPeriod.endDate}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 
               {/* 전체 누적 평점 히어로 */}
+              {!grades && maskTools}
               {grades && (
                 <>
-                  <div className="px-4 pt-4 pb-1 flex items-end gap-2">
+                  <div className="px-4 pt-1.5 pb-1 flex items-end gap-3">
                     <span className="text-[44px] leading-[48px] font-bold tracking-[-0.03em] text-ink">
                       {isMasked ? '•.••' : grades.totalGpa.toFixed(2)}
                     </span>
-                    <span className="text-[15px] text-ink-3 pb-1.5">/ 4.5</span>
+                    <span className="text-[15px] text-ink-3 pb-[7px]">/ 4.5 전체 평점</span>
                   </div>
+                  <p className="px-4 text-[12px] text-ink-2">
+                    {grades.semesters.length}학기 기록
+                    {!isMasked &&
+                      (warnings.warnedTerms.length > 0 ? ` · 학사경고 ${warnings.warnedTerms.length}회` : ' · 학사경고 없음')}
+                  </p>
+                  {maskTools}
 
                   <div className="grid grid-cols-3 mx-4 mt-3 border-y border-line divide-x divide-line">
                     <div className="py-2.5 pl-3">
                       <b className="block text-[17px] font-semibold text-ink">
                         {grades.totalPercentile ? (isMasked ? '••.•' : `${grades.totalPercentile}`) : '-'}
                       </b>
-                      <span className="text-[11px] text-ink-2">환산 백분위</span>
+                      <span className="text-[11px] text-ink-2">백분위</span>
                     </div>
                     <div className="py-2.5 pl-3">
                       <b className="block text-[17px] font-semibold text-ink">
-                        {grades.totalAcquiredCredits}
-                        <small className="text-[12px] text-ink-3 font-medium">
-                          /{grades.totalAppliedCredits}
-                        </small>
+                        {grades.totalAppliedCredits}
                       </b>
-                      <span className="text-[11px] text-ink-2">취득/신청 학점</span>
+                      <span className="text-[11px] text-ink-2">신청 학점</span>
                     </div>
                     <div className="py-2.5 pl-3">
-                      <b className="block text-[17px] font-semibold text-ink">{grades.semesters.length}학기</b>
-                      <span className="text-[11px] text-ink-2">기록 학기</span>
+                      <b className="block text-[17px] font-semibold text-ink">{grades.totalAcquiredCredits}</b>
+                      <span className="text-[11px] text-ink-2">취득 학점</span>
                     </div>
                   </div>
 
                   {/* 학기별 평점 SVG 추이 차트 */}
                   {gpaChartTerms.length > 0 && (
                     <>
-                      <div className="px-4 pt-5 pb-1 text-[13px] font-semibold text-ink-2">학기별 평점 추이</div>
+                      <SectionLabel>학기별 평점</SectionLabel>
                       <div className="px-3">
                         <GpaTrendChart terms={gpaChartTerms} masked={isMasked} />
                       </div>
@@ -664,7 +678,7 @@ export const MeView: React.FC<MeViewProps> = ({
                   )}
 
                   {/* 학기별 성적 아코디언 */}
-                  <div className="px-4 pt-4 pb-1 text-[13px] font-semibold text-ink-2">학기별 성적</div>
+                  <SectionLabel>과목별 성적</SectionLabel>
                   <div className="divide-y divide-line border-t border-line">
                     {grades.semesters.map(sem => {
                       const key = `${sem.year}-${sem.semester}`;
@@ -711,17 +725,8 @@ export const MeView: React.FC<MeViewProps> = ({
                     })}
                   </div>
 
-                  {/* 학업 점검 (학사경고 · 재수강 후보 → StudyCheckScreen 연결 · M4 / L4) */}
-                  <div className="px-4 pt-5 pb-1 flex items-center justify-between text-[13px] font-semibold text-ink-2">
-                    <span>학업 점검</span>
-                    <button
-                      type="button"
-                      onClick={() => onScreenChange('check')}
-                      className="text-[12.5px] font-semibold text-accent-ink"
-                    >
-                      전체 보기 ›
-                    </button>
-                  </div>
+                  {/* 점검: 학사경고 · 재수강 후보 → 학업 점검 전체 화면 */}
+                  <SectionLabel action={{ label: '전체 보기', onClick: () => onScreenChange('check') }}>점검</SectionLabel>
                   <button
                     type="button"
                     onClick={() => onScreenChange('check')}
@@ -744,7 +749,7 @@ export const MeView: React.FC<MeViewProps> = ({
                           />
                         </span>
                         <div className="flex-1 min-w-0">
-                          <b className="block text-[14.5px] font-medium text-ink">
+                          <b className="block text-[15px] font-medium text-ink">
                             {isMasked
                               ? '학사경고 · 재수강 · 기준 점검 (가려짐)'
                               : warnings.consecutive > 0
@@ -768,7 +773,7 @@ export const MeView: React.FC<MeViewProps> = ({
                           </span>
                           <div className="flex-1 min-w-0">
                             <b className="block text-[14.5px] font-medium text-ink">
-                              재수강 가능 과목 {retakeList.length}개
+                              재수강 후보 {retakeList.length}과목
                             </b>
                             <span className="block text-[12px] text-ink-2 truncate">
                               {retakeList
@@ -782,6 +787,11 @@ export const MeView: React.FC<MeViewProps> = ({
                       )}
                     </div>
                   </button>
+                  {hideDefault && (
+                    <p className="px-4 pt-3.5 text-[11px] leading-4 text-ink-3 break-keep">
+                      평점은 기본으로 가려져 있어요. 눈 버튼으로 계속 보거나, 버튼을 길게 눌러 3초 동안만 볼 수 있어요.
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -866,7 +876,7 @@ export const MeView: React.FC<MeViewProps> = ({
               {/* 필수 요건 (종합정보 requiredCourses + 이룸 마일리지 연동) */}
               {(grad.requiredCourses?.length || mileage) && (
                 <>
-                  <div className="px-4 pt-5 pb-1 text-[13px] font-semibold text-ink-2">필수 요건</div>
+                  <SectionLabel>필수 요건</SectionLabel>
                   <div className="mx-4 divide-y divide-line border-t border-line">
                     {mileage && (
                       <div className="py-3 flex items-center gap-3">
@@ -916,10 +926,40 @@ export const MeView: React.FC<MeViewProps> = ({
                 </>
               )}
 
+              <SectionLabel>다전공</SectionLabel>
+              <div className="mx-4 border-t border-line py-[11px] flex items-center gap-3">
+                <span className="w-[26px] h-[26px] rounded-full bg-surface-2 text-ink-2 grid place-items-center shrink-0">
+                  <V2Icon name="branch" size={15} />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <b className="block text-[15px] font-medium text-ink truncate">
+                    {activeMajors === null
+                      ? '신청 이력을 아직 받지 않았어요'
+                      : activeMajors.length === 0
+                        ? '신청한 다전공 없음'
+                        : activeMajors.map(m => `${m.type} ${m.dept}`).join(', ')}
+                  </b>
+                  <span className="block text-[12px] text-ink-2">
+                    {activeMajors && activeMajors.length > 0
+                      ? activeMajors.every(m => m.confirmed)
+                        ? '이수 확정'
+                        : '신청 처리 중'
+                      : '신청 기간과 이수 기준을 볼 수 있어요'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onScreenChange('multiMajor')}
+                  className="relative shrink-0 h-8 px-2.5 rounded-[7px] bg-surface text-[12px] font-semibold text-ink after:content-[''] after:absolute after:-inset-1.5"
+                >
+                  기준 보기
+                </button>
+              </div>
+
               {grad.generalMaxCredits > 0 && (
                 <NoticeBanner tone="info" icon="info" className="mt-4">
                   교양은 {grad.generalRequiredCredits}학점이 기준이며 최대{' '}
-                  <b className="text-ink font-semibold">{grad.generalMaxCredits}학점</b>까지 졸업 학점으로 인정돼요.
+                  <b className="text-ink font-semibold">{grad.generalMaxCredits}학점</b>까지 졸업 학점으로 인정돼요. 최대를 넘긴 교양은 졸업 학점에 들어가지 않아요.
                 </NoticeBanner>
               )}
             </div>
@@ -981,11 +1021,11 @@ export const MeView: React.FC<MeViewProps> = ({
 
       {/* ================= 서브화면 4: 신청·조회 기간 ================= */}
       {screen === 'periods' && (
-        <SubScreen title="신청 · 조회 기간" onBack={() => onScreenChange(null)}>
+        <SubScreen title="신청·조회 기간" onBack={() => onScreenChange(null)}>
           {studentPeriods.length === 0 ? (
             <EmptyState icon="period" description="다가오는 종합정보 신청·조회 기간이 없어요." />
           ) : (
-            <div className="mx-4 mt-2 divide-y divide-line border-t border-line">
+            <div className="mx-4 mt-1.5 divide-y divide-line border-t border-line">
               {studentPeriods.map(p => {
                 const startMs = parseIsoMs(p.startDate);
                 const dd = Number.isFinite(startMs) ? dayGap(startMs, nowMs) : Infinity;
@@ -1024,7 +1064,7 @@ export const MeView: React.FC<MeViewProps> = ({
       {screen === 'check' && (
         <SubScreen
           title="학업 점검"
-          onBack={() => onScreenChange(null)}
+          onBack={() => onScreenChange('grades')}
           right={
             hideDefault ? (
               <button
@@ -1038,9 +1078,9 @@ export const MeView: React.FC<MeViewProps> = ({
             ) : undefined
           }
         >
-          <div className="px-3 pt-2">
+          <div>
             {isMasked ? (
-              <div className="p-6 rounded-card bg-surface text-center space-y-3">
+              <div className="mx-4 mt-1.5 p-6 rounded-card bg-surface text-center space-y-3">
                 <p className="text-[15px] font-bold text-ink">학업 점검이 가려져 있어요</p>
                 <p className="text-[12.5px] text-ink-2">
                   학사경고·재수강·전과·조기졸업 기준을 보려면 가림을 해제해 주세요. 화면을 나가면 다시 가려져요.
@@ -1069,7 +1109,7 @@ export const MeView: React.FC<MeViewProps> = ({
       )}
       {screen === 'multiMajor' && (
         <SubScreen title="다전공" onBack={() => onScreenChange(null)}>
-          <div className="px-3 pt-2">
+          <div>
             {academic ? (
               <MultiMajorScreen
                 data={academic}
@@ -1086,7 +1126,7 @@ export const MeView: React.FC<MeViewProps> = ({
       )}
       {screen === 'record' && (
         <SubScreen title="학적변동" onBack={() => onScreenChange(null)}>
-          <div className="px-3 pt-2">
+          <div>
             {academic ? (
               <RecordScreen
                 data={academic}
@@ -1103,7 +1143,7 @@ export const MeView: React.FC<MeViewProps> = ({
       )}
       {screen === 'tuition' && (
         <SubScreen title="등록금" onBack={() => onScreenChange(null)}>
-          <div className="px-3 pt-2">
+          <div>
             {academic ? (
               <TuitionScreen
                 data={academic}
@@ -1120,7 +1160,7 @@ export const MeView: React.FC<MeViewProps> = ({
       )}
       {screen === 'scholarship' && (
         <SubScreen title="장학금" onBack={() => onScreenChange(null)}>
-          <div className="px-3 pt-2">
+          <div>
             {academic ? (
               <ScholarshipScreen
                 data={academic}
@@ -1136,88 +1176,14 @@ export const MeView: React.FC<MeViewProps> = ({
         </SubScreen>
       )}
       {screen === 'rules' && (
-        <SubScreen title="학사 규정" onBack={() => { setRuleFocus(null); onScreenChange(null); }}>
-          <div className="px-3 pt-2">
-            <RulesScreen focus={ruleFocus} />
-          </div>
+        <SubScreen title="학사 규정" onBack={() => {
+            setRuleFocus(null);
+            setRuleFrom(null);
+            onScreenChange(ruleFrom);
+          }}>
+          <RulesScreen focus={ruleFocus} />
         </SubScreen>
       )}
-
-      {/* ================= 동기화 상태 바텀시트 (PC 세션 보호 정정 문구 · D5) ================= */}
-      <BottomSheet
-        open={syncSheetOpen}
-        onClose={() => setSyncSheetOpen(false)}
-        ariaLabel="동기화 상태"
-      >
-        <div className="flex items-start justify-between pl-5 pr-3">
-          <div>
-            <div className="text-[12.5px] text-ink-2 flex items-center gap-1.5">
-              <V2Icon name="sync" size={14} className={isSyncing ? 'animate-spin text-accent' : ''} />
-              동기화
-            </div>
-            <h3 className="text-[20px] font-bold text-ink mt-0.5">
-              {isSyncing ? '새 정보를 가져오는 중이에요' : `마지막 동기화 · ${syncText}`}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSyncSheetOpen(false)}
-            aria-label="닫기"
-            className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink"
-          >
-            <V2Icon name="close" size={20} />
-          </button>
-        </div>
-
-        <div className="mx-5 mt-3 divide-y divide-line border-t border-line">
-          {[
-            ['LMS', '과제 · 퀴즈 · 온라인 강의 · 과목 공지'],
-            ['종합정보시스템', '시간표 · 성적 · 졸업 진단 · 학적 · 등록금'],
-            ['학교 · 기관 공지', `구독 중인 ${subscribedCount}개 출처`],
-            ['이룸 · 도서관', '비교과 · 마일리지 · 도서관 대출 현황'],
-          ].map(([k, v]) => (
-            <div key={k} className="py-2.5 flex items-center gap-2.5 text-[14px]">
-              <V2Icon
-                name={isSyncing || isAcademicLoading ? 'sync' : 'check'}
-                size={16}
-                className={isSyncing || isAcademicLoading ? 'animate-spin text-accent' : 'text-ok'}
-              />
-              <b className="flex-1 font-medium text-ink">{k}</b>
-              <span className="text-[12px] text-ink-2">{v}</span>
-            </div>
-          ))}
-        </div>
-
-        <NoticeBanner tone="info" icon="shield" className="mt-3 mx-5">
-          <b className="text-ink font-semibold">PC 세션 보호</b> · 한신대 SSO는 다시 로그인하면 PC 세션이 끊겨요. 그래서 PC 로그인(세션 만료)이 감지되면 재로그인과 자동 동기화를 멈춰 PC 세션을 보호해요.
-        </NoticeBanner>
-
-        <div className="px-5 pt-4 flex gap-2">
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={() => {
-              onSyncLms();
-              setSyncSheetOpen(false);
-            }}
-            className="flex-1 h-12 rounded-surface bg-accent text-on-accent text-[14.5px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-          >
-            <V2Icon name="sync" size={16} />
-            LMS 동기화
-          </button>
-          <button
-            type="button"
-            disabled={isAcademicLoading}
-            onClick={() => {
-              onRefreshAcademic();
-              setSyncSheetOpen(false);
-            }}
-            className="flex-1 h-12 rounded-surface ring-1 ring-inset ring-line-strong text-[14.5px] font-semibold text-ink disabled:opacity-50"
-          >
-            학사·이룸 갱신
-          </button>
-        </div>
-      </BottomSheet>
     </div>
   );
 };

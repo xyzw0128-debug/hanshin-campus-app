@@ -112,6 +112,65 @@ export const DeadlineRing: React.FC<DeadlineRingProps> = ({
   );
 };
 
+/** 학습 탭 마감 링: 매끈한 원(두께 4) + 가운데 `5h` / `D-2`, 끝났으면 체크 */
+export const DueRing: React.FC<{
+  dueMs: number | null | undefined;
+  done?: boolean;
+  size?: number;
+  nowMs?: number;
+}> = ({ dueMs, done = false, size = 40, nowMs = Date.now() }) => {
+  const hasDue = typeof dueMs === 'number' && Number.isFinite(dueMs);
+  const mins = hasDue ? (dueMs - nowMs) / 60_000 : Infinity;
+  const days = hasDue
+    ? Math.round((new Date(dueMs).setHours(0, 0, 0, 0) - new Date(nowMs).setHours(0, 0, 0, 0)) / 864e5)
+    : Infinity;
+  const level = done ? 'done' : mins < 1440 ? 'urgent' : days <= 3 ? 'soon' : 'calm';
+  const arc = { done: 'var(--ok)', urgent: 'var(--urgent)', soon: 'var(--soon)', calm: 'var(--ink-3)' }[level];
+  const txt = { done: 'var(--ok)', urgent: 'var(--urgent)', soon: 'var(--soon-ink)', calm: 'var(--ink-2)' }[level];
+  // 기한 없는 항목은 호 없이 배경 원만 (남은 시간을 지어내지 않음)
+  const pct = done ? 1 : !hasDue ? 0 : Math.max(0.04, Math.min(1, mins / (7 * 1440)));
+  const label = !hasDue
+    ? '상시'
+    : mins < 0
+      ? '지남'
+      : mins < 60
+        ? `${Math.max(1, Math.floor(mins))}m`
+        : mins < 1440
+          ? `${Math.floor(mins / 60)}h`
+          : `D-${days}`;
+  const r = (size - 4) / 2;
+  const C = 2 * Math.PI * r;
+  return (
+    <span
+      aria-hidden="true"
+      className="relative grid place-items-center shrink-0"
+      style={{ width: size, height: size, color: txt }}
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--surface-2)" strokeWidth="4" />
+        {pct > 0 && (
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke={arc}
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeDasharray={`${(pct * C).toFixed(1)} ${C.toFixed(1)}`}
+            transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          />
+        )}
+      </svg>
+      {done ? (
+        <V2Icon name="check" size={16} strokeWidth={2.2} className="relative" />
+      ) : (
+        <span className="relative text-[11px] font-extrabold tracking-[-0.03em]">{label}</span>
+      )}
+    </span>
+  );
+};
+
 /* ============================================================================
    2) 홈 마감 임박용 아이콘 링 (HomeItemRing)
    ============================================================================ */

@@ -152,6 +152,44 @@ export const SCHEDULE_CATEGORIES: Array<{ id: ScheduleCategory; label: string; e
   { id: 'other', label: '기타', example: '그 밖의 일정' },
 ];
 
+/** 달력 막대·목록 세로선·카테고리 칩에 쓰는 색 (index.css 토큰만 사용해 라이트·다크 모두 맞음) */
+export const SCHEDULE_CATEGORY_COLOR: Record<ScheduleCategory, string> = {
+  class: 'var(--accent)',
+  scholarship: 'var(--info)',
+  tuition: 'var(--soon)',
+  major: 'var(--ok)',
+  record: 'var(--urgent)',
+  dorm: 'color-mix(in srgb, var(--info) 50%, var(--ok))',
+  nonsubject: 'color-mix(in srgb, var(--accent) 50%, var(--urgent))',
+  other: 'var(--ink-3)',
+};
+
+export const scheduleCategoryOf = (item: Pick<ScheduleItem, 'title' | 'category'>): ScheduleCategory =>
+  item.category ?? categorizeSchedule(item.title);
+
+export const scheduleCategoryLabel = (id: ScheduleCategory): string =>
+  SCHEDULE_CATEGORIES.find(c => c.id === id)?.label || '기타';
+
+/**
+ * 오늘 헤더의 한 줄: 가장 가까운 학사일정까지 남은 날 (예: '기말고사 D-19', 진행 중이면 '수강철회 진행 중').
+ * 시험·수업·등록 같은 학사 일정만 보고 비교과·상시 기간은 뺀다. 보여 줄 것이 없으면 null (학기 주차는 자료가 없어 만들지 않음)
+ */
+export function nearestScheduleHint(items: ScheduleItem[], nowMs: number): string | null {
+  const today = todayIso(nowMs);
+  const days = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  const list = items.filter(i => i.source !== 'eroom' && !i.long && i.deadlineMs > nowMs);
+  // 시험 일정이 있으면 먼저 (학생이 가장 많이 보는 날짜), 없으면 가장 가까운 것
+  const byStart = (a: ScheduleItem, b: ScheduleItem) => a.startDate.localeCompare(b.startDate) || a.deadlineMs - b.deadlineMs;
+  const upcoming = list.filter(i => i.startDate > today).sort(byStart);
+  const pick =
+    list.filter(i => /고사|시험/.test(i.title)).sort(byStart)[0] ||
+    upcoming[0] ||
+    list.sort((a, b) => a.deadlineMs - b.deadlineMs)[0];
+  if (!pick) return null;
+  const d = days(pick.startDate);
+  return d > 0 ? `${pick.title} D-${d}` : `${pick.title} 진행 중`;
+}
+
 /**
  * 제목으로 분류. 순서가 중요: "전공결과조회"가 '공결'(수업)에 걸리지 않게 전공을 수업보다 먼저,
  * "장학금 납부"는 장학, "생활관비 납부"는 생활관으로 보도록 생활관·장학을 등록금보다 먼저 본다

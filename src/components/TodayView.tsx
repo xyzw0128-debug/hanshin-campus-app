@@ -1,20 +1,21 @@
 import React, { useMemo } from 'react';
-import { AppStateData, AssignmentItem, HomepageNotice, LectureItem, LibraryLoan, NoticeItem } from '../types';
+import { AppStateData, AssignmentItem, HomepageNotice, LectureItem, LibraryLoan, NoticeItem, UserConfig } from '../types';
 import { useNow } from '../hooks/useNow';
 import { formatSyncTime, parseNoticeDate } from '../utils/date';
 import { launchCampusApp } from '../utils/campusLauncher';
 import { openExternal } from '../services/appShell';
 import { LMS_BASE } from '../services/lmsAuth';
 import { needsConfirm, noticeReason } from '../utils/noticeReason';
-import { SCHOOL_SOURCES, followedSources } from '../data/schoolSources';
+import { SOURCE_GROUPS } from '../data/schoolSources';
 import { isSchoolRead } from '../utils/schoolRead';
 import { courseColorVar } from '../utils/subjectTheme';
 import { matchCourse } from '../utils/courseMatch';
 import type { ScheduleItem } from '../utils/schedule';
 import { buildJobs, dayGap, groupJobs } from './TodoAgenda';
 import { nextClass } from './TimetableBoard';
-import { mergeSchoolNotices } from './NewsViews';
-import { HomeItemRing, PageHeader, SectionHeader, V2Icon, type V2IconName } from './v2';
+import { HomeItemRing, PageHeader, SectionHeader, V2Icon, type PageHeaderProps, type V2IconName } from './v2';
+import { GROUP_TAG_TONE, HomeNewsRow } from './v2/HomeRows';
+import { newsWhen, useSchoolNews } from './v2/SchoolNewsPanel';
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -47,66 +48,19 @@ const parseIsoEndMs = (iso: string): number => {
   return new Date(+m[1], +m[2] - 1, +m[3], 23, 59).getTime();
 };
 
-export const HomeHeader: React.FC<{
-  lastSyncTime: string | null;
-  lastSyncAt?: number;
-  isSyncing: boolean;
-  syncPaused?: boolean;
-  upcomingHint?: string;
-  unreadCount?: number;
-  onSync: () => void;
-  onOpenSettings: () => void;
-  onOpenSearch: () => void;
-  onOpenAlerts?: () => void;
-}> = ({
-  lastSyncTime,
-  lastSyncAt,
-  isSyncing,
-  syncPaused,
-  upcomingHint,
-  unreadCount = 0,
-  onSync,
-  onOpenSettings,
-  onOpenSearch,
-  onOpenAlerts,
-}) => {
+/** 오늘 머리: 날짜 + 가장 가까운 학사일정까지 남은 날 (일정이 없으면 화면 안내) */
+export const HomeHeader: React.FC<Omit<PageHeaderProps, 'left'> & { hint: string | null }> = ({ hint, ...header }) => {
   const now = useNow();
-  const dateLabel = `${now.getMonth() + 1}월 ${now.getDate()}일 ${DOW[now.getDay()]}요일`;
-  const syncText = syncPaused
-    ? '동기화 멈춤'
-    : isSyncing
-      ? '동기화 중'
-      : (lastSyncAt ? formatSyncTime(lastSyncAt, now) : lastSyncTime) || '동기화';
-
   return (
     <PageHeader
+      {...header}
       left={
         <div className="flex flex-col min-w-0">
           <b className="text-[19px] leading-6 font-bold tracking-[-0.01em] text-ink truncate">
-            {dateLabel}
+            {now.getMonth() + 1}월 {now.getDate()}일 {DOW[now.getDay()]}요일
           </b>
-          <span className="text-[12px] leading-4 text-ink-2 truncate">
-            {upcomingHint || '한신대 앱'}
-          </span>
+          <span className="text-[12px] leading-4 text-ink-2 truncate">{hint || '오늘 수업과 마감'}</span>
         </div>
-      }
-      syncing={isSyncing}
-      syncText={syncText}
-      onSyncClick={onSync}
-      onSearchClick={onOpenSearch}
-      alertCount={unreadCount}
-      onAlertsClick={onOpenAlerts}
-      extraRight={
-        !onOpenAlerts ? (
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="설정"
-            className="w-11 h-11 rounded-full inline-flex items-center justify-center text-ink active:bg-surface-2 shrink-0"
-          >
-            <V2Icon name="gear" size={21} />
-          </button>
-        ) : undefined
       }
     />
   );
@@ -127,8 +81,8 @@ export const TodayView: React.FC<{
   courseLinks?: Record<string, string>;
   todoDoneIds?: ReadonlySet<string>;
   todoHiddenIds?: ReadonlySet<string>;
-  alertBoards?: string[];
-  subscribedBoards?: string[];
+  /** 구독·알림 출처 설정 */
+  boardConfig: Pick<UserConfig, 'schoolBoardAlerts' | 'schoolBoardSubscribed' | 'schoolDeptAuto'>;
   schoolDeadlines: ScheduleItem[];
   upcomingSchedule: ScheduleItem[];
   onOpenJob: (id: string) => void;
@@ -205,6 +159,8 @@ export const TodayView: React.FC<{
     percent: number;
     icon: V2IconName;
     color: string;
+    /** 보조 줄 앞 점: 과목 색 */
+    dot: string;
     urgent: boolean;
     soon: boolean;
     pill: string;
@@ -242,6 +198,7 @@ export const TodayView: React.FC<{
         percent: pct,
         icon: isLec ? 'play' : j.kind === '퀴즈' ? 'quiz' : 'assign',
         color: ringCol,
+        dot: cc,
         urgent,
         soon,
         pill,
@@ -273,6 +230,7 @@ export const TodayView: React.FC<{
         percent: overdue ? 5 : Math.min(100, Math.max(10, (dd / 14) * 100)),
         icon: 'book',
         color: urgent ? 'var(--urgent)' : soon ? 'var(--soon)' : 'var(--info)',
+        dot: 'var(--info)',
         urgent,
         soon,
         pill: overdue ? `${Math.abs(dd)}일 연체` : dd === 0 ? '오늘 반납' : `D-${dd}`,
@@ -292,6 +250,7 @@ export const TodayView: React.FC<{
         percent: Math.min(100, Math.max(10, (dd / 7) * 100)),
         icon: 'cal',
         color: dd <= 1 ? 'var(--urgent)' : 'var(--accent)',
+        dot: 'var(--accent)',
         urgent: dd <= 1,
         soon: dd <= 3,
         pill: dd === 0 ? '오늘' : `D-${dd}`,
@@ -315,19 +274,11 @@ export const TodayView: React.FC<{
     [state.notices, readIds, nowMs],
   );
 
-  const unreadSchoolNotices = useMemo(() => {
-    const sources = followedSources(p.alertBoards, p.subscribedBoards).filter(s => s.id !== '1463');
-    const out: Array<HomepageNotice & { sourceName: string }> = [];
-    for (const src of sources) {
-      const list = mergeSchoolNotices(state.homepage, src.id);
-      for (const n of list) {
-        if (!isSchoolRead(n, state)) {
-          out.push({ ...n, sourceName: src.name });
-        }
-      }
-    }
-    return out.sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
-  }, [state.homepage, state.schoolReads, state.schoolReadFrom, p.alertBoards, p.subscribedBoards]);
+  const schoolNews = useSchoolNews(state.homepage, p.boardConfig);
+  const unreadSchoolNotices = useMemo(
+    () => schoolNews.filter(n => !isSchoolRead(n, state)),
+    [schoolNews, state.schoolReads, state.schoolReadFrom, state.homepage],
+  );
 
   const handleQuick = (q: (typeof QUICK_LAUNCH)[number]) => {
     if (q.url) openExternal(q.url);
@@ -677,33 +628,33 @@ export const TodayView: React.FC<{
                 key={it.key}
                 type="button"
                 onClick={it.onClick}
-                className="w-full py-2.5 min-h-[60px] flex items-center gap-3 text-left active:bg-surface"
+                className="w-full py-2.5 min-h-[60px] flex items-center gap-2.5 text-left active:bg-surface"
               >
                 <HomeItemRing percent={it.percent} color={it.color} icon={it.icon} />
                 <span className="flex-1 min-w-0">
                   <span
-                    className={`block text-[15px] leading-[20px] font-semibold truncate ${
+                    className={`block text-[13.5px] leading-[19px] font-semibold truncate ${
                       it.urgent ? 'text-urgent' : 'text-ink'
                     }`}
                   >
                     {it.title}
                   </span>
-                  <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-ink-2 truncate">
+                  <span className="mt-px flex items-center gap-[5px] text-[12px] leading-4 text-ink-3">
                     <span
                       aria-hidden="true"
-                      className="w-[7px] h-[7px] rounded-full shrink-0"
-                      style={{ backgroundColor: it.color }}
+                      className="w-[7px] h-[7px] rounded-[3px] shrink-0"
+                      style={{ backgroundColor: it.dot }}
                     />
                     <span className="truncate">{it.sub}</span>
                   </span>
                 </span>
                 <span
-                  className={`shrink-0 h-6 px-2 rounded-full text-[11.5px] font-bold inline-flex items-center whitespace-nowrap ${
+                  className={`shrink-0 px-2 py-[3px] rounded-[8px] text-[11.5px] leading-[17px] font-bold whitespace-nowrap ${
                     it.urgent
-                      ? 'bg-urgent-soft text-urgent'
+                      ? 'bg-urgent text-white dark:text-[#1A0710]'
                       : it.soon
-                        ? 'bg-soon-soft text-soon-ink'
-                        : 'bg-surface text-ink-2'
+                        ? 'bg-soon-soft text-soon-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--soon)_32%,transparent)]'
+                        : 'bg-bg text-ink-2 ring-1 ring-inset ring-line-strong'
                   }`}
                 >
                   {it.pill}
@@ -738,87 +689,36 @@ export const TodayView: React.FC<{
           action={{ label: '전체', onClick: p.onOpenNews }}
         />
         {totalUnreadNews > 0 ? (
-          <div className="divide-y divide-line">
+          <div>
             {unreadCourseNotices.slice(0, 4).map(n => {
               const reason = noticeReason(n);
               const urgent = n.isUrgent || reason === '긴급';
-              const ms = parseNoticeDate(n.dateStr);
-              const when = !ms
-                ? n.dateStr
-                : dayGap(nowMs, ms) === 0
-                  ? '오늘'
-                  : dayGap(nowMs, ms) === 1
-                    ? '어제'
-                    : `${new Date(ms).getMonth() + 1}/${new Date(ms).getDate()}`;
               return (
-                <button
+                <HomeNewsRow
                   key={n.id}
-                  type="button"
+                  tag={urgent ? '긴급' : reason ? '확인 필요' : '과목'}
+                  tone={urgent ? 'urgent' : reason ? 'soon' : 'accent'}
+                  title={n.title.replace(/^\[긴급\]\s*/, '')}
+                  meta={[n.courseNm, newsWhen(n.dateStr, nowMs) || n.dateStr, n.attachments?.length ? `첨부 ${n.attachments.length}` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                  dotColor={colorForCourse(n.courseId)}
+                  unread
                   onClick={() => p.onOpenNotice(n)}
-                  className="w-full py-2.5 flex items-center gap-2.5 text-left active:bg-surface"
-                >
-                  <span
-                    className={`shrink-0 h-5 px-1.5 rounded-[5px] text-[11px] font-semibold inline-flex items-center ${
-                      urgent
-                        ? 'bg-urgent-soft text-urgent'
-                        : reason
-                          ? 'bg-soon-soft text-soon-ink'
-                          : 'bg-accent-soft text-accent-ink'
-                    }`}
-                  >
-                    {urgent ? '긴급' : reason ? '확인 필요' : '과목'}
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-[14.5px] font-semibold text-ink truncate">
-                      {n.title.replace(/^\[긴급\]\s*/, '')}
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-ink-2 truncate">
-                      <span
-                        aria-hidden="true"
-                        className="w-[7px] h-[7px] rounded-full shrink-0"
-                        style={{ backgroundColor: colorForCourse(n.courseId) }}
-                      />
-                      <span className="truncate">
-                        {n.courseNm}
-                        {when ? ` · ${when}` : ''}
-                        {n.attachments?.length ? ` · 첨부 ${n.attachments.length}` : ''}
-                      </span>
-                    </span>
-                  </span>
-                  <span aria-label="안 읽음" className="w-[7px] h-[7px] rounded-full bg-accent shrink-0" />
-                </button>
+                />
               );
             })}
-
-            {unreadSchoolNotices.slice(0, 3).map(n => {
-              const ms = parseNoticeDate(n.dateStr);
-              const when = !ms
-                ? n.dateStr
-                : dayGap(nowMs, ms) === 0
-                  ? '오늘'
-                  : `${new Date(ms).getMonth() + 1}/${new Date(ms).getDate()}`;
-              return (
-                <button
-                  key={`${n.boardId}_${n.artclNo}`}
-                  type="button"
-                  onClick={() => p.onOpenSchool?.(n)}
-                  className="w-full py-2.5 flex items-center gap-2.5 text-left active:bg-surface"
-                >
-                  <span className="shrink-0 h-5 px-1.5 rounded-[5px] bg-info-soft text-info text-[11px] font-semibold inline-flex items-center">
-                    {n.sourceName}
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-[14.5px] font-semibold text-ink truncate">
-                      {n.title}
-                    </span>
-                    <span className="block text-[12px] text-ink-3 mt-0.5">
-                      학교 공지{when ? ` · ${when}` : ''}
-                    </span>
-                  </span>
-                  <span aria-label="안 읽음" className="w-[7px] h-[7px] rounded-full bg-accent shrink-0" />
-                </button>
-              );
-            })}
+            {unreadSchoolNotices.slice(0, 3).map(n => (
+              <HomeNewsRow
+                key={`${n.boardId}_${n.artclNo}`}
+                tag={n.sourceName}
+                tone={GROUP_TAG_TONE[n.group]}
+                title={n.title}
+                meta={[`${SOURCE_GROUPS.find(g => g.id === n.group)?.name || '학교'} 공지`, newsWhen(n.dateStr, nowMs)].filter(Boolean).join(' · ')}
+                unread
+                onClick={() => p.onOpenSchool?.(n)}
+              />
+            ))}
           </div>
         ) : (
           <div className="py-5 text-center text-[13px] text-ink-3">새 소식을 모두 읽었어요</div>
