@@ -135,11 +135,12 @@ export function deptSourcesFor(...names: Array<string | undefined>): SchoolSourc
 export const sourceName = (id: string): string => sourceById(id)?.name || '학교';
 
 /**
- * 받아 오는 출처: 기본 5개 + 학생이 켠 출처. 출처를 켜면 소식 > 학교에 보이고 새 글 알림도 온다 (12-12 A안).
- * 기본 5개는 항상 받고 알림만 따로 켠다. 목록에 없는 id(지워진 출처)는 버린다.
+ * 받아 오는 출처: 기본 5개 + 학생이 구독하거나 알림을 켠 출처.
+ * - `subscribed`를 넘기지 않은 기존 호출은 `alerts`를 구독 목록으로 함께 취급(하위 호환).
+ * - 알림(`alerts`)을 켠 출처는 목록에도 항상 포함된다.
  */
-export function followedSources(alerts: string[] | undefined): SchoolSource[] {
-  const on = new Set(alerts || []);
+export function followedSources(alerts: string[] | undefined, subscribed?: string[] | undefined): SchoolSource[] {
+  const on = new Set([...(alerts || []), ...(subscribed || [])]);
   return SCHOOL_SOURCES.filter(s => s.base || on.has(s.id));
 }
 

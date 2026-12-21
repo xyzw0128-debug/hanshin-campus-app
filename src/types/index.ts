@@ -34,6 +34,11 @@ export interface LectureItem {
   progressPercent: number;
 }
 
+export interface LmsAttachment {
+  name: string;
+  url: string;
+}
+
 export interface NoticeItem {
   id: string;
   courseId: string;
@@ -47,6 +52,7 @@ export interface NoticeItem {
   summaryLines: string[];
   fullBody: string;
   attachments: string[];
+  attachmentLinks?: LmsAttachment[];
 }
 
 export interface MaterialItem {
@@ -104,7 +110,8 @@ export interface UserConfig {
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   setupDone?: boolean; // 로그인 뒤 처음 설정(알림·절전·시간표)을 마침 (components/SetupView.tsx)
   subjectTheme?: 'clear' | 'soft' | 'vivid' | 'one' | 'gray'; // 시간표·과목 색 (utils/subjectTheme.ts, 기본 clear)
-  schoolBoardAlerts?: string[]; // 켠 학교 새 글 출처 id (data/schoolSources.ts). 기본 5개 밖의 출처는 켜야 받아 옴. 기본 없음 = 모두 꺼짐
+  schoolBoardAlerts?: string[]; // 켠 학교 새 글 출처 id (data/schoolSources.ts). 기본 없음 = 모두 꺼짐
+  schoolBoardSubscribed?: string[]; // 목록에 표시할 학교 출처 id (알림은 끄고 목록만 구독 가능. 미설정 시 schoolBoardAlerts를 따름)
   schoolDeptAuto?: string; // 학적으로 찾아 자동으로 켠 학과 게시판 id (쉼표로). 학생이 끈 뒤 다시 켜지 않게 (deptSourcesToEnable)
   scheduleAlertCategories?: string[]; // 학교 일정(학사일정·신청 기간) 알림을 켠 카테고리 (utils/schedule.ts, 기본 없음 = 모두 꺼짐)
   scheduleAlertOverrides?: Record<string, boolean>; // 일정 상세에서 하나씩 켜고 끈 값 (일정 id → 켬/끔, 카테고리보다 우선)
@@ -324,6 +331,66 @@ export interface MajorRequest {
   cancelled: boolean; // CNCL_YN
 }
 
+/** 당해학기 성적 한 과목 (종합정보 1483, um72_0272001). 휴대폰·이메일·성별 열은 저장하지 않는다 */
+export interface CurrentTermGradeSubject {
+  courseCd: string;
+  courseNm: string;
+  classNo: string;
+  compDiv: string;
+  credits: number;
+  attendScore: string;
+  taskScore: string;
+  midtermScore: string;
+  finalScore: string;
+  etcScores: string[];
+  totalScore: string;
+  grade: string; // 공시 전이면 빈 문자열
+  correctionStatus: string; // CRCT_PROC_GBCD
+  feedback: string; // FDBCK_CONT
+}
+
+export interface CurrentTermGrades {
+  year: string;
+  semester: string;
+  gpa: number | null; // RAT
+  appliedCredits: number | null; // RQST_PNT_SMMA
+  subjects: CurrentTermGradeSubject[];
+}
+
+/** 이룸 마일리지 획득 내역 한 건 (/ptfol/imng/milgMngt/findMyKumMilgList.do) */
+export interface NonsubjectMileageEntry {
+  year: string;
+  semester: string;
+  date: string; // "2026.12.15" 등 원문
+  category: string; // 항목 (교내비교과, 그룹비교과 …)
+  title: string; // 상세내역
+  kind: string; // 구분 (획득 등)
+  points: number;
+}
+
+export interface NonsubjectMileage {
+  fetchedAt: number;
+  earned: number; // 총 획득 마일리지
+  required: number; // 졸업인증 기준 마일리지 (보통 300)
+  entries: NonsubjectMileageEntry[];
+}
+
+/** 도서관 대출 도서 한 권 (hslib.hs.ac.kr/lend_lend.mir) */
+export interface LibraryLoan {
+  regNo: string; // 등록번호 (예: HL0510250)
+  biblioId: string; // 도서 상세 번호 (do_search_report 첫 인자)
+  title: string; // 서명
+  loanDate: string; // "YYYY-MM-DD"
+  dueDate: string; // "YYYY-MM-DD"
+  status: string; // 대출중, 연체 등
+  renewStatus: string; // 연장 가능/불가 안내
+}
+
+export interface LibraryLoansData {
+  fetchedAt: number;
+  loans: LibraryLoan[];
+}
+
 export interface AcademicData {
   lastUpdated: string | null;
   gradeSummary: GradeSummary | null;
@@ -340,6 +407,9 @@ export interface AcademicData {
   applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
   classAttendance?: ClassAttendanceData; // 전자출결(강의실 출석). 조회에 실패하면 이전 값 유지
   nonsubject?: NonsubjectData; // 이룸 교내비교과 (신청 마감 전인 것). 조회에 실패하면 이전 값 유지
+  currentTermGrades?: CurrentTermGrades; // 당해학기 공시 성적 (종합정보 1483, um72_0272001)
+  nonsubjectMileage?: NonsubjectMileage; // 이룸 누적 비교과 마일리지 (findMyKumMilgList.do)
+  libraryLoans?: LibraryLoansData; // 도서관 대출/반납 현황 (hslib.hs.ac.kr/lend_lend.mir)
 }
 
 /** 이룸(result.hs.ac.kr) 교내비교과 프로그램 하나 (9c). 목록 카드에서 읽은 값 */
@@ -418,6 +488,42 @@ export interface HomepageNotice {
   url: string;
   extUrl?: string; // 언론 보도처럼 글이 바깥 기사일 때 그 주소
   period?: string; // 모집·신청 기간이 있는 글 (SW사업단 프로그램, 채용 공고) 원문
+}
+
+export interface SchoolNoticeAttachment {
+  name: string;
+  url: string;
+}
+
+/** 학교 공지 상세 온디맨드 조회 결과 (홈페이지 K2Web 및 외부 기관 공통) */
+export interface SchoolNoticeDetail {
+  boardId: string;
+  artclNo: string;
+  title: string;
+  author: string;
+  dateStr: string;
+  bodyText: string;
+  summaryLines: string[];
+  attachments: SchoolNoticeAttachment[];
+  images: string[];
+  url: string;
+}
+
+/** 교내 전화번호부 한 행 (홈페이지 4986 교내 부서 · 4987 교수) */
+export interface PhonebookEntry {
+  kind: 'org' | 'prof';
+  dept: string; // 소속 (예: 교목실, 신학대학, AI·SW학부)
+  subDept: string; // 업무명(4986) 또는 세부소속/직책(4987)
+  name: string; // 교수 이름(4987). 부서(4986)는 빈 문자열
+  phone: string; // 예: 031-379-0011
+  room: string; // 실번호 (예: 4102, 빈 문자열 가능)
+}
+
+export interface PhonebookData {
+  fetchedAt: number;
+  entries: PhonebookEntry[];
+  /** 부서(4986)·교수(4987) 중 한쪽만 성공한 부분 결과면 true → 다음 접속 시 재시도 가능 */
+  partial?: boolean;
 }
 
 export interface HomepageData {

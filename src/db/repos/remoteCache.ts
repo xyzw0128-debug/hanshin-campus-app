@@ -112,9 +112,9 @@ export function lectureTodoRow(l: LectureItem, tx: CacheTx): Record<string, SqlV
   };
 }
 
-/** 목록 raw_json: 본문·첨부는 rc_course_notice_body로 (목록 읽기를 가볍게) */
+/** 목록 raw_json: 본문·첨부·첨부 링크는 rc_course_notice_body로 (목록 읽기를 가볍게) */
 function noticeListJson(n: NoticeItem): string {
-  const { fullBody: _b, attachments: _a, ...rest } = n;
+  const { fullBody: _b, attachments: _a, attachmentLinks: _al, ...rest } = n;
   return JSON.stringify(rest);
 }
 
@@ -124,7 +124,7 @@ export function hasNoticeBody(n: NoticeItem): boolean {
 }
 
 function hasAttachments(n: NoticeItem): boolean {
-  return Array.isArray(n.attachments) && n.attachments.length > 0;
+  return (Array.isArray(n.attachments) && n.attachments.length > 0) || (Array.isArray(n.attachmentLinks) && n.attachmentLinks.length > 0);
 }
 
 function noticeUrl(n: NoticeItem): string | null {
@@ -160,7 +160,9 @@ function noticeBodyRow(n: NoticeItem, now: number): Record<string, SqlValue> | n
   const row: Record<string, SqlValue> = { notice_id: n.id };
   if (hasNoticeBody(n)) row.body_html = guardHtmlCell(n.fullBody, 'rc_course_notice_body.body_html');
   if (hasAttachments(n)) {
-    const json = JSON.stringify(n.attachments);
+    // attachmentLinks가 있으면 [{name, url}] 형식으로, 없으면 기존 string[] 형식으로 저장 (하위 호환)
+    const payload = n.attachmentLinks && n.attachmentLinks.length > 0 ? n.attachmentLinks : n.attachments;
+    const json = JSON.stringify(payload);
     if (jsonCellFits(json, 'rc_course_notice_body.attachments_json', MAX_ATTACHMENTS_BYTES)) row.attachments_json = json;
   }
   if (Object.keys(row).length === 1) return null;
@@ -486,8 +488,21 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope, 
   }
   const notices: NoticeItem[] = [];
   for (const r of noticeRows) {
-    const base = parseJson<Omit<NoticeItem, 'fullBody' | 'attachments'>>(r.raw_json);
+    const base = parseJson<Omit<NoticeItem, 'fullBody' | 'attachments' | 'attachmentLinks'>>(r.raw_json);
     if (!base) continue;
+    const rawAtt = parseJson<unknown[]>(attachmentsById.get(r.notice_id)) ?? [];
+    const attachments: string[] = [];
+    const attachmentLinks: Array<{ name: string; url: string }> = [];
+    for (const item of rawAtt) {
+      if (typeof item === 'string' && item) {
+        if (!attachments.includes(item)) attachments.push(item);
+      } else if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
+        const name = (item as { name: string }).name;
+        const url = typeof (item as { url?: unknown }).url === 'string' ? (item as { url: string }).url : '';
+        if (name && !attachments.includes(name)) attachments.push(name);
+        if (name) attachmentLinks.push({ name, url });
+      }
+    }
     notices.push({
       ...base,
       title: r.title ?? base.title,
@@ -495,7 +510,8 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope, 
       isUrgent: Boolean(r.is_urgent),
       summaryLines: r.summary_lines !== null ? (r.summary_lines ? r.summary_lines.split('\n') : []) : (base.summaryLines ?? []),
       fullBody: bodyById.get(r.notice_id) ?? base.title ?? r.title,
-      attachments: parseJson<string[]>(attachmentsById.get(r.notice_id)) ?? [],
+      attachments,
+      ...(attachmentLinks.length > 0 ? { attachmentLinks } : {}),
     } as NoticeItem);
   }
   const materials = materialRows.map(r => parseJson<MaterialItem>(r.raw_json)).filter(Boolean) as MaterialItem[];

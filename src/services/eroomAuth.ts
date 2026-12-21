@@ -40,8 +40,25 @@ export class EroomAuthError extends Error {
 }
 
 export class EroomAuthService {
-  /** SSO 세션으로 이룸 세션을 연다. 성공 여부는 호출한 쪽이 목록 화면으로 확인 */
-  public static async login(): Promise<void> {
+  /** 이룸 세션을 연 계정 식별자 (계정 전환 시 이전 계정 쿠키 혼입 차단) */
+  private static sessionOwner = '';
+
+  public static getSessionOwner(): string {
+    return this.sessionOwner;
+  }
+
+  public static isSessionFor(owner?: string): boolean {
+    if (!owner) return false;
+    return this.sessionOwner !== '' && this.sessionOwner === owner;
+  }
+
+  public static resetSession(): void {
+    this.sessionOwner = '';
+  }
+
+  /** SSO 세션으로 이룸 세션을 연다. 성공 여부는 호출한 쪽이 목록·마일리지 화면으로 확인 */
+  public static async login(owner?: string): Promise<void> {
+    this.sessionOwner = '';
     const nav = { 'User-Agent': USER_AGENT };
     let html = '';
     try {
@@ -63,5 +80,6 @@ export class EroomAuthService {
       data: new URLSearchParams({ access_token: token, request_redirect_uri: '' }).toString(),
       disableRedirects: true,
     });
+    if (owner) this.sessionOwner = owner;
   }
 }

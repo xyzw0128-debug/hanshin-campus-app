@@ -9,9 +9,9 @@
 ## 1. 현재 위치
 
 - **브랜치**: `main` (원격 `origin`: `https://github.com/xyzw0128-debug/hanshin-campus-app.git`, `legacy/v1-lms`·`v1.4.0` 태그 동결, `feature/db-redesign` 병합 완료)
-- **최근 커밋**: `feature/db-redesign` → `main` 병합 (DB 재설계 0~8단계 + `lmsTest36` API 36 에뮬레이터 검증 완료)
-- **워킹트리 상태**: 깨끗함 (**DB 재설계 0~8단계 구현·교차 리뷰·검증·`main` 병합 전부 완료**).
-- **다음 할 일**: 한신대 앱(`v2.0.0`) 앱 구성(화면·동선·디자인) 계획 수립 및 구현 → 실계정 `v1.4.0 → v2.0.0` 덮어쓰기 검증 → `v2.0.0` 릴리스 APK 배포.
+- **최근 커밋**: `feature/db-redesign` → `main` 병합 (`84ee452`)
+- **워킹트리 상태**: **v2.0.0 UI 전 1단계(데이터 수집기 보강) 구현 + Opus 독립 교차 리뷰(C0·H1·M7·L7·N4) 전부 반영 완료 (커밋 대기)**.
+- **다음 할 일**: 1단계 수집기 보강 커밋 → **2단계(`feature/v2-ui-redesign`) 조합 시안 수정판 기준 UI 전면 재구성**(`schoolBoardSubscribed` 토글·전화번호부·당해학기 성적·이룸 마일리지·도서관 대출/반납·ID/PW 로그인 화면 포함, 식단표 이미지 제외) → 실계정 `v1.4.0 → v2.0.0` 덮어쓰기 검증 → `v2.0.0` 릴리스 APK 배포.
 
 ---
 
@@ -38,6 +38,7 @@
 | D2 | 계정 격리 | 계정별 SQLite `hs_app_<tag>.db`(정규화 아이디 SHA-256 앞 8자리, `meta.account_hash` 64자리 확인, `_2`..`_16`) + 게스트 `hs_app_guest.db`. 명시적 로그아웃 시 계정 파일 삭제·게스트 유지 |
 | D3 | 비-K2Web 7개 출처 | **`도서관(서울)`(`lib/academic`)만 제외**, 나머지 6개(`lib/notice`, `sw/notice`, `sw/program`, `job/board`, `job/posting`, `him`)는 7단계에서 백그라운드 확인 유지 |
 | D4 | v1→v2 저장소 구분 (A안) | 단일 저장소 유지: `v1.x` = LMS 전용(`legacy/v1-lms`·`v1.4.0` 태그 동결) / **`v2.0.0+` = `한신대 앱`**(GitHub `xyzw0128-debug/hanshin-campus-app`). `applicationId`(`kr.ac.hs.lmsnotifier`)·Java 패키지·`hs-lms.keystore`·알림 채널 ID 고정. 8단계에서 버전 `2.0.0`(`versionCode 12`)·표시명·문구·`updateCheck.ts` 일괄 반영 |
+| D5 | v2.0.0 UI 기준·수집 범위 | 조합 시안 수정판 기준 5탭(`오늘·학습·수업·캠퍼스·나`) + 게스트/온보딩. **로그인 입력은 학번이 아니라 통합 ID/PW**. **식단표 이미지는 앱에 미포함**(추후 사용자 서버 텍스트 추출 검토). HSCTIS 포털 공지(`ds_notice`) 제외, 생활관(`1516/1531`)·졸업사정(`1990`) 보류. `schoolBoardSubscribed` 토글 UI 및 신규 수집기 화면 연결은 2단계 UI 재구성에서 구현 |
 | 불변 | AI·서버·백업·스키마 | Gemini AI 완전 제외(기기 안 규칙 요약만) · 서버 DB 미도입 · `allowBackup="false"` + `dataExtractionRules` 전체 제외 · `001_init.sql` 동결(변경은 `002_*.sql`부터, `v_agenda` 참조 열 변경 시 DROP→변경→CREATE) · 6단계 추천안 A(`SchoolNoticeChecker` 전환은 7단계) |
 
 ---
@@ -78,8 +79,8 @@
 
 | 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
 | --- | --- | --- | --- | --- |
-| 2026-12-20 | **Windows 세팅 후속 수정 3건**: hook 경로/`..`/node 폴백·차단, `test_hsctis_nexacro` `fileURLToPath`/UTF-8/CRLF, `npm audit fix` 5건 해결 | `1b19df7` | hook 24/24 · `tsc` · `test`(11스크립트) · `build` · `cap sync` · `testDebugUnitTest`(18/18) · `audit --omit=dev`(0건) | D4 반영 및 6단계 |
 | 2026-12-20 | **D4 확정**: 단일 저장소 `v1.x`(LMS) → `v2.0.0+`(종합 앱) A안 문서 반영 | `d38db19` | 문서 변경만 | 6단계 구현 착수 |
 | 2026-12-20 | **6단계 완료 + Carbon 교차 리뷰 보완 + 문서 트리 재편**: 공용 장부(`lg_*`), 워커/알람/위젯 `v_agenda` 직접 조회, `syncNativeReminders` 제거, L2·L3·N1·`.corrupt` 백업·`CursorWindow` 가드, Carbon 리뷰(C0·H3·M4·L4·N2) 전부 수정, `docs/db-redesign/` 트리 분리(정보 손실 0%) | `f97b7a7` | `tsc` · `npm test`(12스크립트, `test_ledger` 27건) · `npm run build`(`dist/` 격리 확인) · `cap sync android` · `testDebugUnitTest --rerun`(30/30) 전수 통과 | **7단계(백그라운드 학교 새 글) 계획 수립** |
 | 2026-12-21 | **7단계 완료 + Opus 교차 리뷰 보완 + 저장소·v1.4.0 정리**: D3(`lib/academic` 제외), `SchoolNoticeChecker` DB 이전, Opus 리뷰 반영, 실험 파일·스킬·원격 브랜치 17개 정리, `v1.4.0` APK/Release·`legacy/v1-lms` 동결·`hanshin-campus-app` 리네임 | `8a26dda`, `4ef275a`, `87cc57f` | `build`(`487.15 kB`) · `test`(13스크립트) · `cap sync` · `testDebugUnitTest`(40/40) · `v1.4.0` APK(`1.58 MB`) 빌드·릴리스 완료 | **8단계(정리 · `v2.0.0` 전환) 착수** |
-| 2026-12-21 | **8단계 완료 + 교차 리뷰 + `lmsTest36`(API 36) 에뮬레이터 검증 + `main` 병합**: `hs_lms_state` 제거·1회 이관(`appStateDb`), 워커 `rc_todo` 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0`(`한신대 앱`) 전환, Carbon 리뷰 반영, 분업 규칙 고정, 에뮬레이터 실측 및 `main` 병합 완료 | `dae7618`, `9c276d3` | `build`(`501.79 kB`) · `test`(14스크립트, `test_state_migration` 17건) · JUnit(40/40) · **에뮬레이터(API 36) `LocalDbInstrumentedTest` 13/13 · `bmgr` 백업 차단 · `hs_lms_state` 자동 이관·삭제(`68ms`) 통과** | **앱 구성(화면·디자인) 계획 수립 → 실계정 덮어쓰기 확인 → `v2.0.0` APK 배포** |
+| 2026-12-21 | **8단계 완료 + 교차 리뷰 + `lmsTest36`(API 36) 에뮬레이터 검증 + `main` 병합**: `hs_lms_state` 제거·1회 이관(`appStateDb`), 워커 `rc_todo` 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0`(`한신대 앱`) 전환, Carbon 리뷰 반영, 분업 규칙 고정, 에뮬레이터 실측 및 `main` 병합 완료 | `dae7618`, `9c276d3` | `build`(`501.79 kB`) · `test`(14스크립트, `test_state_migration` 17건) · JUnit(40/40) · **에뮬레이터(API 36) `LocalDbInstrumentedTest` 13/13 · `bmgr` 백업 차단 · `hs_lms_state` 자동 이관·삭제(`68ms`) 통과** | **v2.0.0 수집기 보강(1단계) → UI 전면 재구성(2단계)** |
+| 2026-12-21 | **v2.0.0 1단계(데이터 수집기 보강) 완료 + Opus 독립 교차 리뷰 반영**: 교내 전화번호부(`4986/4987`), 학교 공지 본문·첨부·3줄 요약, 출처 구독/알림 2단 분리, LMS 첨부 링크(`rc_course_notice_body` 영속화), HSCTIS `1483` 당해학기 성적, 이룸 누적 마일리지, 도서관(`hslib`) SSO 쿠키 재사용 대출/반납, Opus 리뷰(H1 계정전환 세션 격리·M1~M7·L1~L7·N1~N4) 전부 반영 | *(워킹트리)* | `npm test`(16스크립트: `test_public_collectors` 6건·`test_new_collectors` 7건 포함) · `npm run build` · `cap sync android` 통과 | 1단계 커밋 → **2단계 UI 전면 재구성 로드맵 & 구현** |

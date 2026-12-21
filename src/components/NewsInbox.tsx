@@ -191,6 +191,7 @@ export const NewsInbox: React.FC<{
   board: string;
   onBoardChange: (id: string) => void;
   alertBoards: string[];
+  subscribedBoards?: string[];
   onToggleAlert: (boardId: string, on: boolean) => void;
   /** 받을 출처 더 고르기 (설정 > 알림) */
   onMoreSources: () => void;
@@ -199,7 +200,7 @@ export const NewsInbox: React.FC<{
   onConfirm: (n: NoticeItem) => void;
   onSetRead: (rows: { notices: NoticeItem[]; school: HomepageNotice[] }, read: boolean, message: string) => void;
 }> = props => {
-  const { state, readIds, sub, board, alertBoards } = props;
+  const { state, readIds, sub, board, alertBoards, subscribedBoards } = props;
   const nowMs = useNow().getTime();
   const all = useMemo(() => buildNewsRows(state, readIds, sub, nowMs), [state.notices, state.homepage, state.schoolReads, state.schoolReadFrom, readIds, sub, nowMs]);
   // 안 읽음만: 켠 순간의 목록을 붙잡아 두어, 읽는 동안 항목이 눈앞에서 사라지지 않게
@@ -225,6 +226,7 @@ export const NewsInbox: React.FC<{
     const rows = all.filter(r => r.school?.boardId === board);
     const on = alertBoards.includes(board);
     const base = !!sourceById(board)?.base;
+    const subscribedOnly = (subscribedBoards || []).includes(board);
     return (
       <div className="space-y-3">
         <button onClick={() => props.onBoardChange('all')} className="-ml-2 min-h-12 pr-3 flex items-center gap-1 text-title-m text-on-surface">
@@ -236,7 +238,7 @@ export const NewsInbox: React.FC<{
             <div className="flex-1 min-w-0">
               <div className="text-body-l font-semibold text-on-surface">새 글 알림</div>
               <div className="text-body-s text-on-surface-muted break-keep">
-                {base ? '앱을 열어 새로고침할 때 확인해요' : '앱을 열어 새로고침할 때 확인해요. 끄면 소식에서도 빠져요'}
+                {base || subscribedOnly ? '알림을 꺼도 소식 목록에서는 계속 볼 수 있어요' : '앱을 열어 새로고침할 때 확인해요. 끄면 소식에서도 빠져요'}
               </div>
             </div>
             <Toggle label="새 글 알림" checked={on} onChange={v => props.onToggleAlert(board, v)} />
@@ -308,9 +310,9 @@ export const NewsInbox: React.FC<{
         </button>
       )}
       {sub === 'school' &&
-        // 받고 있는 출처를 묶음별로 (기본 5개 + 켠 출처). 더 고르기는 설정 > 알림
+        // 받고 있는 출처를 묶음별로 (기본 5개 + 구독·알림 출처). 더 고르기는 설정 > 알림
         SOURCE_GROUPS.map(g => {
-          const list = followedSources(alertBoards).filter(s => s.group === g.id);
+          const list = followedSources(alertBoards, subscribedBoards).filter(s => s.group === g.id);
           if (list.length === 0) return null;
           return (
             <Section key={g.id} title={g.id === 'school' ? '게시판별로 보기' : g.name}>

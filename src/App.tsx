@@ -130,6 +130,7 @@ const loadHsctis = () =>
 
 const loadUcheck = () => import('./services/ucheckScraper');
 const loadEroom = () => import('./services/eroomScraper');
+const loadLibrary = () => import('./services/libraryScraper');
 
 const CREDENTIALS_REJECTED_NOTICE =
   '저장된 비밀번호가 맞지 않아 로그아웃했어요. 포털 비밀번호를 바꿨다면 새 비밀번호로 로그인해 주세요. (여러 번 틀리면 포털 계정이 잠길 수 있어요)';
@@ -315,7 +316,7 @@ export const App: React.FC = () => {
     try {
       const st = await loadAppStateFromDb(await userStateScopeFor(cfg), {
         isCurrent,
-        followedIds: followedSources(cfg.schoolBoardAlerts).map(s => s.id),
+        followedIds: followedSources(cfg.schoolBoardAlerts, cfg.schoolBoardSubscribed).map(s => s.id),
       });
       dbLoadFailedKeyRef.current = null;
       debugLog('db', '화면 상태 읽기', { ms: Date.now() - startedAt, assignments: st.assignments.length, notices: st.notices.length });
@@ -677,7 +678,9 @@ export const App: React.FC = () => {
   const [bodyLoading, setBodyLoading] = useState(false);
   useEffect(() => {
     const n = selectedNotice;
-    if (!n || (n.fullBody && n.fullBody !== n.title) || !n.boardNo || !n.boardItemNo) return;
+    const hasBody = !!n?.fullBody && n.fullBody !== n.title;
+    const missingLinks = !!n?.attachments?.length && !(n.attachmentLinks && n.attachmentLinks.length > 0);
+    if (!n || (hasBody && !missingLinks) || !n.boardNo || !n.boardItemNo) return;
     let gone = false;
     const uidAtStart = configRef.current?.userId || '';
     const epochAtStart = authEpochRef.current;
@@ -696,7 +699,12 @@ export const App: React.FC = () => {
       const key = (t: string) => t.replace(/\s+/g, '');
       if (!d.body || !d.title || !(key(d.title).includes(key(n.title)) || key(n.title).includes(key(d.title)))) return;
       if (!isSameAuth()) return;
-      const add = { fullBody: d.body, author: d.author || n.author, attachments: d.attachments.length ? d.attachments : n.attachments };
+      const add = {
+        fullBody: d.body,
+        author: d.author || n.author,
+        attachments: d.attachments.length ? d.attachments : n.attachments,
+        ...(d.attachmentLinks.length ? { attachmentLinks: d.attachmentLinks } : {}),
+      };
       const next = { ...stateRef.current, notices: stateRef.current.notices.map(x => (x.id === n.id ? { ...x, ...add } : x)) };
       stateRef.current = next;
       setState(next);
@@ -859,7 +867,7 @@ export const App: React.FC = () => {
     setGuestNews(true);
     setGuestLoading(true);
     try {
-      const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), force, followedSources(config?.schoolBoardAlerts));
+      const { data, changed } = await syncHomepage(stateRef.current.homepage, new Date(), force, followedSources(config?.schoolBoardAlerts, config?.schoolBoardSubscribed));
       if (changed) {
         const next = { ...stateRef.current, homepage: data };
         stateRef.current = next;
@@ -1001,47 +1009,91 @@ export const App: React.FC = () => {
   };
 
   /**
-   * 이룸 교내비교과 신청 기간 (9c). 받는 사이 로그아웃·계정 전환이면 버림.
-   * 새 프로그램 알림(설정에서 켠 경우만): 나에게 해당하는 것 중 처음 보는 것. 처음 받을 때는 기록만
+   * 이룸 교내비교과 신청 기간 (9c) + 누적 비교과 마일리지. 받는 사이 로그아웃·계정 전환이면 버림.
+   * - 비교과 목록을 먼저 저장한 뒤 마일리지를 이어서 조회(한쪽 실패가 다른 쪽을 막지 않음).
+   * - expectedOwner로 현재 계정 식별자를 넘겨 계정 전환 시 이전 계정 쿠키 혼입을 차단(H1).
    */
   const nonsubjectBusyRef = useRef(false);
-  const refreshNonsubject = () => {
+  const refreshNonsubject = (): Promise<void> => {
     const isSameAuth = captureAuth();
-    if (!isSameAuth() || nonsubjectBusyRef.current) return;
+    const owner = normalizeUserId(configRef.current?.userId || '');
+    if (!isSameAuth() || !owner || nonsubjectBusyRef.current) return Promise.resolve();
     nonsubjectBusyRef.current = true;
-    loadEroom()
-      .then(m => (isSameAuth() ? m.fetchOpenPrograms() : null))
-      .then(programs => {
-        const cur = stateRef.current;
-        if (!programs || !cur.academicData || !isSameAuth()) return;
-        const withPrograms: AppStateData = { ...cur, academicData: { ...cur.academicData, nonsubject: { fetchedAt: Date.now(), programs } } };
-        const mine = schedulePrograms(withPrograms);
-        const { fresh, seen } = findNewPrograms(mine, cur.seenProgramIds);
-        const cfg = configRef.current;
-        const alertOn = !!cfg?.nonsubjectNewAlert && cfg.pushNotificationsEnabled !== false;
-        notifyNewWithLedger(SEEN_KINDS.program, alertOn ? fresh : [], p => p.id, mine.map(p => p.id), list => {
-          const p = list[0];
-          const end = displayEnd(p.applyEnd);
-          const until = `${end.slice(5, 7)}.${end.slice(8, 10)} ${end.slice(11)}`;
-          if (list.length === 1) {
-            NotificationService.sendLocalNotification('🎓 새 비교과 프로그램', `${p.title} (${until} 신청 마감)`, `er_new_${p.id}`, {
-              open: 'news:schedule',
-              itemId: `er_${p.id}`,
+    return loadEroom()
+      .then(async m => {
+        if (!isSameAuth()) return;
+        try {
+          const programs = await m.fetchOpenPrograms(Date.now(), owner);
+          const cur = stateRef.current;
+          if (programs && cur.academicData && isSameAuth()) {
+            const withPrograms: AppStateData = {
+              ...cur,
+              academicData: { ...cur.academicData, nonsubject: { fetchedAt: Date.now(), programs } },
+            };
+            const mine = schedulePrograms(withPrograms);
+            const { fresh, seen } = findNewPrograms(mine, cur.seenProgramIds);
+            const cfg = configRef.current;
+            const alertOn = !!cfg?.nonsubjectNewAlert && cfg.pushNotificationsEnabled !== false;
+            notifyNewWithLedger(SEEN_KINDS.program, alertOn ? fresh : [], p => p.id, mine.map(p => p.id), list => {
+              const p = list[0];
+              const end = displayEnd(p.applyEnd);
+              const until = `${end.slice(5, 7)}.${end.slice(8, 10)} ${end.slice(11)}`;
+              if (list.length === 1) {
+                NotificationService.sendLocalNotification('🎓 새 비교과 프로그램', `${p.title} (${until} 신청 마감)`, `er_new_${p.id}`, {
+                  open: 'news:schedule',
+                  itemId: `er_${p.id}`,
+                });
+              } else {
+                NotificationService.sendLocalNotification(`🎓 새 비교과 프로그램 ${list.length}개`, `${p.title} 외 ${list.length - 1}개`, `er_new_${list.length}_${p.id}`, {
+                  open: 'news:schedule',
+                });
+              }
             });
-          } else {
-            NotificationService.sendLocalNotification(`🎓 새 비교과 프로그램 ${list.length}개`, `${p.title} 외 ${list.length - 1}개`, `er_new_${list.length}_${p.id}`, {
-              open: 'news:schedule',
-            });
+            const nextState: AppStateData = { ...withPrograms, seenProgramIds: seen };
+            stateRef.current = nextState;
+            setState(nextState);
           }
-        });
-        const nextState: AppStateData = { ...withPrograms, seenProgramIds: seen };
-        stateRef.current = nextState;
-        setState(nextState);
-        // 비교과 마감 알림은 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 다시 예약함
+        } catch (e: any) {
+          debugLog('eroom', '이룸 비교과 조회 실패 → 이전 값 유지', { error: String(e?.message || e) });
+        }
+
+        if (!isSameAuth()) return;
+        try {
+          const mileage = await m.fetchMileage(Date.now(), owner);
+          const cur = stateRef.current;
+          if (mileage && cur.academicData && isSameAuth()) {
+            const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, nonsubjectMileage: mileage } };
+            stateRef.current = nextState;
+            setState(nextState);
+          }
+        } catch (e: any) {
+          debugLog('eroom', '이룸 마일리지 조회 실패 → 이전 값 유지', { error: String(e?.message || e) });
+        }
       })
-      .catch(e => debugLog('eroom', '이룸 비교과 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
       .finally(() => {
         nonsubjectBusyRef.current = false;
+      });
+  };
+
+  /** 도서관 대출/반납 현황 (기존 SSO 쿠키 재사용, 비밀번호 재로그인 없음). 계정 소유자 일치 확인 후 조회 */
+  const libraryLoansBusyRef = useRef(false);
+  const refreshLibraryLoans = (): Promise<void> => {
+    const isSameAuth = captureAuth();
+    const owner = normalizeUserId(configRef.current?.userId || '');
+    if (!isSameAuth() || !owner || libraryLoansBusyRef.current) return Promise.resolve();
+    libraryLoansBusyRef.current = true;
+    return loadLibrary()
+      .then(m => (isSameAuth() ? m.fetchLibraryLoans(Date.now(), owner) : null))
+      .then(libraryLoans => {
+        const cur = stateRef.current;
+        if (!libraryLoans || !cur.academicData || !isSameAuth()) return;
+        const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, libraryLoans } };
+        stateRef.current = nextState;
+        setState(nextState);
+      })
+      .catch(e => debugLog('library', '도서관 대출 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
+      .finally(() => {
+        libraryLoansBusyRef.current = false;
       });
   };
 
@@ -1090,8 +1142,12 @@ export const App: React.FC = () => {
         recordChanges: fetched.recordChanges ?? prev?.recordChanges,
         majorRequests: fetched.majorRequests ?? prev?.majorRequests,
         applicationPeriods: fetched.applicationPeriods ?? prev?.applicationPeriods,
+        // 1483은 공시 종료·학기 전환 시 빈 목록이 올 수 있어, 과목이 1개 이상일 때만 갱신하고 비면 이전 값 유지
+        currentTermGrades: fetched.currentTermGrades?.subjects.length ? fetched.currentTermGrades : prev?.currentTermGrades,
         classAttendance: prev?.classAttendance,
         nonsubject: prev?.nonsubject,
+        nonsubjectMileage: prev?.nonsubjectMileage,
+        libraryLoans: prev?.libraryLoans,
       };
       const nextState: AppStateData = {
         ...stateRef.current,
@@ -1102,11 +1158,8 @@ export const App: React.FC = () => {
       setState(nextState);
       // 신청 기간이 바뀌었으면 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 마감 알림을 다시 예약함
       academicSyncFailedRef.current = false;
-      // 전자출결(강의실 출석): 종합정보 로그인이 남긴 SSO 세션으로 이어서 받음. 시간표 표시를 늦추지 않게 기다리지 않고,
-      // 실패하면 이전 값 유지 (비밀번호로 다시 로그인하지 않음)
-      // 이룸 교내비교과(9c): 같은 SSO 세션으로, 전자출결이 끝난 뒤에. 실패하면 이전 값 유지
-      //   (12-12 에뮬레이터 실계정: 둘이 동시에 SSO checkSession을 부르면 전자출결이 세션을 못 엶. 따로 하면 둘 다 됨)
-      refreshClassAttendance().finally(refreshNonsubject);
+      // 전자출결 → 이룸(비교과·마일리지) → 도서관(대출/반납) 순으로 SSO 세션을 순차 재사용 (동시 checkSession 충돌 방지)
+      refreshClassAttendance().finally(() => refreshNonsubject().finally(refreshLibraryLoans));
       debugLog('academic', '학사 동기화 완료', {
         semesters: academicData.gradeSummary?.semesters.length ?? 0,
         timetableSlots: academicData.timetable.length,
@@ -1192,14 +1245,14 @@ export const App: React.FC = () => {
 
   // 출처를 켜거나 끄면: 새로 켠 출처만 바로 받고, 끈 출처의 글은 지움 (다른 출처는 받는 간격 그대로).
   // 공지 동기화가 끝날 때(noticesFetchedAt)도 다시 봄: 동기화가 이전 설정으로 돌아 켠 출처가 빠졌거나 끈 출처가 남았을 수 있음
-  const followKey = (config?.schoolBoardAlerts || []).join(',');
+  const followKey = `${(config?.schoolBoardAlerts || []).join(',')}|${(config?.schoolBoardSubscribed || []).join(',')}`;
   const hasConfig = !!config;
   const noticesFetchedAt = state.homepage?.noticesFetchedAt;
   useEffect(() => {
     const hp = stateRef.current.homepage;
     const cfg = configRef.current;
     if (!cfg || !hp?.noticesFetchedAt) return; // 아직 한 번도 안 받았으면 동기화 때 한꺼번에
-    const sources = followedSources(cfg.schoolBoardAlerts);
+    const sources = followedSources(cfg.schoolBoardAlerts, cfg.schoolBoardSubscribed);
     const ids = new Set(sources.map(s => s.id));
     const stored = Object.keys(hp.notices || {});
     if (sources.every(s => stored.includes(s.id)) && stored.every(id => ids.has(id))) return;
@@ -1231,12 +1284,13 @@ export const App: React.FC = () => {
 
   // 앱이 꺼져 있을 때도 알리도록 워커에 알림 켠 출처(D3: 도서관(서울) 제외)와 본 글 번호를 넘김
   // 로그인 계정 키를 의존성에 넣어 로그아웃→재로그인·계정전환 뒤에도 출처 목록을 다시 넘긴다
+  const alertKey = (config?.schoolBoardAlerts || []).join(',');
   const lastSeenKey = JSON.stringify(state.homepage?.lastSeenArtclNo || {});
   const schoolAlertAccountKey = config?.userId && config?.userPw ? normalizeUserId(config.userId) : '';
   useEffect(() => {
     if (!hasConfig || !schoolAlertAccountKey) return;
     syncSchoolAlerts(backgroundCheckSources(configRef.current?.schoolBoardAlerts), stateRef.current.homepage?.lastSeenArtclNo);
-  }, [followKey, hasConfig, lastSeenKey, schoolAlertAccountKey]);
+  }, [alertKey, hasConfig, lastSeenKey, schoolAlertAccountKey]);
 
   const changeAccount = async (userId: string, userPw: string): Promise<boolean> => {
     if (!configRef.current) return false;
@@ -1244,6 +1298,9 @@ export const App: React.FC = () => {
     // 새 계정 쿠키로 받은 응답을 이전 계정 DB/상태에 쓰지 않도록 login 전에 세대 번호를 먼저 올린다.
     authEpochRef.current += 1;
     const loginEpoch = authEpochRef.current;
+    // 이전 계정의 이룸·도서관 세션 소유자 기록을 지워 계정 전환 시 이전 쿠키 재사용 차단 (H1)
+    import('./services/eroomAuth').then(m => m.EroomAuthService.resetSession()).catch(() => undefined);
+    import('./services/libraryAuth').then(m => m.LibraryAuthService.resetSession()).catch(() => undefined);
     try {
       await LmsAuthService.login(userId, userPw, true);
       // 로그인 대기 중 로그아웃·비밀번호 거부 등으로 세대가 바뀌었으면 결과를 버린다
@@ -1347,6 +1404,8 @@ export const App: React.FC = () => {
       await removeLegacyAppState().catch(e => debugLog('db', '옛 화면 상태 삭제 실패', { error: e?.name || 'error' }));
 
       await LmsAuthService.logout();
+      import('./services/eroomAuth').then(m => m.EroomAuthService.resetSession()).catch(() => undefined);
+      import('./services/libraryAuth').then(m => m.LibraryAuthService.resetSession()).catch(() => undefined);
       // 종합정보 모듈을 이번 실행에서 불러온 적이 없으면 세션도 없으므로 정리할 것이 없음
       await loadHsctis().then(m => m.HsctisAuthService.logout()).catch(() => undefined);
       await Promise.all([deleteDbPromise, guestSyncPromise]);
@@ -1638,7 +1697,7 @@ export const App: React.FC = () => {
         pendingOpenItemRef.current = null;
       } else {
         // 모르거나 끈 출처면 전체로 (빈 게시판이 열리지 않게). 끈 출처의 글은 다시 받지 않으므로 기다리지 않음
-        const followed = followedSources(configRef.current?.schoolBoardAlerts).some(s => s.id === m[1]);
+        const followed = followedSources(configRef.current?.schoolBoardAlerts, configRef.current?.schoolBoardSubscribed).some(s => s.id === m[1]);
         setSchoolBoard(followed ? m[1] : 'all');
         if (!followed) pendingOpenItemRef.current = null;
         const n = (st.homepage?.notices?.[m[1]] || []).find(x => x.artclNo === m[2]);
@@ -2157,6 +2216,7 @@ export const App: React.FC = () => {
             board={schoolBoard}
             onBoardChange={setSchoolBoard}
             alertBoards={config.schoolBoardAlerts || []}
+            subscribedBoards={config.schoolBoardSubscribed}
             onToggleAlert={(id, on) => {
               const cur = config.schoolBoardAlerts || [];
               updateConfig({ schoolBoardAlerts: on ? [...cur.filter(x => x !== id), id] : cur.filter(x => x !== id) });

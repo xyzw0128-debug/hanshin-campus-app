@@ -99,7 +99,7 @@ export function useLmsSync(
   const refreshHomepage = useCallback(
     async (cfg: UserConfig, isCurrent?: () => boolean, ledger?: LedgerTarget) => {
       const prevHp = stateRef.current.homepage;
-      const { data, newNotices, changed } = await syncHomepage(prevHp, new Date(), false, followedSources(cfg.schoolBoardAlerts));
+      const { data, newNotices, changed } = await syncHomepage(prevHp, new Date(), false, followedSources(cfg.schoolBoardAlerts, cfg.schoolBoardSubscribed));
       if (isCurrent && !isCurrent()) return;
       if (!changed) return;
       const next: AppStateData = { ...stateRef.current, homepage: data };
@@ -605,6 +605,7 @@ export function useLmsSync(
               if (detail.date) updated.dateStr = detail.date;
               if (detail.body) updated.fullBody = detail.body;
               if (detail.attachments.length > 0) updated.attachments = detail.attachments;
+              if (detail.attachmentLinks.length > 0) updated.attachmentLinks = detail.attachmentLinks;
 
               updated.isUrgent = Boolean(n.isUrgent) || isEmergencyNotice(updated.title || n.title, updated.fullBody || n.fullBody);
               const localSummary = noticeSummaryLines(updated.title || n.title, updated.fullBody || n.fullBody);

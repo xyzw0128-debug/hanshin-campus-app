@@ -148,11 +148,15 @@ function lmsDevProxyPlugin(): Plugin {
               reqHeaders['Cookie'] = finalCookie;
             }
 
+            const isManualRedirect =
+              ['ucheck.hs.ac.kr', 'result.hs.ac.kr'].includes(targetUrl.hostname) ||
+              (targetUrl.hostname === 'hslib.hs.ac.kr' &&
+                (targetUrl.pathname.startsWith('/sso_portal_goto') || targetUrl.pathname.startsWith('/lend_lend')));
             const fetchOpts: RequestInit = {
               method: method || 'GET',
               headers: reqHeaders,
-              // 전자출결은 세션을 연 뒤 http로 보내므로 따라가지 않음 (앱의 disableRedirects와 같게)
-              ...(['ucheck.hs.ac.kr', 'result.hs.ac.kr'].includes(targetUrl.hostname) ? { redirect: 'manual' as const } : {}),
+              // 전자출결·이룸·도서관(로그인/대출)은 리다이렉트를 따라가지 않음 (앱의 disableRedirects와 같게)
+              ...(isManualRedirect ? { redirect: 'manual' as const } : {}),
             };
 
             if (data && method !== 'GET') {

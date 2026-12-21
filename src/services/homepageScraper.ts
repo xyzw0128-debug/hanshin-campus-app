@@ -1,9 +1,10 @@
 import { HttpClient } from './httpClient';
 import { USER_AGENT } from './lmsAuth';
 import { debugLog } from './debugLog';
-import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
+import type { AcademicEvent, HomepageData, HomepageNotice, SchoolNoticeAttachment, SchoolNoticeDetail } from '../types';
 import { BASE_SOURCES, SchoolSource, sourceById } from '../data/schoolSources';
 import { fetchSource } from './schoolSources';
+import { noticeSummaryLines } from '../utils/noticeSummary';
 
 /**
  * 학교 홈페이지(www.hs.ac.kr) 학사일정·게시판 공지. 로그인이 필요 없고 SSO 세션과 무관하다.
@@ -374,4 +375,206 @@ export function upcomingScheduleDeadlines(data: HomepageData | undefined, nowMs:
     }
   }
   return out.sort((a, b) => scheduleDeadlineMs(a) - scheduleDeadlineMs(b));
+}
+
+const MAX_DETAIL_HTML_CHARS = 2_000_000;
+
+/** HTML 엔티티·제어문자 제거 후 http/https 절대 URL만 허용 (javascript:/data:/file:/intent: 및 탭 우회 차단) */
+export function toAbsoluteUrl(raw: string, base: string): string {
+  const unescaped = (raw || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (m, d) => fromCode(d, m))
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .trim();
+  if (!unescaped || unescaped === '#') return '';
+  try {
+    const u = new URL(unescaped, base);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 중첩 태그를 세어 지정 class 토큰 중 하나를 정확히 가진 첫 블록의 내부 HTML을 반환 */
+function extractBalancedClassBlock(html: string, classTokens: string[], tags: string[] = ['div', 'article', 'section']): string {
+  const tokenSet = new Set(classTokens);
+  const tagSet = new Set(tags);
+  const openRe = /<([a-zA-Z][\w-]*)\b([^<>]*)>/g;
+  let m: RegExpExecArray | null;
+  while ((m = openRe.exec(html)) !== null) {
+    const tag = m[1].toLowerCase();
+    if (!tagSet.has(tag)) continue;
+    const cls = m[2].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i)?.[2] || '';
+    if (!cls.split(/\s+/).some(t => tokenSet.has(t))) continue;
+    const start = openRe.lastIndex;
+    const nested = new RegExp(`<(/?)${tag}\\b[^<>]*>`, 'gi');
+    nested.lastIndex = start;
+    let depth = 1;
+    let t: RegExpExecArray | null;
+    while ((t = nested.exec(html)) !== null) {
+      if (t[1]) {
+        if (--depth === 0) return html.slice(start, t.index);
+      } else if (!t[0].endsWith('/>')) {
+        depth++;
+      }
+    }
+    return html.slice(start, start + 50_000);
+  }
+  return '';
+}
+
+/** HTML 조각 → 줄바꿈을 보존한 평문 (공지 본문 미리보기·3줄 요약용) */
+function htmlToMultilineText(html: string): string {
+  return (html || '')
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|dd|dt|blockquote)>/gi, '\n')
+    .replace(/<[^<>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (m, d) => fromCode(d, m))
+    .replace(/&amp;/g, '&')
+    .split('\n')
+    .map(line => line.replace(/[ \t]+/g, ' ').trim())
+    .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+    .join('\n')
+    .trim();
+}
+
+/**
+ * K2Web 공지 상세 HTML (`/bbs/{site}/{bbs}/{artclNo}/artclView.do`) 파싱.
+ * 제목·작성자·작성일·본문 평문·인라인 이미지·첨부파일 다운로드 링크·기기 내 3줄 요약을 추출한다.
+ */
+export function parseK2NoticeDetail(
+  html: string,
+  meta: { boardId: string; artclNo: string; title?: string; author?: string; dateStr?: string; url?: string }
+): SchoolNoticeDetail {
+  const src = (html || '').slice(0, MAX_DETAIL_HTML_CHARS);
+  const titleRaw = src.match(/<h2\b[^<>]*class="[^"]*\bartclViewTitle\b[^"]*"[^<>]*>([\s\S]*?)<\/h2>/i)?.[1];
+  const title = (titleRaw ? decode(titleRaw) : '') || meta.title || '';
+
+  const headBlock = extractBalancedClassBlock(src, ['artclViewHead'], ['div']);
+  const headField = (label: string) => {
+    const m = headBlock.match(new RegExp(`<dt[^<>]*>\\s*${label}\\s*</dt>\\s*<dd[^<>]*>([\\s\\S]*?)</dd>`, 'i'));
+    return m ? decode(m[1]) : '';
+  };
+  const author = headField('작성자') || meta.author || '';
+  const dateStr = headField('작성일') || meta.dateStr || '';
+
+  const bodyHtml = extractBalancedClassBlock(src, ['artclView'], ['div']);
+  const bodyText = htmlToMultilineText(bodyHtml);
+
+  const images: string[] = [];
+  for (const im of bodyHtml.matchAll(/<img\b[^<>]*\bsrc=["']([^"']+)["']/gi)) {
+    const u = toAbsoluteUrl(im[1], HOMEPAGE_BASE);
+    if (u && !images.includes(u)) images.push(u);
+  }
+
+  const attachments: SchoolNoticeAttachment[] = [];
+  const fileSection =
+    src.match(/<dt\b[^<>]*class="[^"]*\bartclLabel\b[^"]*"[^<>]*>\s*첨부파일\s*<\/dt>\s*<dd[^<>]*>([\s\S]*?)<\/dd>/i)?.[1] || '';
+  const fileScan = fileSection || src;
+  for (const am of fileScan.matchAll(/<a\b[^<>]*\bhref=["']([^"']*\/download\.do[^"']*)["'][^<>]*>([\s\S]*?)<\/a>/gi)) {
+    const url = toAbsoluteUrl(am[1], HOMEPAGE_BASE);
+    const name = decode(am[2]);
+    if (url && name && !attachments.some(a => a.url === url)) {
+      attachments.push({ name, url });
+    }
+  }
+
+  const summaryLines = noticeSummaryLines(title, bodyText) || [];
+  const url = meta.url || noticeViewUrl({ boardId: meta.boardId, artclNo: meta.artclNo });
+  return { boardId: meta.boardId, artclNo: meta.artclNo, title, author, dateStr, bodyText, summaryLines, attachments, images, url };
+}
+
+/**
+ * 학교 공지 본문·첨부 온디맨드 조회 (열 때만 호출).
+ * - 바깥 기사(`extUrl`)는 원문 링크만 반환.
+ * - K2Web 출처는 경량 본문 조각(`/bbs/{site}/{bbs}/{no}/artclView.do`, ~20KB)을 직접 받는다.
+ * - 비-K2Web 외부 사이트는 원문 페이지에서 안전하게 본문 추출을 시도하되, 실패해도 원문 링크를 유지한다.
+ */
+export async function fetchSchoolNoticeDetail(
+  notice: Pick<HomepageNotice, 'boardId' | 'artclNo' | 'title' | 'author' | 'dateStr' | 'url' | 'extUrl'>
+): Promise<SchoolNoticeDetail> {
+  const viewUrl = noticeViewUrl(notice);
+  if (notice.extUrl) {
+    return {
+      boardId: notice.boardId,
+      artclNo: notice.artclNo,
+      title: notice.title,
+      author: notice.author,
+      dateStr: notice.dateStr,
+      bodyText: '',
+      summaryLines: [],
+      attachments: [],
+      images: [],
+      url: toAbsoluteUrl(notice.extUrl, HOMEPAGE_BASE) || viewUrl,
+    };
+  }
+  const src = sourceById(notice.boardId);
+  if (!src || src.kind === 'k2') {
+    const [site, bbs] = src?.site ? [src.site, src.bbs!] : notice.boardId.includes('/') ? notice.boardId.split('/') : ['kor', notice.boardId];
+    const resp = await HttpClient.get({
+      url: `${HOMEPAGE_BASE}/bbs/${site}/${bbs}/${notice.artclNo}/artclView.do`,
+      headers,
+    });
+    if (resp.status && resp.status >= 400) throw new Error(`공지 상세 HTTP ${resp.status}`);
+    const html = typeof resp.data === 'string' ? resp.data : String(resp.data ?? '');
+    if (html.length > MAX_DETAIL_HTML_CHARS) throw new Error('공지 본문이 너무 커서 읽지 않았어요.');
+    return parseK2NoticeDetail(html, { ...notice, url: viewUrl });
+  }
+
+  // 비-K2Web 외부 기관 공지: 원문 URL에서 본문·첨부 best-effort 추출 (실패 시 원문 링크 폴백)
+  try {
+    const targetUrl = toAbsoluteUrl(notice.url || viewUrl, HOMEPAGE_BASE);
+    if (!targetUrl) throw new Error('잘못된 공지 주소');
+    const resp = await HttpClient.get({ url: targetUrl, headers });
+    if (resp.status && resp.status >= 400) throw new Error(`HTTP ${resp.status}`);
+    const html = typeof resp.data === 'string' ? resp.data : '';
+    if (html.length > MAX_DETAIL_HTML_CHARS) throw new Error('응답 크기 상한 초과');
+    const mainHtml = extractBalancedClassBlock(html, [
+      'board_view',
+      'view_cont',
+      'bo_v_con',
+      'article-view-content-div',
+      'view_content',
+      'content_view',
+    ]);
+    const bodyText = htmlToMultilineText(mainHtml).slice(0, 8000);
+    const attachments: SchoolNoticeAttachment[] = [];
+    for (const am of html.matchAll(/<a\b[^<>]*\bhref=["']([^"']*(?:download|file_down|fileDown)[^"']*)["'][^<>]*>([\s\S]*?)<\/a>/gi)) {
+      const u = toAbsoluteUrl(am[1], targetUrl);
+      const name = decode(am[2]);
+      if (u && name && !attachments.some(a => a.url === u)) attachments.push({ name, url: u });
+    }
+    const summaryLines = noticeSummaryLines(notice.title, bodyText) || [];
+    return {
+      boardId: notice.boardId,
+      artclNo: notice.artclNo,
+      title: notice.title,
+      author: notice.author,
+      dateStr: notice.dateStr,
+      bodyText,
+      summaryLines,
+      attachments,
+      images: [],
+      url: targetUrl,
+    };
+  } catch {
+    return {
+      boardId: notice.boardId,
+      artclNo: notice.artclNo,
+      title: notice.title,
+      author: notice.author,
+      dateStr: notice.dateStr,
+      bodyText: '',
+      summaryLines: [],
+      attachments: [],
+      images: [],
+      url: notice.url || viewUrl,
+    };
+  }
 }

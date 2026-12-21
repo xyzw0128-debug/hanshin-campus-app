@@ -1,6 +1,6 @@
 import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
-import { Course, AssignmentItem, LectureItem, NoticeItem, TodoListResult, MaterialItem } from '../types';
+import { Course, AssignmentItem, LectureItem, NoticeItem, TodoListResult, MaterialItem, LmsAttachment } from '../types';
 import { LMS_BASE, USER_AGENT, LmsAuthService } from './lmsAuth';
 import { debugLog } from './debugLog';
 import { isKickedResponse } from './sessionGuard';
@@ -759,16 +759,49 @@ export class LmsScraperService {
     return notices;
   }
 
-  public static parseBoardItemDetailHtml(html: string): {
+  private static resolveLmsHref(href: string | null | undefined, baseUrl: string = `${LMS_BASE}/lms/class/boardItem/doViewBoardItem.dunet`): string {
+    const raw = decodeHtmlEntities(href || '')
+      .replace(/[\x00-\x1f\x7f]/g, '')
+      .trim();
+    if (!raw || raw === '#') return '';
+    try {
+      const u = new URL(raw, baseUrl);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      // LMS 호스트(또는 hs.ac.kr 하위) 외의 프로토콜 상대 //evil.com 차단
+      if (u.hostname !== 'lms.hs.ac.kr' && !u.hostname.endsWith('.hs.ac.kr')) return '';
+      return u.href;
+    } catch {
+      return '';
+    }
+  }
+
+  public static parseBoardItemDetailHtml(
+    html: string,
+    baseUrl: string = `${LMS_BASE}/lms/class/boardItem/doViewBoardItem.dunet`
+  ): {
     title: string;
     author: string;
     date: string;
     body: string;
     attachments: string[];
+    attachmentLinks: LmsAttachment[];
   } {
     if (!html) {
-      return { title: '', author: '', date: '', body: '', attachments: [] };
+      return { title: '', author: '', date: '', body: '', attachments: [], attachmentLinks: [] };
     }
+
+    const pushAttachment = (attachments: string[], attachmentLinks: LmsAttachment[], name: string, href?: string | null) => {
+      if (!name) return;
+      const url = this.resolveLmsHref(href, baseUrl);
+      if (!attachments.includes(name)) attachments.push(name);
+      // 동명 파일이 서로 다른 URL을 가지면 둘 다 보존하고, 같은 이름·URL만 중복 제거
+      const dup = attachmentLinks.some(l => l.name === name && (l.url === url || (!url && !!l.url)));
+      if (!dup) {
+        const emptySlot = url ? attachmentLinks.find(l => l.name === name && !l.url) : undefined;
+        if (emptySlot) emptySlot.url = url;
+        else attachmentLinks.push({ name, url });
+      }
+    };
 
     if (typeof DOMParser !== 'undefined') {
       try {
@@ -790,22 +823,23 @@ export class LmsScraperService {
           const body = (trs[2]?.textContent || '').trim();
 
           const attachments: string[] = [];
+          const attachmentLinks: LmsAttachment[] = [];
           if (trs.length > 3) {
             trs[3].querySelectorAll('a').forEach(a => {
               const fn = cleanText(a.textContent || '');
-              if (fn && !attachments.includes(fn)) attachments.push(fn);
+              pushAttachment(attachments, attachmentLinks, fn, a.getAttribute('href'));
             });
             if (attachments.length === 0) {
               const txt = cleanText(trs[3].textContent || '');
               if (txt.includes('첨부파일')) {
                 const parsed = txt.replace('첨부파일 :', '').replace('첨부파일', '').trim();
-                if (parsed) attachments.push(parsed);
+                pushAttachment(attachments, attachmentLinks, parsed);
               }
             }
           }
 
           if (title || body) {
-            return { title, author, date, body, attachments };
+            return { title, author, date, body, attachments, attachmentLinks };
           }
         }
 
@@ -821,13 +855,14 @@ export class LmsScraperService {
         const body = (bodyEl?.textContent || '').trim();
 
         const attachments: string[] = [];
+        const attachmentLinks: LmsAttachment[] = [];
         doc.querySelectorAll('.file_list a, a.file_down, a[href*="download"]').forEach(a => {
           const fn = cleanText(a.textContent || '');
-          if (fn && !attachments.includes(fn)) attachments.push(fn);
+          pushAttachment(attachments, attachmentLinks, fn, a.getAttribute('href'));
         });
 
         if (title || body) {
-          return { title, author, date, body, attachments };
+          return { title, author, date, body, attachments, attachmentLinks };
         }
       } catch (e) {
         console.warn('DOMParser failed in parseBoardItemDetailHtml', e);
@@ -841,6 +876,7 @@ export class LmsScraperService {
     let date = '';
     let body = '';
     const attachments: string[] = [];
+    const attachmentLinks: LmsAttachment[] = [];
 
     if (trMatches.length >= 3) {
       title = cleanText(trMatches[0][1].replace(/<[^>]+>/g, ''));
@@ -853,10 +889,11 @@ export class LmsScraperService {
 
       if (trMatches.length > 3) {
         const fileRowHtml = trMatches[3][1];
-        const aMatches = [...fileRowHtml.matchAll(/<a[^>]*>([\s\S]*?)<\/a>/gi)];
+        const aMatches = [...fileRowHtml.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)];
         for (const am of aMatches) {
-          const fn = cleanText(am[1].replace(/<[^>]+>/g, ''));
-          if (fn && !attachments.includes(fn)) attachments.push(fn);
+          const href = am[1].match(/\bhref=["']([^"']+)["']/i)?.[1];
+          const fn = cleanText(am[2].replace(/<[^>]+>/g, ''));
+          pushAttachment(attachments, attachmentLinks, fn, href);
         }
       }
     }
@@ -884,22 +921,23 @@ export class LmsScraperService {
     }
 
     if (attachments.length === 0) {
-      const aMatches = [...html.matchAll(/<a[^>]*>([\s\S]*?)<\/a>/gi)];
+      const aMatches = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)];
       for (const am of aMatches) {
-        const aHtml = am[0];
-        const text = cleanText(am[1].replace(/<[^>]+>/g, ''));
-        if (aHtml.includes('download') || /\.(pdf|hwp|docx?|xlsx?|pptx?|zip|png|jpe?g)/i.test(text)) {
-          if (text && !attachments.includes(text)) attachments.push(text);
+        const attrs = am[1];
+        const text = cleanText(am[2].replace(/<[^>]+>/g, ''));
+        if (attrs.includes('download') || /\.(pdf|hwp|docx?|xlsx?|pptx?|zip|png|jpe?g)/i.test(text)) {
+          const href = attrs.match(/\bhref=["']([^"']+)["']/i)?.[1];
+          pushAttachment(attachments, attachmentLinks, text, href);
         }
       }
       const fileTxtMatch = html.match(/첨부파일\s*:\s*([^<\n\r]+)/);
       if (fileTxtMatch && attachments.length === 0) {
         const fn = cleanText(fileTxtMatch[1]);
-        if (fn) attachments.push(fn);
+        pushAttachment(attachments, attachmentLinks, fn);
       }
     }
 
-    return { title, author, date, body, attachments };
+    return { title, author, date, body, attachments, attachmentLinks };
   }
 
   public static async getBoardItemDetail(
@@ -907,7 +945,7 @@ export class LmsScraperService {
     classNo: string,
     boardNo: string,
     boardItemNo: string
-  ): Promise<{ title: string; author: string; date: string; body: string; attachments: string[] }> {
+  ): Promise<{ title: string; author: string; date: string; body: string; attachments: string[]; attachmentLinks: LmsAttachment[] }> {
     if (courseId === 'PORTAL_LMS' || boardNo === '14' || boardNo === '140') {
       const mnid = boardNo === '140' ? PORTAL_CTL_MNID : PORTAL_NOTICE_MNID;
       const resp: HttpResponse = await HttpClient.post({
@@ -926,7 +964,7 @@ export class LmsScraperService {
       });
 
       const html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
-      return this.parseBoardItemDetailHtml(html);
+      return this.parseBoardItemDetailHtml(html, `${LMS_BASE}/lms/front/boardItem/doViewBoardItem.dunet`);
     }
 
     // 일반 강의실 공지/학습자료

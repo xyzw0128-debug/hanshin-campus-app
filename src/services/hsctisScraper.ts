@@ -14,6 +14,8 @@ import {
   LeaveRequest,
   RecordChange,
   MajorRequest,
+  CurrentTermGrades,
+  CurrentTermGradeSubject,
 } from '../types';
 import {
   NexacroClient,
@@ -81,6 +83,7 @@ const DAY_NAMES = ['', '월', '화', '수', '목', '금', '토'];
 
 // 종합정보 메뉴 코드 (cs/init/user 메뉴 목록 HAR 기준)
 const MENU_GRADES = '1487'; // 전체성적조회 (um72_0272005_m)
+const MENU_CURRENT_GRADES = '1483'; // 당해학기성적조회 (um72_0272001_m)
 const MENU_TIMETABLE = '2430'; // 수강신청및시간표조회 (ul72_0272017_m)
 const MENU_GRADUATION = '1486'; // 교양및전공필수이수현황 (um72_0272004_m)
 const MENU_CHAPEL = '1474'; // 채플좌석조회 (ul72_0272013_m)
@@ -569,7 +572,80 @@ export class HsctisScraperService {
   }
 
   /**
-   * 종합정보 전체 학사 데이터 조회 및 통합 (3개 서비스 병렬, /cs/init 없이)
+   * 당해학기 성적 조회 (종합정보 1483, um72_0272001).
+   * 성적 공시·정정 기간에 과목별 세부 점수·등급·피드백을 보여준다.
+   * 응답에 섞인 CELL_NO·EMAIL·PESN_GEND_NM 등 민감/불필요 열은 저장하지 않는다.
+   */
+  public static parseCurrentTermGrades(result: NexacroResult, year: string, semester: string): CurrentTermGrades {
+    const datasets = Object.values(result.datasets || {});
+    const subjRows = datasets.find(rows => rows.length > 0 && ('COURSE_NM' in rows[0] || 'COURSE_CD' in rows[0])) || [];
+    const totRows = datasets.find(rows => rows.length > 0 && ('RAT' in rows[0] || 'RQST_PNT_SMMA' in rows[0])) || [];
+
+    const subjects: CurrentTermGradeSubject[] = [];
+    for (const r of subjRows) {
+      const courseNm = cleanCell(r.COURSE_NM);
+      const courseCd = cleanCell(r.COURSE_CD);
+      if (!courseNm && !courseCd) continue;
+      const etcScores = [cleanCell(r.ETC_SCOR_1), cleanCell(r.ETC_SCOR_2), cleanCell(r.ETC_SCOR_3)].filter(Boolean);
+      subjects.push({
+        courseCd,
+        courseNm,
+        classNo: cleanCell(r.CLAS),
+        compDiv: mapCompDiv(r.COPL_GBCD || ''),
+        credits: parseCredits(r.PNT),
+        attendScore: cleanCell(r.ATEN_SCOR),
+        taskScore: cleanCell(r.TASK_SCOR),
+        midtermScore: cleanCell(r.MIDT_SCOR),
+        finalScore: cleanCell(r.FINA_SCOR),
+        etcScores,
+        totalScore: cleanCell(r.SCOR),
+        grade: cleanCell(r.SCRE_GRAD_GBCD),
+        correctionStatus: cleanCell(r.CRCT_PROC_GBCD),
+        feedback: [cleanCell(r.FDBCK_CONT), cleanCell(r.FDBCK_CONT_SUB)].filter(Boolean).join('\n'),
+      });
+    }
+
+    const tot = totRows[0];
+    const gpaRaw = tot ? parseFloat(cleanCell(tot.RAT)) : NaN;
+    const creditsRaw = tot ? parseFloat(cleanCell(tot.RQST_PNT_SMMA)) : NaN;
+
+    return {
+      year: (subjRows[0] && cleanCell(subjRows[0].SHYR)) || year,
+      semester: (subjRows[0] && cleanCell(subjRows[0].SMST_GBCD)) || semester,
+      gpa: Number.isFinite(gpaRaw) ? gpaRaw : null,
+      appliedCredits: Number.isFinite(creditsRaw) ? creditsRaw : null,
+      subjects,
+    };
+  }
+
+  public static async getCurrentTermGrades(
+    userId?: string,
+    year?: string,
+    semester?: string
+  ): Promise<CurrentTermGrades> {
+    const activeUser = this.resolveStudentNo(userId);
+    if (!activeUser) throw new Error('학번 정보가 없습니다. 다시 로그인해주세요.');
+    const t = resolveCurrentTerm(year, semester);
+    const transInfo = [
+      { id: 'select', recvDataset: 'ds_main', sqlId: 'kr.co.codefarm.svcm.um.um72_0272001.select', fileOptions: null },
+      { id: 'selectTot', recvDataset: 'ds_tot', sqlId: 'kr.co.codefarm.svcm.um.um72_0272001.selectTot', fileOptions: null },
+    ];
+    const result = await this.callMenuService(
+      'um72_0272001',
+      MENU_CURRENT_GRADES,
+      transInfo,
+      {
+        crypto_SHYR: safeBtoa(t.year),
+        crypto_SMST_GBCD: safeBtoa(t.semester),
+        crypto_STD_NO: safeBtoa(activeUser),
+      },
+      true
+    );
+    return this.parseCurrentTermGrades(result, t.year, t.semester);
+  }
+
+  /**
+   * 종합정보 전체 학사 데이터 조회 및 통합 (/cs/init 없이 병렬 호출)
    */
   public static async getAllAcademicData(userId?: string): Promise<AcademicData> {
     const activeUser = userId || HsctisAuthService.getLoggedInUser();
@@ -594,18 +670,22 @@ export class HsctisScraperService {
       this.getReturnRequests(),
       this.getRecordChanges(),
       this.getApplicationPeriods(),
+      this.getCurrentTermGrades(activeUser),
     ]);
 
-    // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
-    for (const r of extras) {
+    // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다.
+    // 단, 1483 당해학기 성적(인덱스 6)은 기간/권한에 따라 단독 -7을 줄 수 있어 핵심·다른 부가가 살아 있으면 재로그인을 유발하지 않는다.
+    for (let i = 0; i < extras.length; i++) {
+      if (i === 6) continue;
+      const r = extras[i];
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
-    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods'];
+    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods', 'currentTermGrades'];
     extras.forEach((r, i) => {
       if (r.status === 'rejected') debugLog('academic', `학사 부가 정보 조회 실패: ${extraNames[i]}`, { error: String(r.reason?.message || r.reason) });
     });
     const ok = <T,>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
-    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR] = extras;
+    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR, currentGradesR] = extras;
     const leave = ok(leaveR as PromiseSettledResult<LeaveRequest[]>);
     const ret = ok(returnR as PromiseSettledResult<LeaveRequest[]>);
     const record = ok(recordR as PromiseSettledResult<{ changes: RecordChange[]; majors: MajorRequest[] }>);
@@ -653,6 +733,7 @@ export class HsctisScraperService {
       recordChanges: record?.changes,
       majorRequests: record?.majors,
       applicationPeriods: periods ? filterStudentPeriods(periods) : undefined,
+      currentTermGrades: ok(currentGradesR as PromiseSettledResult<CurrentTermGrades>),
     };
   }
 

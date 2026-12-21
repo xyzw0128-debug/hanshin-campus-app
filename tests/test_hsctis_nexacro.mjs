@@ -2653,8 +2653,8 @@ console.log('\nTest 43: HSCTIS service calls skip /cs/init (fallback on error)..
     await HsctisScraperService.getAllAcademicData('202400001');
     assert.deepStrictEqual(log.filter(l => l.startsWith('init')), [], '정상 응답이면 /cs/init을 보내지 않음');
     assert.deepStrictEqual(log.filter(l => l.startsWith('post')).sort(),
-      // 성적·시간표·졸업·채플 + 학사 하위 화면용(신청 기간 /cs/main, 장학, 등록금 조회 기간, 학적, 휴학, 복학)
-      ['post:/cs/main', 'post:ue61_0261006', 'post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272004', 'post:um72_0272005',
+      // 성적·시간표·졸업·채플 + 학사 하위 화면용(신청 기간 /cs/main, 장학, 등록금 조회 기간, 당해학기 성적, 학적, 휴학, 복학)
+      ['post:/cs/main', 'post:ue61_0261006', 'post:ul72_0272013', 'post:ul72_0272017', 'post:um72_0272001', 'post:um72_0272004', 'post:um72_0272005',
         'post:ur61_0261002', 'post:us99_0299001', 'post:us99_0299006', 'post:us99_0299008']);
 
     // 실패 코드: 해당 메뉴만 초기화하고 1회만 재시도
@@ -2708,11 +2708,11 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
   try {
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); return true; };
 
-    // 세션이 살아 있으면 강제 로그인 없이 조회 10건 (성적·시간표·졸업진단·채플 + 학사 하위 화면용 6건)
+    // 세션이 살아 있으면 강제 로그인 없이 조회 11건 (성적·시간표·졸업진단·채플 + 학사 하위 화면용 7건)
     NexacroClient.postService = async () => { posts++; return { parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' }; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false], '세션 재사용: force 로그인 없음');
-    assert.strictEqual(posts, 10, '성적·시간표·졸업진단·채플 + 부가 6건');
+    assert.strictEqual(posts, 11, '성적·시간표·졸업진단·채플 + 부가 7건');
 
     // 첫 조회가 로그인 페이지(만료)면 강제 로그인 후 한 번만 재시도
     logins.length = 0; posts = 0;
@@ -2726,7 +2726,7 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); if (force) expired = false; return true; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false, true], '만료 확인 뒤에만 SSO 재로그인');
-    assert.strictEqual(posts, 14, '만료 4건(부가 조회는 보내지 않음) + 재시도 10건');
+    assert.strictEqual(posts, 15, '만료 4건(부가 조회는 보내지 않음) + 재시도 11건');
 
     // 재로그인 뒤에도 만료면 무한 반복하지 않고 오류
     logins.length = 0;
