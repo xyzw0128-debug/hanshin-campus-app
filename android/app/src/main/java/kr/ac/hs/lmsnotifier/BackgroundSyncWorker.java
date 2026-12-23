@@ -361,7 +361,7 @@ public class BackgroundSyncWorker extends Worker {
             if (st.length() > 0) DebugLog.log(context, "worker", "rc_todo rows changed: " + db.batch(st));
             DeadlineReminders.setCheckedAt(context, account, now);
 
-            List<TodoItem> newItems = claimNew(context, account, db, LedgerDb.KIND_TODO, pendingItems, itemAlertOn, now);
+            List<TodoItem> newItems = claimNewTodos(context, account, db, pendingItems, itemAlertOn, now);
             if (!newItems.isEmpty() && account.equals(LedgerDb.activeAccount(context))) sendNotification(context, newItems);
             // 과목 공지는 완료 목록의 tab9. 그 요청이 실패했으면 이번 회차는 건너뜀
             if (completeItems != null) {
@@ -388,6 +388,22 @@ public class BackgroundSyncWorker extends Worker {
         updateStatus(context, statusMsg, pendingItems.size());
 
         return Result.success();
+    }
+
+    /**
+     * 진행 중 목록에서 알릴 새 항목. 온라인 강의는 과제·퀴즈와 따로 기록한다:
+     * 이 목록에 처음 나온 때가 강의가 열린 때이고, 앱이 전체 목록에서 먼저 봤어도 한 번 알린다.
+     */
+    static List<TodoItem> claimNewTodos(Context context, String account, LedgerDb.Store db, List<TodoItem> pending, boolean alertOn, long now)
+            throws JSONException {
+        List<TodoItem> tasks = new ArrayList<>();
+        List<TodoItem> lectures = new ArrayList<>();
+        for (TodoItem item : pending) {
+            (LedgerDb.KIND_LECTURE.equals(LedgerDb.seenKindOfTab(item.tab)) ? lectures : tasks).add(item);
+        }
+        List<TodoItem> out = claimNew(context, account, db, LedgerDb.KIND_TODO, tasks, alertOn, now);
+        out.addAll(claimNew(context, account, db, LedgerDb.KIND_LECTURE, lectures, alertOn, now));
+        return out;
     }
 
     /**

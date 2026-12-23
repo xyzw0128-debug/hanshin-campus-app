@@ -9,6 +9,7 @@ import {
   ENTITY_SCHOOL_NOTICE,
   claimNotification,
   getSeenKeys,
+  hasAppBaseline,
   importLegacyLedger,
   markSeen,
   newItemNotifKey,
@@ -67,6 +68,16 @@ export async function loadSeen(t: LedgerTarget, kinds: SeenKind[]): Promise<Set<
   return r.ok ? r.value : new Set();
 }
 
+/** 앱이 목록을 온전히 받아 본 적이 있는 종류들. 못 읽으면 빈 집합 */
+export async function loadBaselines(t: LedgerTarget, kinds: SeenKind[]): Promise<Set<SeenKind>> {
+  const r = await run(t, async (db, account) => {
+    const out = new Set<SeenKind>();
+    for (const kind of kinds) if (await hasAppBaseline(db, account, kind)) out.add(kind);
+    return out;
+  });
+  return r.ok ? r.value : new Set();
+}
+
 /**
  * 새 항목 알림 선점: 지금 보내도 되는 항목만 돌려준다 (워커가 먼저 알린 것은 빠짐).
  * DB를 못 쓰면 모두 돌려주고, 로그아웃·계정 전환 뒤면 빈 목록.
@@ -84,9 +95,9 @@ export async function claimNewItems<T>(t: LedgerTarget, kind: SeenKind, items: T
   return (r as { reason: string }).reason === 'not_current' ? [] : items;
 }
 
-/** 본 것으로 기록. seeded: 온전한 기준 목록이면 true (워커가 다음부터 새 항목을 알림) */
-export async function recordSeen(t: LedgerTarget, kind: SeenKind, keys: string[], seeded = false): Promise<boolean> {
-  return (await run(t, (db, account, now) => markSeen(db, account, kind, keys, now, seeded))).ok;
+/** 본 것으로 기록. seeded: 온전한 기준 목록이면 true (워커가 다음부터 새 항목을 알림). baseline: 앱이 다음부터 알림 (LMS 목록) */
+export async function recordSeen(t: LedgerTarget, kind: SeenKind, keys: string[], seeded = false, baseline = false): Promise<boolean> {
+  return (await run(t, (db, account, now) => markSeen(db, account, kind, keys, now, seeded, baseline))).ok;
 }
 
 /** 워커가 이미 알린 학교 공지 출처별 최대 글 번호 맵. DB를 못 쓰면 null */

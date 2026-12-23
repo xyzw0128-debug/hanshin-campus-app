@@ -146,7 +146,6 @@ export function courseNoticeRow(n: NoticeItem, scope: CourseNoticeScope, tx: Cac
     author: nullIfEmpty(n.author),
     posted_at: postedMs(n.dateStr),
     url: noticeUrl(n),
-    is_urgent: n.isUrgent ? 1 : 0,
     summary_lines: encodeSummaryLines(n.summaryLines),
     raw_json: noticeListJson(n),
     scope,
@@ -272,7 +271,6 @@ export function writeCourseNotices(tx: CacheTx, notices: NoticeItem[], scope: Co
           'author = CASE WHEN EXISTS (SELECT 1 FROM rc_course_notice_body b WHERE b.notice_id = rc_course_notice.notice_id AND b.body_html IS NOT NULL) THEN COALESCE(author, ?) ELSE ? END, ' +
           'posted_at = COALESCE(?, posted_at), ' +
           'url = COALESCE(?, url), ' +
-          'is_urgent = CASE WHEN ? = 1 THEN 1 WHEN EXISTS (SELECT 1 FROM rc_course_notice_body b WHERE b.notice_id = rc_course_notice.notice_id AND b.body_html IS NOT NULL) THEN is_urgent ELSE 0 END, ' +
           'summary_lines = CASE WHEN EXISTS (SELECT 1 FROM rc_course_notice_body b WHERE b.notice_id = rc_course_notice.notice_id AND b.body_html IS NOT NULL) THEN COALESCE(summary_lines, ?) ELSE ? END, ' +
           'raw_json = ?, scope = ?, sync_gen = ?, fetched_at = ? WHERE notice_id = ?',
         [
@@ -283,7 +281,6 @@ export function writeCourseNotices(tx: CacheTx, notices: NoticeItem[], scope: Co
           row.author,
           row.posted_at,
           row.url,
-          row.is_urgent,
           row.summary_lines,
           row.summary_lines,
           row.raw_json,
@@ -309,12 +306,11 @@ export function writeNoticeDetails(tx: CacheTx, notices: NoticeItem[]): void {
   for (const n of notices) {
     if (!n?.id) continue;
     tx.exec(
-      'UPDATE rc_course_notice SET title = ?, author = ?, posted_at = ?, is_urgent = ?, summary_lines = ?, raw_json = ?, fetched_at = ? WHERE notice_id = ?',
+      'UPDATE rc_course_notice SET title = ?, author = ?, posted_at = ?, summary_lines = ?, raw_json = ?, fetched_at = ? WHERE notice_id = ?',
       [
         n.title || '',
         nullIfEmpty(n.author),
         postedMs(n.dateStr),
-        n.isUrgent ? 1 : 0,
         encodeSummaryLines(n.summaryLines),
         noticeListJson(n),
         tx.now,
@@ -359,7 +355,7 @@ function parseJson<T>(text: unknown): T | null {
 
 /** 공지 목록 SQL. 큰 열(rc_course_notice_body.body_html)은 넣지 않는다: 한 행이 커져 CursorWindow(2MB)를 넘지 않게 */
 export const COURSE_NOTICE_LIST_SQL =
-  'SELECT notice_id, raw_json, title, author, is_urgent, summary_lines FROM rc_course_notice ORDER BY (posted_at IS NULL), posted_at DESC, rowid';
+  'SELECT notice_id, raw_json, title, author, summary_lines FROM rc_course_notice ORDER BY (posted_at IS NULL), posted_at DESC, rowid';
 const NOTICE_BODY_SQL = 'SELECT notice_id, body_html FROM rc_course_notice_body';
 const NOTICE_ATTACHMENT_SQL = 'SELECT notice_id, attachments_json FROM rc_course_notice_body WHERE attachments_json IS NOT NULL';
 
@@ -470,7 +466,6 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope, 
       raw_json: string;
       title: string;
       author: string | null;
-      is_urgent: number;
       summary_lines: string | null;
     }>(account, COURSE_NOTICE_LIST_SQL),
     db.query<{ raw_json: string }>(account, 'SELECT raw_json FROM rc_material ORDER BY rowid'),
@@ -507,7 +502,6 @@ export async function readLmsSnapshot(db: LocalDbClient, account: AccountScope, 
       ...base,
       title: r.title ?? base.title,
       author: r.author ?? base.author ?? '',
-      isUrgent: Boolean(r.is_urgent),
       summaryLines: r.summary_lines !== null ? (r.summary_lines ? r.summary_lines.split('\n') : []) : (base.summaryLines ?? []),
       fullBody: bodyById.get(r.notice_id) ?? base.title ?? r.title,
       attachments,

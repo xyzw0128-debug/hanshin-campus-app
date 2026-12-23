@@ -48,7 +48,6 @@ export interface NoticeItem {
   title: string;
   author: string;
   dateStr: string;
-  isUrgent: boolean;
   summaryLines: string[];
   fullBody: string;
   attachments: string[];
@@ -103,7 +102,7 @@ export interface UserConfig {
   autoLogin: boolean;
   rememberId?: boolean;
   backgroundSyncEnabled?: boolean;
-  newAssignmentAlert?: boolean; // 새 과제·퀴즈 알림
+  newAssignmentAlert?: boolean; // 새 과제·강의·퀴즈 알림 (강의는 백그라운드 확인에서만)
   newNoticeAlert?: boolean; // 새 공지 알림
   themeMode?: 'system' | 'light' | 'dark';
   hideGrades?: boolean; // 성적 화면 평점 가리기

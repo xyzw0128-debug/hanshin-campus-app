@@ -52,7 +52,7 @@ export const AlertsScreen: React.FC<{
     >
       {rows.length > 0 ? (
         rows.map((r, i) => {
-          const urgent = !!r.notice && (r.notice.isUrgent || r.reason === '긴급');
+          const urgent = !!r.notice && r.reason === '긴급';
           return (
             <button
               key={r.key}

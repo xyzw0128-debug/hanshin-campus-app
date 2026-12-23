@@ -119,72 +119,6 @@ export function parseLectureDeadline(periodStr: string): number {
 
 
 /**
- * 긴급 필독 공지 판별 통합 함수
- * 제목 대괄호/괄호 말머리([긴급], (긴급), [필독], [휴강], [중요] 등)에 최우선 가중치를 부여하고,
- * 주요 긴급/학사 변동 키워드를 제목 및 본문에서 체계적으로 검사합니다.
- */
-export function isEmergencyNotice(title: string, body?: string): boolean {
-  if (!title) return false;
-  const cleanTitle = cleanText(title);
-
-  // 1. 제목 대괄호 및 괄호 말머리 우선 가중치 검사
-  const headerMatch = cleanTitle.match(/^[\[\(]([^\]\)]+)[\]\)]/);
-  if (headerMatch) {
-    const header = headerMatch[1].trim();
-    const urgentHeaders = ['긴급', '필독', '휴강', '중요', '시험', '퀴즈', '일정변경', '일정 변경', '결석', '보강'];
-    if (urgentHeaders.some(h => header.includes(h))) {
-      return true;
-    }
-  }
-
-  // 2. 제목 내 주요 긴급 키워드 검사
-  const urgentKeywords = [
-    '긴급',
-    '필독',
-    '휴강',
-    '보강',
-    '중요',
-    '시험',
-    '퀴즈',
-    '일정 변경',
-    '일정변경',
-    '마감 연장',
-    '마감연장',
-    '제출 기한',
-    '서버 작업',
-    '서버 점검',
-    '서비스 중단',
-    '시스템 점검',
-  ];
-  if (urgentKeywords.some(kw => cleanTitle.includes(kw))) {
-    return true;
-  }
-
-  // 3. 본문 내 긴급 문구 검사 (옵션)
-  // 본문에는 '중요', '시험', '퀴즈' 같은 일반 단어가 흔하므로 수업 변동/서비스 중단 키워드만 검사
-  if (body) {
-    const cleanBody = cleanText(body);
-    const bodyKeywords = [
-      '긴급',
-      '휴강',
-      '보강',
-      '일정 변경',
-      '일정변경',
-      '마감 연장',
-      '마감연장',
-      '서버 점검',
-      '서비스 중단',
-      '시스템 점검',
-    ];
-    if (bodyKeywords.some(kw => cleanBody.includes(kw))) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-/**
  * 세션이 살아 있다고 확인된 직후 페이지 요청이 실패하는 원인(다른 곳 로그인 / SSO 리디렉션 / 서버 오류)을
  * 구분하기 위한 진단 로그. 최종 URL은 CapacitorHttp가 리디렉션을 따라간 결과.
  */
@@ -205,7 +139,6 @@ function logPageFailure(where: string, resp: HttpResponse, html: string): void {
 }
 
 export class LmsScraperService {
-  public static isEmergencyNotice = isEmergencyNotice;
   public static cleanLecName = cleanLecName;
   public static parseLectureDeadline = parseLectureDeadline;
 
@@ -447,7 +380,6 @@ export class LmsScraperService {
                 title,
                 author: '',
                 dateStr: cleanNoticeDate,
-                isUrgent: isEmergencyNotice(title),
                 summaryLines: [title],
                 fullBody: title,
                 attachments: [],
@@ -582,7 +514,6 @@ export class LmsScraperService {
               title,
               author: '',
               dateStr: cleanNoticeDate,
-              isUrgent: isEmergencyNotice(title),
               summaryLines: [title],
               fullBody: title,
               attachments: [],
@@ -643,7 +574,7 @@ export class LmsScraperService {
   }
 
   public static async getPortalNotices(): Promise<NoticeItem[]> {
-    let html = LmsAuthService.getCachedMainViewHtml();
+    let html = LmsAuthService.takeMainViewHtml();
     let notices: NoticeItem[] = [];
     if (html) {
       notices = this.parsePortalNotices(html);
@@ -696,7 +627,6 @@ export class LmsScraperService {
             const dateStr = cleanText(dateEl?.textContent || '');
             if (!title) return;
 
-            const isUrgent = isEmergencyNotice(title);
             const noticeId = `PORTAL_LMS_board_${boardNo}_${boardItemNo || title}`;
             if (!notices.some(n => n.id === noticeId)) {
               notices.push({
@@ -708,7 +638,6 @@ export class LmsScraperService {
                 title,
                 author: isCtl ? '교수학습개발센터' : 'LMS 관리자',
                 dateStr,
-                isUrgent,
                 summaryLines: [title],
                 fullBody: title,
                 attachments: [],
@@ -734,7 +663,6 @@ export class LmsScraperService {
 
         const isCtl = boardNo === '140';
         const courseNm = isCtl ? '교수학습 공지' : '이러닝 공지';
-        const isUrgent = isEmergencyNotice(title);
 
         const noticeId = `PORTAL_LMS_board_${boardNo}_${boardItemNo}`;
         if (!notices.some(n => n.id === noticeId)) {
@@ -747,7 +675,6 @@ export class LmsScraperService {
             title,
             author: isCtl ? '교수학습개발센터' : 'LMS 관리자',
             dateStr,
-            isUrgent,
             summaryLines: [title],
             fullBody: title,
             attachments: [],
@@ -1095,7 +1022,6 @@ export class LmsScraperService {
 
         const timeStr = cleanText(timeEl?.textContent || '');
         const fileName = cleanText(fileEl?.textContent || '');
-        const isUrgent = isEmergencyNotice(title);
 
         const noticeId = boardNo && boardItemNo ? `${courseId}_board_${boardNo}_${boardItemNo}` : `${courseId}_notice_${title}`;
         if (notices.some(n => n.id === noticeId)) return;
@@ -1109,7 +1035,6 @@ export class LmsScraperService {
           title,
           author: '',
           dateStr: timeStr,
-          isUrgent,
           summaryLines: [title],
           fullBody: title,
           attachments: fileName ? [fileName] : [],

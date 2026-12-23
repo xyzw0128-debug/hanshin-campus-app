@@ -8,10 +8,10 @@
 
 ## 1. 현재 위치
 
-- **브랜치**: `main` (최신 커밋 반영 후 `origin/main` 푸시 및 태그 `v2.0.0` 갱신)
-- **최근 커밋**: HTML 시안 1:1 UI 정합성 반영 + 인앱 브라우저 검토 메모(`docs/in-app-browser-plan.md`)
-- **워킹트리 상태**: Opus(`claude-opus-5-5`, high)로 기준 HTML 시안 대비 누락·구 UI 잔존 항목 전면 정비 완료(비로그인 게스트 첫 화면, 공용 헤더·알림함·동기화 시트·`나` 테마 토글, 구 `ClassesView` 제거→`CourseScreen`·`AttendanceScreen`·`ScheduleCalendar`·`AcademicScreens`·`SettingsView` v2 전환, `학습` 탭 슬라이딩 세그먼트·알약 칩·원형 링·확장자 배지·아바타, `나` 3×2 대칭, `Highlight` 검색 강조), **서명된 `v2.0.0` 릴리스 APK(`lms-notifier-v2.0.0.apk`, `2.63 MB`, `versionCode 12`, `apksigner` 통과) 재생성 및 GitHub Release `v2.0.0` 갱신 완료**.
-- **다음 할 일**: 실기기 설치·`v1.4.0 → v2.0.0` 덮어쓰기 동작 확인 및 후속 개선(인앱 LMS WebView 브라우저[`docs/in-app-browser-plan.md`], 학기 전환 안내, 식단표 서버 연동 등) 기획.
+- **브랜치**: `fix/alert-and-notice-bugs` (`main` `8c16103`에서 분기, PR 검토 대기). `main`·태그 `v2.0.0`(`22a58c2`)·GitHub Release `v2.0.0`은 이 수정 이전 상태
+- **최근 작업**: 알림·공지 버그 5건과 로그인 직후 동기화 표시 1건 수정 (6절 2026-12-23 행)
+- **배포본**: `v2.0.0`(`versionCode 12`, 서명 APK, GitHub Release 게시). 버그 수정본은 아직 버전을 올리지 않았고 배포하지 않음
+- **다음 할 일**: PR 병합 → 버전 `2.0.1`(`versionCode 13`) 결정·릴리스 빌드 → 실기기 설치·`v1.4.0 → v2` 덮어쓰기 확인 → 후속 개선(인앱 LMS WebView 브라우저[`docs/in-app-browser-plan.md`], 학기 전환 안내, 식단표 서버 연동 등)
 
 ---
 
@@ -71,6 +71,7 @@
   - 계측 테스트는 클래스 지정 필수: `-Pandroid.testInstrumentationRunnerArguments.class=kr.ac.hs.lmsnotifier.LocalDbInstrumentedTest`.
 - **미검증 잔여 항목 (에뮬레이터/기기)**:
   - API 26(Android 8.0) 실기기/에뮬레이터 (`lmsTest36` API 36에서는 `LocalDbInstrumentedTest` 13/13 · `bmgr backupnow` 백업 차단 · 게스트 `hs_lms_state` 자동 이관·삭제 · 첫 부팅 `68ms` 확인 완료)
+  - 실계정: 새 강의가 열렸을 때 백그라운드 알림이 한 번 오는지 (`all`에 안 열린 강의가 있다는 근거는 HAR 2026-10-02 분석. 원본 HAR은 Linux PC에만 있음)
   - 로그인 실계정 실흐름: `v1.4.0` 릴리스 APK 위에 `v2.0.0` 릴리스 APK 덮어쓰기 업데이트 설치 → 읽음·알림 이력 유지·중복 알림 0건, 앱 종료→워커→앱 중복 알림 0건, 알람 발화·재부팅 재예약·위젯, 로그아웃 뒤 파일/알람 0건
 
 ---
@@ -79,8 +80,8 @@
 
 | 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
 | --- | --- | --- | --- | --- |
-| 2026-12-21 | **8단계 완료 + 교차 리뷰 + `lmsTest36`(API 36) 에뮬레이터 검증 + `main` 병합**: `hs_lms_state` 제거·1회 이관(`appStateDb`), 워커 `rc_todo` 복원, `minSdk 26`·레거시·CSP 정리, D4 `v2.0.0`(`한신대 앱`) 전환, Carbon 리뷰 반영, 분업 규칙 고정, 에뮬레이터 실측 및 `main` 병합 완료 | `dae7618`, `9c276d3` | `build`(`501.79 kB`) · `test`(14스크립트, `test_state_migration` 17건) · JUnit(40/40) · **에뮬레이터(API 36) `LocalDbInstrumentedTest` 13/13 · `bmgr` 백업 차단 · `hs_lms_state` 자동 이관·삭제(`68ms`) 통과** | **v2.0.0 수집기 보강(1단계) → UI 전면 재구성(2단계)** |
 | 2026-12-21 | **v2.0.0 1단계(데이터 수집기 보강) 커밋·푸시 + 2단계 UI 로드맵 수립**: 1단계 `main` 커밋(`74c5992`)·임시 파일 정리·`feature/v2-ui-redesign` 분기, [`docs/v2-ui-redesign.md`](docs/v2-ui-redesign.md) U0~U5 로드맵 작성 | `74c5992` | `npm test`(16스크립트) · `npm run build` · `cap sync android` 통과 | **U0(새 디자인 토큰·5탭 뼈대·SVG 키트) 착수** |
 | 2026-12-21 | **2단계 UI 전면 재구성 U0 ~ U5 완료 + Opus 독립 교차 리뷰 반영 + 에뮬레이터(API 36) 검증**: v2 5탭(`오늘·학습·수업·캠퍼스·나`)·게스트·ID/PW 로그인·온보딩·운영 배너·당해학기 성적 `1483`·학업 점검·졸업 진단·조건부 도서관·전화번호부·`us_item_flag`/`us_course_link`·구 UI 6파일/`--zinc-*` 제거·코드 스플리팅(`321.50 kB`)·Opus 리뷰(C0·H1·M9·L14·N5) 전면 반영 | *(워킹트리)* | `npm run build`(`321.50 kB`, 경고 0건) · `npm test`(17스위트) · `cap sync` · JUnit(40/40) · `assembleDebug` · **`lmsTest36` 라이트/다크 실확인(오류 0건)** | **Carbon High 보안 전용 리뷰** |
 | 2026-12-22 | **Carbon High 보안 리뷰(H-1·M-1~M-4·L-1~L-3) 반영 + `main` 병합·푸시 + `v2.0.0` 릴리스 APK 빌드·GitHub Release 배포**: 인증 일괄 정리, `openExternal`/학교 호스트/릴리스 URL 검증, 로그아웃 개인 설정·아이디·로그·알림 파기, 프로덕션 CSP, 프록시 격리, KeyStore 세션 쿠키 암호화, 런처 화이트리스트, `data_extraction_rules.xml` lint 수정, 태그 `v2.0.0`·Release 게시 | `0300555`, `4fc4b28` | `build`(`324.41 kB`) · `test`(17스위트) · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.62 MB`, `apksigner` 통과) · GitHub Release `v2.0.0` 게시 완료** | **실기기 확인 및 v2.1 후속 개선 기획** |
 | 2026-12-22 | **HTML 시안 1:1 UI 정합성 전면 반영(Opus) + 인앱 브라우저 검토 메모 + `v2.0.0` APK·릴리스 갱신**: 비로그인 게스트 첫 화면, 공용 헤더·알림함(`AlertsScreen`)·동기화 시트(`SyncSheet`)·`나` 테마 토글, 구 `ClassesView` 제거→`CourseScreen`·`AttendanceScreen`·`ScheduleCalendar`·`AcademicScreens`·`SettingsView` v2 전환, `학습` 탭 시안 일치, `나` 3×2 대칭, `Highlight` 검색 강조, [`docs/in-app-browser-plan.md`](docs/in-app-browser-plan.md) 저장 | *(main 최신)* | `build`(`327.64 kB`) · `test`(17스위트) · `cap sync` · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.63 MB`, `apksigner` 통과) · 태그·Release `v2.0.0` 갱신 완료** | **실기기 확인 및 인앱 브라우저 등 후속 개선** |
+| 2026-12-23 | **알림·공지 버그 5건 + 로그인 직후 동기화 표시 1건 수정**: ① 새 강의 알림 누락(앱이 안 열린 강의까지 본 것으로 기록 → `lms_lecture`로 분리, 워커만 기록) ② 마감 지난 과제를 새 과제로 알림 ③ 첫 동기화 일부 실패 뒤 기존 항목을 몰아 알림(`newItemChecker`·`lg_app_baseline_*`) ④ 포털 공지가 다음 로그인까지 안 바뀜(`takeMainViewHtml`) ⑤ v2 UI에서 다시 붙은 옛 긴급 규칙 제거(`isUrgent`·`isEmergencyNotice` 삭제, `noticeReason`만 사용. DB `is_urgent` 열은 남겨 두되 쓰지 않음) ⑥ 로그인 직후 안내 화면이 첫 동기화에 성공해도 항상 실패 문구를 띄움(`App`과 `useLmsSync`의 `stateRef`가 따로라 옛 값을 읽음 → `performSync`가 성공 여부를 돌려줌) | `fix/alert-and-notice-bugs` PR | `npm test`(새 `test_sync_alerts` 8건, 수정별로 되돌리면 실패함을 확인) · `build`(`326.89 kB`) · JUnit(45/45) · `lmsTest36` `LocalDbInstrumentedTest` 14/14 · 앱 실행 확인 · 실기기(Android 17) 시험판에 실계정 로그인: 동기화 2회 정상, 시험·`[중요]` 공지에 "긴급" 안 붙음, 오류 0건(알림 권한을 허용하지 않아 알림 발송은 미확인). ⑥은 실제 `App`을 headless 브라우저에서 가짜 서버로 로그인해 전후 확인, 폰 재확인 전 | **PR 병합 → `2.0.1` 릴리스 → 실기기 확인** |

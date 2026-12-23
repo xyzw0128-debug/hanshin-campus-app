@@ -344,7 +344,7 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap text-[13px] text-ink-2">
                 <i aria-hidden="true" className="w-[9px] h-[9px] rounded-[2px] inline-block" style={{ backgroundColor: cc }} />
                 <span>{notice.courseNm}</span>
-                {(notice.isUrgent || noticeReason(notice) === '긴급') && <Badge tone="urgent">긴급</Badge>}
+                {noticeReason(notice) === '긴급' && <Badge tone="urgent">긴급</Badge>}
                 {noticeReason(notice) && noticeReason(notice) !== '긴급' && (
                   <Badge tone="soon">{noticeReason(notice)}</Badge>
                 )}

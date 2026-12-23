@@ -133,7 +133,6 @@ const notice = i => {
     title: `합성 공지 ${i + 1}`,
     author: '교수',
     dateStr: stamp(NOW - i * 7 * HOUR).slice(0, 10),
-    isUrgent: i % 9 === 0,
     summaryLines: [`요약 ${i + 1}-1`, `요약 ${i + 1}-2`],
     fullBody: `<p>공지 본문 ${i + 1}</p>${'<p>수업 자료와 다음 시간 준비물을 안내합니다. 꼭 확인해 주세요.</p>'.repeat(12)}`,
     attachments: i % 3 === 0 ? [`자료${i + 1}.pdf`] : [],

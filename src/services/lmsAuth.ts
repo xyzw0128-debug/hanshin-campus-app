@@ -332,7 +332,10 @@ export class LmsAuthService {
     return this.deptName;
   }
 
-  public static getCachedMainViewHtml(): string {
-    return this.cachedMainViewHtml;
+  /** 로그인하면서 받은 메인 화면 HTML. 한 번만 쓰고 비운다: 계속 쓰면 다음 로그인까지 포털 공지가 바뀌지 않음 */
+  public static takeMainViewHtml(): string {
+    const html = this.cachedMainViewHtml;
+    this.cachedMainViewHtml = '';
+    return html;
   }
 }

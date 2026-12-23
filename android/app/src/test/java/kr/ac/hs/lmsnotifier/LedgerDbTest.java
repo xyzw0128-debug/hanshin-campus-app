@@ -79,6 +79,21 @@ public class LedgerDbTest {
     }
 
     @Test
+    public void lecturesAreTrackedApartFromTasks() throws Exception {
+        assertEquals("lms_lecture", LedgerDb.seenKindOfTab("tab2"));
+        for (String tab : new String[] {"tab4", "tab5", "tab7", "tab8"}) assertEquals("lms_todo", LedgerDb.seenKindOfTab(tab));
+        FakeLedgerStore s = new FakeLedgerStore();
+        // 앱(또는 2.0.0까지의 기록)이 열리기 전에 lms_todo로 적어 둔 강의도 강의 기록에는 없음 → 열리면 새것
+        LedgerDb.markSeen(s, LedgerDb.KIND_TODO, Collections.singletonList("C1_lecture_1"), NOW);
+        assertFalse("강의는 기준을 따로 잡음", LedgerDb.isSeeded(s, LedgerDb.KIND_LECTURE));
+        LedgerDb.markSeen(s, LedgerDb.KIND_LECTURE, Collections.<String>emptyList(), NOW);
+        assertTrue(LedgerDb.isSeeded(s, LedgerDb.KIND_LECTURE));
+        assertFalse(LedgerDb.isSeen(s, LedgerDb.KIND_LECTURE, "C1_lecture_1"));
+        LedgerDb.clearSeeded(s);
+        assertFalse("백그라운드 확인을 끄면 강의 기준도 지움", LedgerDb.isSeeded(s, LedgerDb.KIND_LECTURE));
+    }
+
+    @Test
     public void legacyWorkerSeenImportedOnceInOneBatch() throws Exception {
         FakeLedgerStore s = new FakeLedgerStore();
         assertEquals(2, LedgerDb.importLegacySeen(s, Arrays.asList("C1_assignment_1", "C1_notice_2", ""), true, false, NOW));
