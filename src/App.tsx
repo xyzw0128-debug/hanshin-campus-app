@@ -2118,10 +2118,9 @@ export const App: React.FC = () => {
             await configureBackgroundSync(isBackgroundSyncOn(updated), updated.syncIntervalMinutes ?? 30);
             await syncNotificationPrefs(updated);
 
-            const startedAt = Date.now();
             performSync(updated, nextState)
-              .catch(e => console.error('Initial sync error:', e))
-              .finally(() => setSetupSync((stateRef.current.lastSyncAt ?? 0) >= startedAt ? 'done' : 'fail'));
+              .catch(e => (console.error('Initial sync error:', e), false))
+              .then(ok => setSetupSync(ok ? 'done' : 'fail'));
           }}
           isLoading={isSyncing}
         />

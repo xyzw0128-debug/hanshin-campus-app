@@ -24,6 +24,8 @@ import org.json.JSONObject;
 final class LedgerDb {
     /** lg_seen.kind (ledger.ts SEEN_KINDS와 같음) */
     static final String KIND_TODO = "lms_todo";
+    /** 열린 온라인 강의. 앱은 쓰지 않음: 앱이 받는 전체 목록에는 아직 열리지 않은 강의도 있어 열림을 구분하지 못한다 */
+    static final String KIND_LECTURE = "lms_lecture";
     static final String KIND_NOTICE = "lms_notice";
     /** 학교 공지 새 글 발송 장부 entity (ledger.ts ENTITY_SCHOOL_NOTICE와 같음) */
     static final String ENTITY_SCHOOL_NOTICE = "school_notice";
@@ -206,6 +208,11 @@ final class LedgerDb {
         return "assignment".equals(t) || "lecture".equals(t) || "quiz".equals(t) ? KIND_TODO : KIND_NOTICE;
     }
 
+    /** 할 일 목록의 탭 → lg_seen.kind. 온라인 강의(tab2)만 따로 기록한다 */
+    static String seenKindOfTab(String tab) {
+        return "tab2".equals(tab) ? KIND_LECTURE : KIND_TODO;
+    }
+
     // ---- lg_seen ----
 
     static Set<String> getSeenKeys(Store s, String kind) throws JSONException {
@@ -239,6 +246,7 @@ final class LedgerDb {
     static void clearSeeded(Store s) throws JSONException {
         s.batch(new JSONArray()
                 .put(stmt(SQL_META_DELETE, META_SEEDED_PREFIX + KIND_TODO))
+                .put(stmt(SQL_META_DELETE, META_SEEDED_PREFIX + KIND_LECTURE))
                 .put(stmt(SQL_META_DELETE, META_SEEDED_PREFIX + KIND_NOTICE)));
     }
 

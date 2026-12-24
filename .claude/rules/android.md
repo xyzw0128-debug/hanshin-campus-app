@@ -12,7 +12,7 @@ paths:
 - `android/app/src/main/java/kr/ac/hs/lmsnotifier/` — 네이티브 플러그인
   - `BackgroundSyncWorker.java` — WorkManager 백그라운드 동기화. `doTodoList.dunet` 파싱은 **`TodoListParser.java`에 Java로 따로 구현**. 진행 중 목록(`proceedable`)으로 새 과제·강의, 완료 목록(`complete`)으로 새 과목 공지와 제출 완료를 확인
   - `DeadlineReminders.java` — 마감 하루 전·3시간 전 알림(AlarmManager). 활성 계정 DB의 `v_agenda`를 직접 읽음(앱·워커가 DB에 쓴 뒤 `reschedule`). `BootReceiver`가 재부팅 뒤 다시 예약, `DeadlineWidgetProvider`(홈 화면 위젯)가 같은 목록을 보여 줌
-  - `LedgerDb.java` — 앱과 함께 쓰는 알림 장부 `lg_*`(TS `src/db/repos/ledger.ts`와 같은 키). `WorkerTodoSql.java` — 워커의 `rc_todo` 부분 갱신 문장. 두 파일의 `SQL_*` 상수는 `tests/test_ledger.mjs`가 꺼내 검사하므로 문자열 리터럴을 `+`로만 이을 것. 워커·알람·위젯은 `queryIfExists`·`batchIfExists`만 써서 로그아웃으로 지운 파일을 되살리지 않음
+  - `LedgerDb.java` — 앱과 함께 쓰는 알림 장부 `lg_*`(TS `src/db/repos/ledger.ts`와 같은 키). `WorkerTodoSql.java` — 워커의 `rc_todo` 부분 갱신 문장. 두 파일의 `SQL_*` 상수는 `tests/test_ledger.mjs`가 꺼내 검사하므로 문자열 리터럴을 `+`로만 이을 것. 온라인 강의는 `lms_lecture`로 워커만 기록(앱이 받는 `all`에는 안 열린 강의가 섞여 있어 앱이 적으면 열렸을 때 알림이 빠짐). 워커·알람·위젯은 `queryIfExists`·`batchIfExists`만 써서 로그아웃으로 지운 파일을 되살리지 않음
   - `MainActivity.java`, `AppShellPlugin.java` — 뒤로가기(웹 화면이 알려 준 상태로 판단), 알림을 눌러 연 화면 전달
   - `NativeAppLauncherPlugin.java` — 다른 캠퍼스 앱 실행
 - **TS/Java 이중 구현**: LMS todo 목록 파싱(`lmsScraper.ts`의 `getTodoList`)을 바꾸면 `TodoListParser.java`(백그라운드 워커용)도 같이 맞춰야 함. 항목 ID가 다르면 중복 알림이 가므로 `npm test`의 Test 38이 두 파서의 ID·마감 시각 일치를 HAR로 검증함(JDK 필요). 마감 알림 판정·장부 키(`DeadlineRemindersTest`·`LedgerDbTest`)는 `cd android && ./gradlew testDebugUnitTest`로 검증. 플러그인 메서드를 추가하거나 바꾸면 `@PluginMethod`와 `registerPlugin` 인터페이스를 함께 수정. 밀리초 시각 같은 큰 숫자는 JSON에서 Long으로 와서 `call.getDouble`/`getInt`로 읽히지 않으므로 `call.getData().optLong(...)`을 쓸 것.

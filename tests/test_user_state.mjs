@@ -69,7 +69,7 @@ const schoolNotice = (boardId, artclNo, dateStr) => ({ boardId, artclNo: String(
 const course = (id, nm) => ({ course_id: id, class_no: '01', course_nm: nm, prof_nm: '교수' });
 const notice = (id, title) => ({
   id, courseId: 'C1', courseNm: '과목1', boardNo: '7', boardItemNo: id, title, author: '', dateStr: '2099.03.02',
-  isUrgent: false, summaryLines: [title], fullBody: title, attachments: [],
+  summaryLines: [title], fullBody: title, attachments: [],
 });
 const lmsInput = notices => ({
   courses: [course('C1', '과목1')], coursesOk: true,

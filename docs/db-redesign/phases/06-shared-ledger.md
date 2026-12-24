@@ -16,11 +16,12 @@
 
 | 대상 | 키 | 비고 |
 | --- | --- | --- |
-| `lg_seen` | `kind` = `lms_todo`·`lms_notice`·`eroom_program`·`hs_period`, `item_key` = 화면 항목 id | 180일 동안 다시 보지 못한 행 정리 |
+| `lg_seen` | `kind` = `lms_todo`(과제·퀴즈)·`lms_lecture`(열린 강의, **워커만 씀**)·`lms_notice`·`eroom_program`·`hs_period`, `item_key` = 화면 항목 id | 180일 동안 다시 보지 못한 행 정리 |
 | `lg_sent_reminder` | `${src_kind}:${src_id}:${d1\|h3}:${due_at}` | 마감이 연장되면 새 키 → 다시 알림. 60일 정리(마감이 남은 행은 유지) |
 | `lg_notification_log` | 새 항목 `new:<kind>:<id>`, 마감 `remind:<reminder_key>` | `sent_by` = `app`·`worker`. 60일 정리 |
 | `lg_school_baseline.worker_notified_no` | `source_id` | 읽기·쓰기 헬퍼만. `SchoolNoticeChecker` 전환은 7단계 |
 | `meta` | `lg_seeded_<kind>` | 그 종류의 기준 목록을 기록했다는 표시. 없으면 워커의 첫 회차는 기록만 하고 알리지 않음 |
+| `meta` | `lg_app_baseline_<kind>` | 앱이 LMS 목록을 온전히 받은 적이 있다는 표시(빈 목록 포함). 앱의 새 항목 판단용 (`newItemChecker`) |
 | `meta` | `lg_legacy_import_v1`(앱), `lg_worker_seen_import_v1`(워커) | 옛 기록 1회 이전. 데이터와 표시를 batch 하나로 |
 
 - **보내기 전에 선점**: `INSERT OR IGNORE`의 변경 행 수가 1인 쪽만 보낸다. 선점과 발송 사이에 프로세스가 죽으면 그 알림은 빠진다(두 번 보내는 것보다 낫다고 봄)

@@ -455,6 +455,30 @@ public class LocalDbInstrumentedTest {
         assertEquals("완료되면 알람 목록에서 빠짐", 0, s.query(DeadlineReminders.SQL_AGENDA, LedgerDb.params(now)).length());
     }
 
+    /** 앱이 열리기 전에 먼저 받은 강의도 열리면(진행 중 목록에 나오면) 한 번 알린다 */
+    @Test
+    public void workerAlertsLectureOnceWhenItOpens() throws Exception {
+        android.content.SharedPreferences p = ctx.getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        String oldActive = p.getString(LedgerDb.PREF_ACTIVE_ACCOUNT, null);
+        try {
+            p.edit().putString(LedgerDb.PREF_ACTIVE_ACCOUNT, A).commit();
+            db.open(A);
+            LedgerDb.Store s = LedgerDb.store(ctx, A);
+            long now = System.currentTimeMillis();
+            TodoListParser.TodoItem open = new TodoListParser.TodoItem("C1_lecture_1", "tab2", "C1", "과목", "1주차 (0%)", "2099.10.20 23:59", true);
+            TodoListParser.TodoItem later = new TodoListParser.TodoItem("C1_lecture_2", "tab2", "C1", "과목", "2주차 (0%)", "2099.10.27 23:59", true);
+            TodoListParser.TodoItem task = new TodoListParser.TodoItem("C1_assignment_9", "tab5", "C1", "과목", "보고서", "2099.10.20 23:59", true);
+            // 2.0.0까지의 앱이 아직 안 열린 2주차까지 lms_todo로 적어 둔 상태
+            LedgerDb.markSeen(s, LedgerDb.KIND_TODO, Arrays.asList(open.id, later.id), now);
+            assertEquals("첫 확인은 기록만", 0, BackgroundSyncWorker.claimNewTodos(ctx, A, s, Arrays.asList(open), true, now).size());
+            java.util.List<TodoListParser.TodoItem> got = BackgroundSyncWorker.claimNewTodos(ctx, A, s, Arrays.asList(open, later, task), true, now);
+            assertEquals(Arrays.asList(task, later), got);
+            assertEquals("다시 알리지 않음", 0, BackgroundSyncWorker.claimNewTodos(ctx, A, s, Arrays.asList(open, later, task), true, now).size());
+        } finally {
+            p.edit().putString(LedgerDb.PREF_ACTIVE_ACCOUNT, oldActive).commit();
+        }
+    }
+
     /** 업데이트 뒤 워커가 먼저 깨어나도 옛 기록이 한 번만 옮겨지고, 다른 계정에는 옮겨지지 않는다 */
     @Test
     public void workerFirstLegacyImport() throws Exception {

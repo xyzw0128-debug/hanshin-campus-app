@@ -200,7 +200,7 @@ export const SetupView: React.FC<{
                   onChange: (v: boolean) => onUpdateConfig?.({ threeHourReminderEnabled: v }),
                 },
                 {
-                  label: '새 과제·퀴즈',
+                  label: '새 과제·강의·퀴즈',
                   sub: 'LMS에 새 할 일이 올라오면',
                   checked: config?.newAssignmentAlert !== false,
                   onChange: (v: boolean) => onUpdateConfig?.({ newAssignmentAlert: v }),

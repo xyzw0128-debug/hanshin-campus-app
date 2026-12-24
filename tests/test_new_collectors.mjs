@@ -225,7 +225,6 @@ await test('M5 회귀: remoteCache가 공지 attachmentLinks를 rc_course_notice
       title: '과제 공지',
       author: '교수',
       dateStr: '2026-12-10',
-      isUrgent: false,
       summaryLines: ['과제 공지'],
       fullBody: '본문 내용입니다.',
       attachments: ['guide.pdf'],

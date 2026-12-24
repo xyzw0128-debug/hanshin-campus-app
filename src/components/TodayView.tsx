@@ -692,13 +692,13 @@ export const TodayView: React.FC<{
           <div>
             {unreadCourseNotices.slice(0, 4).map(n => {
               const reason = noticeReason(n);
-              const urgent = n.isUrgent || reason === '긴급';
+              const urgent = reason === '긴급';
               return (
                 <HomeNewsRow
                   key={n.id}
                   tag={urgent ? '긴급' : reason ? '확인 필요' : '과목'}
                   tone={urgent ? 'urgent' : reason ? 'soon' : 'accent'}
-                  title={n.title.replace(/^\[긴급\]\s*/, '')}
+                  title={urgent ? n.title.replace(/^\[긴급\]\s*/, '') : n.title}
                   meta={[n.courseNm, newsWhen(n.dateStr, nowMs) || n.dateStr, n.attachments?.length ? `첨부 ${n.attachments.length}` : '']
                     .filter(Boolean)
                     .join(' · ')}

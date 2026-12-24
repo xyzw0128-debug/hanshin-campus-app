@@ -34,7 +34,6 @@ import {
 import '../src/services/backNav.ts';
 import {
   LmsScraperService,
-  isEmergencyNotice,
   cleanLecName,
   parseLectureDeadline,
 } from '../src/services/lmsScraper.js';
@@ -646,7 +645,6 @@ console.log('\nTest 15: LMS Portal Notices parsing from real HAR data...');
     const urgentNotice = notices.find(n => n.boardItemNo === '576567');
     assert(urgentNotice, 'Urgent notice 576567 must exist');
     assert.strictEqual(urgentNotice.boardNo, '14');
-    assert.strictEqual(urgentNotice.isUrgent, true, 'isUrgent must be true for [긴급]');
     assert.strictEqual(urgentNotice.courseId, 'PORTAL_LMS');
     assert.strictEqual(urgentNotice.courseNm, '이러닝 공지');
     assert.strictEqual(urgentNotice.dateStr, '2026-09-21');
@@ -674,7 +672,7 @@ console.log('\nTest 15: LMS Portal Notices parsing from real HAR data...');
     `;
     const notices = LmsScraperService.parsePortalNotices(sampleHtml);
     assert.strictEqual(notices.length, 1);
-    assert.strictEqual(notices[0].isUrgent, true);
+    assert.strictEqual(notices[0].title, '[긴급] LMS 기능 업데이트를 위한 서버 작업');
     console.log('  -> LMS Portal Notices (Mock fallback) PASSED');
   }
 }
@@ -907,34 +905,32 @@ console.log('\nTest 19: Real HAR hsctis um72_0272005 (Entry 241) dataset parsing
 }
 
 // -------------------------------------------------------------
-// Test 20: isEmergencyNotice (Unified Emergency Notice Filtering)
+// Test 20: 공지 표시 규칙은 noticeReason 하나 (제목만 봄)
+// 예전에는 '중요'·'시험' 같은 단어가 제목·본문에 있으면 모두 긴급이라 표시를 믿을 수 없었음 → 옛 규칙이 다시 붙지 않게 확인
 // -------------------------------------------------------------
-console.log('\nTest 20: isEmergencyNotice unified filter with bracket headers and keywords...');
+console.log('\nTest 20: notice reason replaces the broad urgent rule...');
 {
-  // 20-1. Bracket headers prioritization
-  assert.strictEqual(isEmergencyNotice('[긴급] 서버 긴급 점검 및 서비스 중단 안내'), true);
-  assert.strictEqual(isEmergencyNotice('[필독] 2026학년도 2학기 중간고사 일정 공지'), true);
-  assert.strictEqual(isEmergencyNotice('[휴강] 10월 5일 데이터베이스 휴강 안내'), true);
-  assert.strictEqual(isEmergencyNotice('[중요] 1인 미디어 만들기 패들렛 주소'), true);
-  assert.strictEqual(isEmergencyNotice('[시험] 운영체제 퀴즈 안내'), true);
-  assert.strictEqual(isEmergencyNotice('[보강] 논리회로 보강 수업 공지'), true);
-  assert.strictEqual(isEmergencyNotice('[일정변경] 수강신청 정정 기간 변경'), true);
-
-  // 20-2. Normal bracket headers
-  assert.strictEqual(isEmergencyNotice('[일반] 교재 구매 안내'), false);
-  assert.strictEqual(isEmergencyNotice('[자료] 4주차 강의자료 업로드'), false);
-  assert.strictEqual(isEmergencyNotice('[안내] 조별 과제 명단'), false);
-
-  // 20-3. Body keyword fallback
-  assert.strictEqual(isEmergencyNotice('수업 관련 공지사항', '교수님 개인 사정으로 이번주 수업은 휴강 안내 드립니다.'), true);
-  assert.strictEqual(isEmergencyNotice('학습 자료 안내', '자료실을 확인하시기 바랍니다.'), false);
-
-  // 20-4. Empty and edge cases
-  assert.strictEqual(isEmergencyNotice(''), false);
-  assert.strictEqual(isEmergencyNotice('   '), false);
-  assert.strictEqual(LmsScraperService.isEmergencyNotice('[긴급] 알림'), true);
-
-  console.log('  -> isEmergencyNotice PASSED');
+  const { noticeReason } = await import('../src/utils/noticeReason.ts');
+  const why = (title, courseId = 'C1') => noticeReason({ title, courseId });
+  // 긴급은 교수가 직접 단 말머리만. 다른 이유와 겹치면 긴급이 먼저
+  for (const t of ['[긴급] 내일 수업 안내', '(긴급) 확인 바랍니다', '[ 긴급 ] 공지', '[긴급] 10/5 휴강 안내']) assert.strictEqual(why(t), '긴급', t);
+  // 수업·일정이 바뀌는 공지는 구체적인 이유로
+  assert.strictEqual(why('[휴강] 10월 5일 데이터베이스 휴강 안내'), '휴강·수업 변경');
+  assert.strictEqual(why('과제 마감 연장 공지'), '마감 변경');
+  assert.strictEqual(why('(중요) 강의실 변경 안내'), '장소·시간 변경');
+  assert.strictEqual(why('2학기 중간고사 시험 안내'), '시험');
+  // 흔한 단어만으로는 표시하지 않음
+  for (const t of ['[중요] 1인 미디어 만들기 패들렛 주소', '중요 용어 정리 파일', '3주차 퀴즈 풀이 자료', '[필독] 조별 과제 명단', '[자료] 4주차 강의자료 업로드', '', '   ']) {
+    assert.strictEqual(why(t), null, t);
+  }
+  // LMS 전체(포털) 공지는 해당 없음
+  assert.strictEqual(why('[긴급] LMS 기능 업데이트를 위한 서버 작업', 'PORTAL_LMS'), null);
+  // 옛 판정과 필드가 남아 있지 않음
+  const scraper = await import('../src/services/lmsScraper.ts');
+  assert.strictEqual(scraper.isEmergencyNotice, undefined);
+  const todo = '<div class="todolist_pop"><ul><li class="tab tab9"><a href="javascript:fnGoContent(\'B\',\'C1\',\'A\',\'7\');"><span class="subject">[중요] 시험 자료</span></a></li></ul></div>';
+  assert.strictEqual('isUrgent' in scraper.LmsScraperService.parseTodoListHtml(todo).notices[0], false);
+  console.log('  -> notice reason rule PASSED');
 }
 
 // -------------------------------------------------------------
@@ -1204,17 +1200,6 @@ console.log('\nTest 26: Phase 3 Edge Cases (2-digit years, hyphens/no-time DDay,
 
   const ddayNoTime = LmsScraperService.calculateDDay('2026.10.15', false);
   assert(ddayNoTime.deadlineDate !== null, 'Date without time must produce deadlineDate');
-
-  // 26-4. isEmergencyNotice with parenthesized headers and body variations
-  assert.strictEqual(isEmergencyNotice('(긴급) 서버 점검 안내'), true);
-  assert.strictEqual(isEmergencyNotice('(휴강) 10월 5일 휴강 안내'), true);
-  assert.strictEqual(isEmergencyNotice('(중요) 강의실 변경 안내'), true);
-  assert.strictEqual(isEmergencyNotice('2학기 중간고사 시험 안내'), true);
-  assert.strictEqual(isEmergencyNotice('과제 마감 연장 공지'), true);
-  assert.strictEqual(isEmergencyNotice('운영체제 퀴즈 안내'), true);
-  assert.strictEqual(isEmergencyNotice('수업 공지', '이번 주 수업은 휴강합니다.'), true);
-  assert.strictEqual(isEmergencyNotice('강의 공지', '보강 수업을 진행합니다.'), true);
-  assert.strictEqual(isEmergencyNotice('공지사항', '시스템 점검으로 서비스가 일시 중단됩니다.'), true);
 
   // 26-5. Lecture sorting: active unattended before expired unattended
   const nowMs = new Date(2026, 9, 4, 12, 0, 0).getTime();
@@ -2014,11 +1999,11 @@ console.log('\nTest 31: Phase 5 - 4-Tab Architecture & Login Options Separation.
 }
 
 // -------------------------------------------------------------
-// Test 32: HAR 기반 회귀 테스트 (강의 ID 안정성, 세션 만료 감지, 공지 오탐, 색상 중복, 로그인 옵션)
+// Test 32: HAR 기반 회귀 테스트 (강의 ID 안정성, 세션 만료 감지, 색상 중복, 로그인 옵션)
 // -------------------------------------------------------------
-console.log('\nTest 32: HAR-based regressions (lecture ID, todo session expiry, urgent body, colors, login options)...');
+console.log('\nTest 32: HAR-based regressions (lecture ID, todo session expiry, colors, login options)...');
 {
-  const { LmsScraperService, stripLectureProgress, isEmergencyNotice } = await import('../src/services/lmsScraper.js');
+  const { LmsScraperService, stripLectureProgress } = await import('../src/services/lmsScraper.js');
   const { HttpClient } = await import('../src/services/httpClient.js');
   const { assignDistinctSubjectColors, getSubjectColorIndex } = await import('../src/services/hsctisScraper.js');
   const { DEFAULT_CONFIG, saveConfig, loadConfig } = await import('../src/services/storage.js');
@@ -2042,10 +2027,6 @@ console.log('\nTest 32: HAR-based regressions (lecture ID, todo session expiry, 
   } finally {
     HttpClient.post = origPost;
   }
-
-  // 32-3. 본문의 일반 단어('중요', '시험')만으로는 긴급 공지가 아님
-  assert.strictEqual(isEmergencyNotice('9월 21일 줌 수업 주소', '중요한 내용이니 시험 전에 확인하세요.'), false);
-  assert.strictEqual(isEmergencyNotice('수업 공지', '이번 주 수업은 휴강합니다.'), true);
 
   // 32-4. 시간표 과목 색상은 서로 겹치지 않고, 고정 매핑 과목은 지정 색 유지
   const names = ['운영체제', '데이터베이스', '논리회로', '자율지능IoT시스템', '인지감성AI에이전트', '1인 미디어 만들기', '채플', '알고리즘'];

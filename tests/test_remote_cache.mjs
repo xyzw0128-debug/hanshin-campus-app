@@ -65,7 +65,7 @@ const lecture = (id, title, periodStr, pct = 0) => ({
 });
 const notice = (id, title, extra = {}) => ({
   id, courseId: 'C1', courseNm: '과목1', boardNo: '7', boardItemNo: id, title, author: '', dateStr: '2099.03.02',
-  isUrgent: false, summaryLines: [title], fullBody: title, attachments: [], ...extra,
+  summaryLines: [title], fullBody: title, attachments: [], ...extra,
 });
 const material = (id, title) => ({ id, courseId: 'C1', courseNm: '과목1', title, dateStr: '(종료시한 : 2099.08.22 17:00:00)' });
 
@@ -318,10 +318,10 @@ try {
 
     // 상세 갱신: 목록에 있는 N2만, 없는 N9는 무시
     clock += 1000;
-    const detail = notice('N2', '두 번째(수정)', { author: '교수', fullBody: '긴급 휴강 안내', isUrgent: true, summaryLines: ['휴강'] });
+    const detail = notice('N2', '두 번째(수정)', { author: '교수', fullBody: '긴급 휴강 안내', summaryLines: ['휴강'] });
     assert.strictEqual(await shadowWriteNoticeDetails(USER, [detail, notice('N9', '없는 공지', { fullBody: '본문' })], { db, now }), true);
-    const n2 = (await db.query(ACC, 'SELECT title, author, is_urgent, summary_lines, scope, sync_gen, fetched_at FROM rc_course_notice WHERE notice_id = ?', ['N2']))[0];
-    assert.deepStrictEqual({ ...n2 }, { title: '두 번째(수정)', author: '교수', is_urgent: 1, summary_lines: '휴강', scope: 'lms_todo', sync_gen: 2, fetched_at: clock });
+    const n2 = (await db.query(ACC, 'SELECT title, author, summary_lines, scope, sync_gen, fetched_at FROM rc_course_notice WHERE notice_id = ?', ['N2']))[0];
+    assert.deepStrictEqual({ ...n2 }, { title: '두 번째(수정)', author: '교수', summary_lines: '휴강', scope: 'lms_todo', sync_gen: 2, fetched_at: clock });
     assert.strictEqual((await body('N2')).body_html, '긴급 휴강 안내');
     assert.strictEqual(await count(db, ACC, 'rc_course_notice', 'notice_id = ?', ['N9']), 0);
     assert.strictEqual(await body('N9'), undefined);
@@ -542,7 +542,7 @@ try {
     assert.ok(fs.existsSync(fileA));
   });
 
-  await test('공지 본문이 있을 때 목록만 재동기화해도 상세 메타(작성자·긴급·요약·본문) 유지 및 posted_at 일관성', async () => {
+  await test('공지 본문이 있을 때 목록만 재동기화해도 상세 메타(작성자·요약·본문) 유지 및 posted_at 일관성', async () => {
     const db = freshDb();
     await shadowWriteLmsSync(USER, input({ todoNotices: [notice('N2', '두 번째')] }), { db, now });
     clock += 1000;
@@ -550,7 +550,6 @@ try {
       author: '교수',
       dateStr: '2099.03.02 14:30',
       fullBody: '바뀐 본문',
-      isUrgent: true,
       summaryLines: ['휴강\n안내', '보강 예정'],
     });
     assert.strictEqual(await shadowWriteNoticeDetails(USER, [detail], { db, now }), true);
@@ -559,10 +558,9 @@ try {
     clock += 1000;
     await shadowWriteLmsSync(USER, input({ todoNotices: [notice('N2', '두 번째(수정)', { dateStr: '' })] }), { db, now });
     const rowKeepDate = (
-      await db.query(ACC, 'SELECT author, is_urgent, summary_lines, posted_at FROM rc_course_notice WHERE notice_id = ?', ['N2'])
+      await db.query(ACC, 'SELECT author, summary_lines, posted_at FROM rc_course_notice WHERE notice_id = ?', ['N2'])
     )[0];
     assert.strictEqual(rowKeepDate.author, '교수');
-    assert.strictEqual(rowKeepDate.is_urgent, 1);
     assert.strictEqual(rowKeepDate.summary_lines, '휴강 안내\n보강 예정');
     assert.strictEqual(rowKeepDate.posted_at, new Date(2099, 2, 2, 14, 30).getTime());
 
@@ -570,10 +568,9 @@ try {
     clock += 1000;
     await shadowWriteLmsSync(USER, input({ todoNotices: [notice('N2', '두 번째(수정)', { dateStr: '2099.03.05' })] }), { db, now });
     const rowNewDate = (
-      await db.query(ACC, 'SELECT author, is_urgent, summary_lines, posted_at FROM rc_course_notice WHERE notice_id = ?', ['N2'])
+      await db.query(ACC, 'SELECT author, summary_lines, posted_at FROM rc_course_notice WHERE notice_id = ?', ['N2'])
     )[0];
     assert.strictEqual(rowNewDate.author, '교수');
-    assert.strictEqual(rowNewDate.is_urgent, 1);
     assert.strictEqual(rowNewDate.summary_lines, '휴강 안내\n보강 예정');
     assert.strictEqual(rowNewDate.posted_at, new Date(2099, 2, 5).getTime());
 
@@ -584,7 +581,6 @@ try {
     const s2 = snap.notices.find(n => n.id === 'N2');
     assert.ok(s2);
     assert.strictEqual(s2.author, '교수');
-    assert.strictEqual(s2.isUrgent, true);
     assert.deepStrictEqual(s2.summaryLines, ['휴강 안내', '보강 예정']);
     assert.strictEqual(s2.dateStr, '2099.03.05');
     assert.strictEqual(s2.fullBody, '바뀐 본문');
@@ -639,7 +635,7 @@ try {
   });
 
   await test('getPortalNotices: 네트워크 오류와 HTTP 5xx를 삼키지 않고 예외 전파 (오프라인 모킹)', async () => {
-    assert.strictEqual(LmsAuthService.getCachedMainViewHtml(), '');
+    assert.strictEqual(LmsAuthService.takeMainViewHtml(), '');
     const origGet = HttpClient.get;
     try {
       HttpClient.get = async () => {

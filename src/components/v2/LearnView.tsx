@@ -319,7 +319,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
               {filteredNotices.map(n => {
                 const read = readIds.has(n.id);
                 const reason = noticeReason(n);
-                const urgent = n.isUrgent || reason === '긴급';
+                const urgent = reason === '긴급';
                 const check = !urgent && needsConfirm(n, readIds, nowMs);
                 const ms = parseNoticeDate(n.dateStr);
                 return (
@@ -345,7 +345,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                           read ? 'font-medium text-ink-2' : 'font-semibold text-ink'
                         }`}
                       >
-                        {n.title.replace(/^\[긴급\]\s*/, '')}
+                        {urgent ? n.title.replace(/^\[긴급\]\s*/, '') : n.title}
                       </span>
                       <span className="mt-0.5 flex items-center flex-wrap text-[12.5px] leading-[17px] text-ink-3">
                         <CourseDot color={colorOf(n.courseId)} />

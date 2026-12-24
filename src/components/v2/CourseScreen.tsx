@@ -219,7 +219,7 @@ export const CourseScreen: React.FC<{
           notices.map((n, i) => {
             const read = readIds.has(n.id);
             const reason = noticeReason(n);
-            const urgent = n.isUrgent || reason === '긴급';
+            const urgent = reason === '긴급';
             const ms = parseNoticeDate(n.dateStr);
             return (
               <button
@@ -249,7 +249,7 @@ export const CourseScreen: React.FC<{
                     )}
                   </span>
                   <span className={`text-[15px] leading-[21px] break-keep ${read ? 'font-medium text-ink-2' : 'font-semibold text-ink'}`}>
-                    {n.title.replace(/^\[긴급\]\s*/, '')}
+                    {urgent ? n.title.replace(/^\[긴급\]\s*/, '') : n.title}
                   </span>
                 </span>
                 <span className="pt-px text-[12px] text-ink-3 shrink-0">{ms ? mdOf(ms) : n.dateStr}</span>

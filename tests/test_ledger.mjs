@@ -97,6 +97,7 @@ try {
     assert.ok(R.SQL_AGENDA);
     assert.strictEqual(J.KIND_TODO, L.SEEN_KINDS.todo);
     assert.strictEqual(J.KIND_NOTICE, L.SEEN_KINDS.notice);
+    assert.strictEqual(J.KIND_LECTURE, L.SEEN_KINDS.lecture);
     assert.strictEqual(J.META_SEEDED_PREFIX + J.KIND_TODO, L.seededMetaKey(L.SEEN_KINDS.todo));
     assert.strictEqual(J.META_WORKER_SEEN_IMPORT, 'lg_worker_seen_import_v1');
     assert.strictEqual(L.LEDGER_IMPORT_META_KEY, 'lg_legacy_import_v1');
@@ -407,7 +408,7 @@ try {
     const db = freshDb();
     const notice = {
       id: 'N1', courseId: 'C1', courseNm: '과목1', boardNo: '7', boardItemNo: 'N1', title: '큰 공지', author: '', dateStr: '2099.03.02',
-      isUrgent: false, summaryLines: ['큰 공지'], fullBody: `<p>${'가'.repeat(800_000)}</p>`, attachments: [],
+      summaryLines: ['큰 공지'], fullBody: `<p>${'가'.repeat(800_000)}</p>`, attachments: [],
     };
     await shadowWriteLmsSync(USER, { ...lmsInput([]), todoNotices: [notice] }, { db, now: () => NOW });
     const row = await one(db, ACC, 'SELECT LENGTH(CAST(body_html AS BLOB)) AS n FROM rc_course_notice_body');

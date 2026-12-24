@@ -6,8 +6,13 @@ import type { AccountScope, LocalDbClient, SqlStatement } from '../types';
 
 /** lg_seen.kind */
 export const SEEN_KINDS = {
-  /** 과제·강의·퀴즈. item_key = rc_todo.item_id */
+  /** 과제·퀴즈. item_key = rc_todo.item_id (2.0.0까지는 온라인 강의도 섞여 있음) */
   todo: 'lms_todo',
+  /**
+   * 열린 온라인 강의. 워커만 쓴다: 앱이 받는 전체 목록(all)에는 아직 열리지 않은 강의도 있어,
+   * 앱이 '본 것'으로 적으면 나중에 열렸을 때 알림이 가지 않는다 (목록에 시작일이 없어 앱은 구분하지 못함)
+   */
+  lecture: 'lms_lecture',
   /** LMS 과목·포털 공지. item_key = NoticeItem.id */
   notice: 'lms_notice',
   /** 이룸 교내비교과. item_key = NonsubjectProgram.id */
@@ -22,6 +27,12 @@ export const LEDGER_IMPORT_META_KEY = 'lg_legacy_import_v1';
 
 /** 이 종류의 기준 목록을 한 번 기록했다는 meta 키. 없으면 워커의 첫 회차는 기록만 하고 알리지 않는다 */
 export const seededMetaKey = (kind: SeenKind) => `lg_seeded_${kind}`;
+
+/**
+ * 앱이 이 종류의 LMS 목록을 온전히 받아 본 적이 있다는 meta 키 (목록이 비어 있었어도 남김).
+ * lg_seeded_*는 백그라운드 확인·푸시 설정에 따라 없을 수 있어 앱의 판단에는 쓰지 않는다.
+ */
+export const appBaselineMetaKey = (kind: SeenKind) => `lg_app_baseline_${kind}`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 발송 기록·보낸 마감 알림을 남겨 두는 기간 */
@@ -55,6 +66,20 @@ export function seenKindOfLegacyId(id: string): SeenKind {
   return type === 'assignment' || type === 'lecture' || type === 'quiz' ? SEEN_KINDS.todo : SEEN_KINDS.notice;
 }
 
+const isCourseNoticeId = (id: string) => !id.startsWith('PORTAL_LMS_');
+
+/**
+ * 앱이 알릴 새 항목인지 판단하는 함수를 만든다: 같은 묶음을 전에 받은 적이 있고, 그때 없던 항목만 새것.
+ * 과제·퀴즈 / 과목 공지 / 포털 공지는 요청이 따로 실패할 수 있어 기준도 따로 본다
+ * (첫 동기화에서 포털 공지만 받았다고 다음에 받은 과제를 모두 새것으로 알리지 않게).
+ */
+export function newItemChecker(seen: ReadonlySet<string>, baselines: ReadonlySet<SeenKind>): (id: string) => boolean {
+  const groupOf = (id: string) => (isCourseNoticeId(id) ? seenKindOfLegacyId(id) : 'portal');
+  const known = new Set<string>(baselines);
+  for (const id of seen) known.add(groupOf(id));
+  return id => !seen.has(id) && known.has(groupOf(id));
+}
+
 const validKeys = (keys: readonly unknown[] | undefined): string[] => [
   ...new Set((Array.isArray(keys) ? keys : []).filter((k): k is string => typeof k === 'string' && k !== '')),
 ];
@@ -77,6 +102,7 @@ export async function hasSeen(db: LocalDbClient, account: AccountScope, kind: Se
 /**
  * 본 것으로 기록 (처음 본 시각은 그대로, 마지막 본 시각만 갱신).
  * seeded: 이번 목록이 온전한 기준 목록이면 true → 워커가 다음부터 새 항목을 알린다.
+ * baseline: 앱이 LMS 목록을 온전히 받았으면 true → 앱이 다음부터 새 항목을 알린다 (newItemChecker).
  */
 export async function markSeen(
   db: LocalDbClient,
@@ -84,7 +110,8 @@ export async function markSeen(
   kind: SeenKind,
   keys: readonly string[],
   now: number,
-  seeded = false
+  seeded = false,
+  baseline = false
 ): Promise<void> {
   const st: SqlStatement[] = [];
   for (const key of validKeys(keys)) {
@@ -92,11 +119,16 @@ export async function markSeen(
     st.push({ sql: 'UPDATE lg_seen SET last_seen_at = ? WHERE kind = ? AND item_key = ?', params: [now, kind, key] });
   }
   if (seeded) st.push({ sql: META_INSERT, params: [seededMetaKey(kind), String(now)] });
+  if (baseline) st.push({ sql: META_INSERT, params: [appBaselineMetaKey(kind), String(now)] });
   if (st.length) await db.batch(account, st);
 }
 
 export async function isSeeded(db: LocalDbClient, account: AccountScope, kind: SeenKind): Promise<boolean> {
   return (await db.query(account, 'SELECT value FROM meta WHERE key = ?', [seededMetaKey(kind)])).length > 0;
+}
+
+export async function hasAppBaseline(db: LocalDbClient, account: AccountScope, kind: SeenKind): Promise<boolean> {
+  return (await db.query(account, 'SELECT value FROM meta WHERE key = ?', [appBaselineMetaKey(kind)])).length > 0;
 }
 
 /**
@@ -206,8 +238,6 @@ export interface LegacyLedger {
   /** false면 백그라운드 확인이 꺼져 있으므로 lg_seeded_* 표식을 세팅하지 않음(clearSeeded와 경합 방지) */
   allowSeed?: boolean;
 }
-
-const isCourseNoticeId = (id: string) => !id.startsWith('PORTAL_LMS_');
 
 /**
  * AppStateData → lg_* 1회 이전. meta 표시와 데이터를 batch 하나로 넣어 멱등이고, 이미 있는 행은 덮지 않는다.
