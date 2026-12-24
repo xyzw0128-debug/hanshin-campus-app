@@ -253,6 +253,9 @@ export const MeView: React.FC<MeViewProps> = ({
 
   return (
     <div className="pb-8">
+      {/* 넓은 화면(wide): 왼쪽 학업, 오른쪽 바로가기·앱 */}
+      <div className="wide:grid wide:grid-cols-2 wide:items-start">
+      <div>
       {/* 프로필 */}
       <div className="flex items-center gap-3.5 px-4 pt-2 pb-3.5">
         <div
@@ -447,6 +450,9 @@ export const MeView: React.FC<MeViewProps> = ({
         ))}
       </div>
 
+      </div>
+
+      <div>
       {/* 빠른 이동 */}
       <SectionLabel>빠른 이동</SectionLabel>
       <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
@@ -520,6 +526,9 @@ export const MeView: React.FC<MeViewProps> = ({
           </span>
           <V2Icon name="chev" size={16} className="text-ink-3" />
         </button>
+      </div>
+
+      </div>
       </div>
 
       {/* ================= 서브화면 1: 성적 조회 ================= */}

@@ -214,6 +214,9 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
         })}
       </div>
 
+      {/* 넓은 화면(wide): 왼쪽 달력, 오른쪽 목록 */}
+      <div className="wide:grid wide:grid-cols-2 wide:items-start">
+      <div className="min-w-0">
       {/* 달력 */}
       <div className="grid grid-cols-7 gap-y-0.5 px-4">
         {[...WEEK].map(w => (
@@ -299,6 +302,9 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
         <span aria-hidden="true" className="shrink-0 w-3.5" />
       </div>
 
+      </div>
+
+      <div className="min-w-0">
       {picked !== null && (
         <SectionLabel className="!pt-2" action={{ label: `${month.getMonth() + 1}월 전체 보기`, onClick: () => setPicked(null) }}>
           {new Date(picked).getMonth() + 1}월 {new Date(picked).getDate()}일 일정
@@ -347,6 +353,8 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
           </p>
         </>
       )}
+      </div>
+      </div>
     </div>
   );
 };

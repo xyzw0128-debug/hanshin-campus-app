@@ -4,8 +4,8 @@ import React, { useEffect, useState } from 'react';
 export const EXIT_HINT_EVENT = 'hsBackExitHint';
 const EXIT_HINT_MS = 2000; // MainActivity.EXIT_CONFIRM_WINDOW_MS와 같은 값
 
-/** 하단 탭 바로 위에 뜨는 "한 번 더 누르면 종료" 안내 */
-export const ExitHint: React.FC<{ bottomClass?: string }> = ({ bottomClass = 'bottom-20' }) => {
+/** 하단 탭 바로 위(왼쪽 메뉴일 때는 화면 아래)에 뜨는 "한 번 더 누르면 종료" 안내 */
+export const ExitHint: React.FC<{ bottomClass?: string }> = ({ bottomClass = 'bottom-20 rail:bottom-6' }) => {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
