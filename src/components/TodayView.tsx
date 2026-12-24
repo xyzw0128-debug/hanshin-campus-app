@@ -585,7 +585,9 @@ export const TodayView: React.FC<{
   const totalUnreadNews = unreadCourseNotices.length + unreadSchoolNotices.length;
 
   return (
-    <div className="pb-6">
+    // 넓은 화면(wide): 왼쪽 수업·바로가기·마감, 오른쪽 새 소식
+    <div className="pb-6 wide:grid wide:grid-cols-2 wide:items-start">
+      <div>
       {/* 1. 수업 4상태 히어로 */}
       {renderHero()}
 
@@ -679,8 +681,10 @@ export const TodayView: React.FC<{
         )}
       </section>
 
+      </div>
+
       {/* 4. 펼친 목록: 새 소식 브리핑 */}
-      <section className="px-4 pt-4 pb-3 mt-2.5 border-t-[8px] border-surface" aria-label="새 소식 브리핑">
+      <section className="px-4 pt-4 pb-3 mt-2.5 border-t-[8px] border-surface wide:mt-0 wide:pt-1.5 wide:border-t-0" aria-label="새 소식 브리핑">
         <SectionHeader
           title="새 소식 브리핑"
           icon="notice"

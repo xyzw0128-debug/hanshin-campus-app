@@ -18,6 +18,7 @@ export interface SystemStatus {
 
 interface AppShellPluginInterface {
   setBackState(options: { canGoBack: boolean }): Promise<void>;
+  setWindowTheme(options: { dark: boolean }): Promise<void>;
   armExit(): Promise<void>;
   consumeOpenTarget(): Promise<OpenTarget>;
   getSystemStatus(): Promise<SystemStatus>;
@@ -32,6 +33,7 @@ interface AppShellPluginInterface {
 const AppShell = registerPlugin<AppShellPluginInterface>('AppShell', {
   web: {
     async setBackState() {},
+    async setWindowTheme() {},
     async armExit() {
       window.dispatchEvent(new Event('hsBackExitHint'));
     },
@@ -63,6 +65,9 @@ export async function setNativeBackState(canGoBack: boolean): Promise<void> {
     // 네이티브 플러그인이 없는 이전 빌드: 기본 뒤로가기 동작
   }
 }
+
+/** 웹 화면 바깥(가로에서 카메라 구멍 옆)의 창 배경을 앱 테마에 맞춤 */
+export const setWindowTheme = (dark: boolean) => AppShell.setWindowTheme({ dark }).catch(() => undefined);
 
 export async function armNativeExit(): Promise<void> {
   try {

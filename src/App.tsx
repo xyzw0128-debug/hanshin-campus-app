@@ -52,7 +52,7 @@ import {
   syncNotificationPrefs,
   syncSchoolAlerts,
 } from './services/backgroundSync';
-import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors } from './services/appShell';
+import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors, setWindowTheme } from './services/appShell';
 import { setRootBack, useBackHandler } from './services/backNav';
 import { checkForUpdate, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
 import { usePullToRefresh, PULL_TRIGGER_PX } from './hooks/usePullToRefresh';
@@ -593,6 +593,7 @@ export const App: React.FC = () => {
   const isDark = themeMode === 'dark' || (themeMode === 'system' && systemDark);
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
+    setWindowTheme(isDark);
   }, [isDark]);
 
   // ---------- 하위 화면 · 바텀시트 (DetailBottomSheet는 내부 BottomSheet가 자체 useBackHandler를 등록) ----------
@@ -1977,7 +1978,7 @@ export const App: React.FC = () => {
 
   if (!config) {
     return (
-      <div className="min-h-screen max-w-md mx-auto bg-bg p-4 space-y-4">
+      <div className="min-h-screen max-w-[960px] mx-auto bg-bg p-4 space-y-4">
         <div className="h-12 bg-surface-2 rounded-surface animate-pulse" />
         <div className="grid grid-cols-3 gap-2">
           {[1, 2, 3].map(i => (
@@ -1997,7 +1998,7 @@ export const App: React.FC = () => {
   if (!config.userId || !config.userPw) {
     const page = subpages[subpages.length - 1];
     return (
-      <Suspense fallback={<div className="min-h-screen max-w-md mx-auto bg-bg" />}>
+      <Suspense fallback={<div className="min-h-screen bg-bg" />}>
       <GuestView
         homepage={state.homepage}
         config={config}
@@ -2030,7 +2031,7 @@ export const App: React.FC = () => {
           onClose={() => setSelectedSchool(null)}
         />
         {toastMessage && (
-          <div role="status" className="absolute bottom-[76px] inset-x-5 bg-ink text-bg px-4 py-3 rounded-surface z-[60] text-[13.5px] font-semibold">
+          <div role="status" className="absolute bottom-[76px] rail:bottom-5 inset-x-5 max-w-[480px] mx-auto bg-ink text-bg px-4 py-3 rounded-surface z-[60] text-[13.5px] font-semibold">
             {toastMessage}
           </div>
         )}
@@ -2172,7 +2173,7 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div className="flex flex-col h-screen max-w-md mx-auto bg-bg text-ink overflow-clip relative">
+    <div className="app-frame flex flex-col h-screen bg-bg text-ink overflow-clip relative">
       {/* 동기화 진행 표시 (상단 얇은 막대) */}
       {(isSyncing || isAcademicSyncing) && (
         <div className="absolute top-0 inset-x-0 h-0.5 z-40 overflow-hidden bg-accent-soft">
@@ -2182,7 +2183,7 @@ export const App: React.FC = () => {
 
       {/* 토스트 (M9: z-[60]으로 바텀시트 z-50 위에 표시) */}
       {toastMessage && (
-        <div className="absolute bottom-[76px] inset-x-5 bg-ink text-bg px-4 py-3 rounded-surface z-[60] flex items-center gap-2 text-[13.5px] font-semibold shadow-sheet">
+        <div className="absolute bottom-[76px] rail:bottom-5 inset-x-5 max-w-[480px] mx-auto bg-ink text-bg px-4 py-3 rounded-surface z-[60] flex items-center gap-2 text-[13.5px] font-semibold shadow-sheet">
           <span className="flex-1">{toastMessage}</span>
           {toastUndo && (
             <button
@@ -2220,7 +2221,7 @@ export const App: React.FC = () => {
         ref={contentRef}
         data-scroll
         onScroll={e => setHeaderScrolled(e.currentTarget.scrollTop > 4)}
-        className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pt-1 pb-7 bg-bg"
+        className="page-col flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pt-1 pb-7 bg-bg"
       >
         {/* 당겨서 새로고침 표시 */}
         {pullDistance > 0 && (

@@ -223,11 +223,11 @@ export const GuestView: React.FC<{
   };
 
   return (
-    <div className="flex flex-col h-screen max-w-md mx-auto bg-bg text-ink overflow-hidden relative">
+    <div className="app-frame flex flex-col h-screen bg-bg text-ink overflow-hidden relative">
       <div
         ref={scrollRef}
         onScroll={e => setScrolled(e.currentTarget.scrollTop > 4)}
-        className="flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pb-7"
+        className="page-col flex-1 overflow-y-auto overflow-x-hidden no-scrollbar pb-7"
       >
         {/* ================= 오늘 (게스트) ================= */}
         {activeTab === 'today' && (
@@ -247,6 +247,8 @@ export const GuestView: React.FC<{
               onLoginClick={p.onLogin}
             />
 
+            <div className="wide:grid wide:grid-cols-2 wide:items-start">
+            <div>
             {/* 게스트 히어로 */}
             <div className="mx-4 mt-1.5 p-3.5 rounded-card bg-surface grid grid-cols-[auto_1fr] gap-3 items-start">
               <span className="w-[38px] h-[38px] rounded-card bg-accent-soft text-accent-ink grid place-items-center">
@@ -318,8 +320,10 @@ export const GuestView: React.FC<{
               )}
             </section>
 
+            </div>
+
             {/* 펼친 목록: 다가오는 학사일정 */}
-            <section className="px-4 pt-4 pb-3 mt-2.5 border-t-[8px] border-surface" aria-label="다가오는 학사일정">
+            <section className="px-4 pt-4 pb-3 mt-2.5 border-t-[8px] border-surface wide:mt-0 wide:pt-1.5 wide:border-t-0" aria-label="다가오는 학사일정">
               <SectionHeader
                 title="다가오는 학사일정"
                 icon="cal"
@@ -345,6 +349,7 @@ export const GuestView: React.FC<{
                 <div className="py-6 text-center text-[13px] text-ink-3">{emptyHint}</div>
               )}
             </section>
+            </div>
           </div>
         )}
 
@@ -473,6 +478,8 @@ export const GuestView: React.FC<{
               trailing={<HeaderIconButton icon="gear" label="설정" onClick={() => setSettingsOpen(true)} />}
             />
 
+            <div className="wide:grid wide:grid-cols-2 wide:items-start">
+            <div>
             <div className="mx-4 mt-1 px-[18px] pt-5 pb-4 rounded-[16px] bg-surface flex flex-col items-center text-center gap-1.5">
               <span className="w-[52px] h-[52px] rounded-[16px] bg-accent-soft text-accent-ink grid place-items-center">
                 <V2Icon name="person" size={26} />
@@ -539,6 +546,9 @@ export const GuestView: React.FC<{
               </button>
             </div>
 
+            </div>
+
+            <div>
             <SectionLabel>빠른 이동</SectionLabel>
             <div className="mx-4 rounded-surface bg-surface overflow-hidden divide-y divide-line">
               {QUICK_LINKS.map(q => (
@@ -589,6 +599,8 @@ export const GuestView: React.FC<{
                   </span>
                 </button>
               ))}
+            </div>
+            </div>
             </div>
           </div>
         )}
@@ -649,9 +661,9 @@ export const GuestView: React.FC<{
           role="dialog"
           aria-modal="true"
           aria-label="공개 정보 검색"
-          className="fixed inset-0 max-w-md mx-auto z-40 bg-bg flex flex-col v2-view-in"
+          className="app-overlay fixed inset-0 z-40 bg-bg flex flex-col v2-view-in"
         >
-          <div className="flex items-center gap-1 pl-3 pr-2 py-2 shrink-0">
+          <div className="page-bar [--bar-l:12px] flex items-center gap-1 py-2 shrink-0">
             <label className="flex-1 flex items-center gap-2 h-11 px-3 rounded-surface bg-surface text-ink-3">
               <V2Icon name="search" size={18} />
               <input
@@ -673,7 +685,7 @@ export const GuestView: React.FC<{
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto no-scrollbar pb-8">
+          <div className="page-col flex-1 overflow-y-auto no-scrollbar pb-8">
             {!searchQ.trim() ? (
               <div className="px-4 pt-2">
                 <div className="text-[12px] font-semibold text-ink-2 mb-2">추천 검색어</div>

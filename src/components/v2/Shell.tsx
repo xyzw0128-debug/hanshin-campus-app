@@ -4,7 +4,8 @@ import type { V2Tab } from '../../utils/v2Nav';
 import { V2Icon, type V2IconName } from './Icons';
 
 /* ============================================================================
-   BottomNav — v2 5탭 하단 내비게이션 (오늘 · 학습 · 수업 · 캠퍼스 · 나)
+   BottomNav — v2 5탭 내비게이션 (오늘 · 학습 · 수업 · 캠퍼스 · 나)
+   폭 600px부터(가로로 든 폰·태블릿)는 화면 왼쪽 세로 메뉴가 된다
    ============================================================================ */
 const NAV_TABS: ReadonlyArray<{ id: V2Tab; label: string; icon: V2IconName }> = [
   { id: 'today', label: '오늘', icon: 'tabToday' },
@@ -31,7 +32,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   <nav
     role="tablist"
     aria-label="주요 메뉴"
-    className="shrink-0 h-[66px] px-1.5 pb-1 grid grid-cols-5 bg-[var(--nav)] shadow-nav backdrop-blur-md relative z-20"
+    className="app-nav shrink-0 h-[66px] px-1.5 pb-1 grid grid-cols-5 bg-[var(--nav)] shadow-nav backdrop-blur-md relative z-20 rail:absolute rail:inset-y-0 rail:left-0 rail:h-auto rail:pr-0 rail:py-1 rail:grid-cols-1 rail:auto-rows-[minmax(48px,64px)] rail:[align-content:safe_center] rail:overflow-y-auto rail:no-scrollbar rail:shadow-none rail:border-r rail:border-line"
   >
     {NAV_TABS.map(tab => {
       const selected = activeTab === tab.id;
@@ -52,7 +53,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           {selected && (
             <span
               aria-hidden="true"
-              className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-b-[3px] bg-accent"
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-b-[3px] bg-accent rail:top-1/2 rail:left-0 rail:translate-x-0 rail:-translate-y-1/2 rail:w-[2.5px] rail:h-6 rail:rounded-none rail:rounded-r-[3px]"
             />
           )}
           <span
@@ -139,7 +140,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   trailing,
 }) => (
   <header
-    className={`sticky top-0 z-10 min-h-[56px] pl-4 pr-2 py-2 flex items-center gap-1 bg-bg/[0.92] backdrop-blur-md transition-shadow ${
+    className={`page-bar sticky top-0 z-10 min-h-[56px] py-2 flex items-center gap-1 bg-bg/[0.92] backdrop-blur-md transition-shadow ${
       scrolled ? 'shadow-[0_1px_0_var(--line)]' : ''
     }`}
   >
@@ -210,12 +211,12 @@ export const SubScreen: React.FC<SubScreenProps> = ({
     <div
       data-no-tab-swipe
       data-no-pull-refresh
-      className="fixed inset-0 max-w-md mx-auto bg-bg flex flex-col v2-view-in"
+      className="app-overlay fixed inset-0 bg-bg flex flex-col v2-view-in"
       style={{ zIndex }}
     >
       {!hideHeader && (
         <header
-          className={`shrink-0 min-h-[56px] pl-1 pr-2 py-1.5 flex items-center gap-0.5 bg-bg relative z-10 transition-shadow ${
+          className={`page-bar [--bar-l:4px] shrink-0 min-h-[56px] py-1.5 flex items-center gap-0.5 bg-bg relative z-10 transition-shadow ${
             scrolled ? 'shadow-[0_1px_0_var(--line)]' : ''
           }`}
         >
@@ -233,7 +234,7 @@ export const SubScreen: React.FC<SubScreenProps> = ({
       )}
       <div
         onScroll={e => setScrolled(e.currentTarget.scrollTop > 4)}
-        className="flex-1 overflow-y-auto overflow-x-hidden pb-10 no-scrollbar overscroll-contain"
+        className="page-col flex-1 overflow-y-auto overflow-x-hidden pb-10 no-scrollbar overscroll-contain"
       >
         {children}
       </div>
@@ -297,7 +298,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     <div
       data-no-tab-swipe
       data-no-pull-refresh
-      className="fixed inset-0 z-50 max-w-md mx-auto flex flex-col justify-end"
+      className="fixed inset-0 z-50 flex flex-col justify-end"
     >
       <div
         className="absolute inset-0 bg-[var(--scrim)] transition-opacity"
@@ -309,7 +310,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         aria-modal="true"
         aria-label={ariaLabel}
         style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
-        className={`relative max-h-[90%] flex flex-col bg-[var(--sheet)] rounded-t-sheet shadow-sheet ${
+        className={`relative w-full max-w-[560px] mx-auto max-h-[90%] flex flex-col bg-[var(--sheet)] rounded-t-sheet shadow-sheet ${
           dragY > 0 ? '' : 'transition-transform duration-300'
         }`}
       >
@@ -340,7 +341,7 @@ export const Toast: React.FC<{
   <div
     role="status"
     aria-live="polite"
-    className={`fixed left-4 right-4 bottom-[82px] max-w-[calc(28rem-2rem)] mx-auto z-[60] flex items-center gap-2.5 px-3.5 py-3 rounded-card bg-ink text-bg text-[13px] font-medium pointer-events-none transition-all duration-200 ${
+    className={`fixed left-4 right-4 bottom-[82px] rail:bottom-5 max-w-[480px] mx-auto z-[60] flex items-center gap-2.5 px-3.5 py-3 rounded-card bg-ink text-bg text-[13px] font-medium pointer-events-none transition-all duration-200 ${
       message ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2.5'
     }`}
   >

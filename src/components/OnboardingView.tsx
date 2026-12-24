@@ -71,7 +71,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
   return (
     <SubScreen title="로그인" onBack={close} zIndex={40}>
-    <div className="px-5 pt-2 min-h-full text-ink flex flex-col">
+    <div className="w-full max-w-[420px] mx-auto px-5 pt-2 min-h-full text-ink flex flex-col">
       <div className="self-center w-[60px] h-[60px] rounded-[18px] bg-accent text-on-accent grid place-items-center text-[26px] font-extrabold shadow-sm">
         한
       </div>

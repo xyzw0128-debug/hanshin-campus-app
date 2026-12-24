@@ -374,7 +374,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
       viewBox={`0 0 ${w} ${h}`}
       role="img"
       aria-label={`${courseName} 주차별 출결`}
-      className={`block w-full h-auto ${className}`}
+      className={`block w-full max-w-[480px] h-auto ${className}`}
     >
       {curIdx >= 0 && curIdx < weeks && (
         <rect
@@ -473,7 +473,7 @@ export const CreditRuler: React.FC<{
       viewBox={`0 -6 ${W} 64`}
       role="img"
       aria-label={`졸업 학점 ${acquired}/${required}`}
-      className={`block w-full h-auto overflow-visible ${className}`}
+      className={`block w-full max-w-[480px] mx-auto h-auto overflow-visible ${className}`}
     >
       <rect x={0} y={by} width={W} height={bh} rx={3} fill="var(--surface-2)" />
       {segs.map((seg, i) => (
@@ -590,7 +590,7 @@ export const GpaTrendChart: React.FC<{
       width="100%"
       role="img"
       aria-label={masked ? '학기별 평점 추이 (가려짐)' : '학기별 평점 추이'}
-      className={`select-none ${className}`}
+      className={`block max-w-[480px] mx-auto select-none ${className}`}
     >
       {guides.map((g, idx) => (
         <g key={idx}>

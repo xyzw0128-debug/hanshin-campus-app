@@ -10,6 +10,11 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
+      // 폭으로만 나눈다. 방향(orientation)으로 나누면 세로 폰에서 키보드가 올라올 때 가로로 잘못 잡힌다
+      screens: {
+        rail: '600px', // 가로로 든 폰·태블릿: 하단 탭 → 왼쪽 세로 메뉴 (index.css .app-frame과 같은 값)
+        wide: '840px', // 큰 폰 가로·태블릿 가로: 오늘·나·일정을 두 단으로
+      },
       colors: {
         // v2 시맨틱 컬러 (src/index.css :root / .dark)
         bg: rgb('bg'),

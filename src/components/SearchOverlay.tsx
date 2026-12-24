@@ -193,9 +193,9 @@ export const SearchOverlay: React.FC<{
       role="dialog"
       aria-modal="true"
       aria-label="통합 검색"
-      className="fixed inset-0 max-w-md mx-auto z-40 flex flex-col bg-bg v2-view-in"
+      className="app-overlay fixed inset-0 z-40 flex flex-col bg-bg v2-view-in"
     >
-      <div className="flex items-center gap-1 pl-3 pr-2 py-2 shrink-0">
+      <div className="page-bar [--bar-l:12px] flex items-center gap-1 py-2 shrink-0">
         <label className="flex-1 flex items-center gap-2 h-11 px-3 rounded-surface bg-surface text-ink-3">
           <V2Icon name="search" size={18} />
           <input
@@ -228,7 +228,7 @@ export const SearchOverlay: React.FC<{
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto no-scrollbar pb-8">
+      <div className="page-col flex-1 overflow-y-auto no-scrollbar pb-8">
         {!q ? (
           <div className="px-4 pt-3">
             <div className="text-[12px] font-semibold text-ink-2 mb-2">추천 검색어</div>

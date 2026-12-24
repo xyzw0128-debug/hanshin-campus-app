@@ -158,6 +158,43 @@
   scrollbar-width: none;
 }
 
+/* ============================================================================
+   화면 폭 (세로 폰 · 가로 폰 · 태블릿)
+   - 화면(.app-frame, .app-overlay)은 항상 전체 폭. 본문은 --page-w 안에서 가운데 정렬
+   - .page-col: 스크롤 영역, .page-bar: 상단 바(왼쪽 16px·오른쪽 8px 기본 여백 포함)
+   - --sal/--sar: 가로에서 카메라 구멍·내비게이션 바에 가려지지 않게 두는 여백
+   ============================================================================ */
+.app-frame,
+.app-overlay {
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --page-w: 960px;
+}
+.app-overlay {
+  --page-w: 720px;
+}
+.app-nav {
+  --sal: env(safe-area-inset-left, 0px);
+}
+@media (min-width: 600px) {
+  .app-frame {
+    --sal: 0px; /* 왼쪽 여백은 세로 메뉴가 맡음 */
+    padding-left: calc(72px + env(safe-area-inset-left, 0px));
+  }
+  .app-nav {
+    width: calc(72px + var(--sal));
+    padding-left: var(--sal);
+  }
+}
+.page-col {
+  padding-left: max(var(--sal, 0px), calc((100% - var(--page-w, 960px)) / 2));
+  padding-right: max(var(--sar, 0px), calc((100% - var(--page-w, 960px)) / 2));
+}
+.page-bar {
+  padding-left: calc(var(--bar-l, 16px) + max(var(--sal, 0px), calc((100% - var(--page-w, 960px)) / 2)));
+  padding-right: calc(8px + max(var(--sar, 0px), calc((100% - var(--page-w, 960px)) / 2)));
+}
+
 body {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;

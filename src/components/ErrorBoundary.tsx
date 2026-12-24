@@ -36,7 +36,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       this.state.error.message || ''
     );
     return (
-      <div className="min-h-screen max-w-md mx-auto bg-surface flex flex-col items-center justify-center p-8 text-center space-y-4">
+      <div className="min-h-screen bg-surface flex flex-col items-center justify-center p-8 text-center space-y-4">
         <div className="w-14 h-14 rounded-2xl bg-amber-100 dark:bg-amber-950/60 flex items-center justify-center">
           <AlertTriangle className="w-7 h-7 text-soon" />
         </div>

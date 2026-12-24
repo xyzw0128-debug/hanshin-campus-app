@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -28,6 +30,14 @@ public class AppShellPlugin extends Plugin {
     @PluginMethod
     public void setBackState(PluginCall call) {
         MainActivity.webCanGoBack = Boolean.TRUE.equals(call.getBoolean("canGoBack", false));
+        call.resolve();
+    }
+
+    /** 창 배경을 앱 테마에 맞춤. 가로에서 카메라 구멍 옆처럼 웹 화면이 닿지 않는 곳에 다른 색 띠가 보이지 않게 (index.css --bg와 같은 값) */
+    @PluginMethod
+    public void setWindowTheme(PluginCall call) {
+        int color = Color.parseColor(Boolean.TRUE.equals(call.getBoolean("dark", false)) ? "#0D0F15" : "#FFFFFF");
+        getActivity().runOnUiThread(() -> getActivity().getWindow().setBackgroundDrawable(new ColorDrawable(color)));
         call.resolve();
     }
 
