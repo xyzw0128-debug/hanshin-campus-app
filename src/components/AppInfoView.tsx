@@ -94,13 +94,19 @@ const UpdateRow: React.FC = () => {
     const { title, body, action, pageLink } = updateView(update.version, CURRENT_VERSION, updateState, canUpdateInApp(update));
     return (
       <>
-        <NavRow
-          title={title}
-          description={body}
-          value={action?.label}
-          external={action?.kind === 'page'}
-          onClick={() => action && runUpdateAction(action.kind, update)}
-        />
+        {action ? (
+          <NavRow
+            title={title}
+            description={body}
+            value={action.label}
+            external={action.kind === 'page'}
+            onClick={() => runUpdateAction(action.kind, update)}
+          />
+        ) : (
+          <div role="status" className="min-h-[56px] flex items-center px-4 py-2.5">
+            <RowText title={title} description={body} />
+          </div>
+        )}
         {pageLink && <NavRow title={pageLink} external onClick={() => openExternal(update.url)} />}
       </>
     );

@@ -349,11 +349,11 @@ console.log('V2 Foundation 8: Security hardening regression (M-1, M-3, M-4, L-3)
   // 받거나 설치하는 중에는 버튼도 닫기도 없음. 확인 창을 놓쳤으면 다시 열 수 있어야 함
   for (const p of ['download', 'install']) assert(view(p).busy && view(p).action === null, p);
   assert(!view('confirm').busy && view('confirm').action.kind === 'start');
-  for (const p of ['cancelled', 'blocked', 'storage', 'network']) assert.strictEqual(view(p).action.kind, 'start', p);
-  for (const p of ['conflict', 'failed']) assert.strictEqual(view(p).action.kind, 'page', p);
+  for (const p of ['cancelled', 'blocked', 'storage', 'network', 'failed']) assert.strictEqual(view(p).action.kind, 'start', p);
+  assert.strictEqual(view('conflict').action.kind, 'page');
   // 릴리스 페이지 링크는 처음과 실패했을 때만 (권한·확인 창 단계에서는 할 일 하나만)
-  for (const p of ['idle', 'cancelled', 'blocked', 'storage', 'network']) assert(view(p).pageLink, p);
-  for (const p of ['permission', 'download', 'install', 'confirm', 'conflict', 'failed']) assert.strictEqual(view(p).pageLink, null, p);
+  for (const p of ['idle', 'cancelled', 'blocked', 'storage', 'network', 'failed']) assert(view(p).pageLink, p);
+  for (const p of ['permission', 'download', 'install', 'confirm', 'conflict']) assert.strictEqual(view(p).pageLink, null, p);
   assert(view('blocked', { manufacturer: 'samsung' }).body.includes('보안 위험 자동 차단'));
   assert(!view('blocked', { manufacturer: 'Google' }).body.includes('자동 차단'));
 

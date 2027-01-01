@@ -9,6 +9,7 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.pm.PackageInfoCompat;
 
 import org.json.JSONException;
@@ -240,7 +241,7 @@ final class AppUpdater {
             session.commit(result.getIntentSender());
             committed = true;
         } finally {
-            if (!committed) abandon(installer, id);
+            if (!committed) cancelInstall(context);
         }
     }
 
@@ -261,6 +262,11 @@ final class AppUpdater {
         } catch (RuntimeException ignored) {
             // 이미 끝난 세션
         }
+    }
+
+    /** 화면이 없어짐: 진행 중인 설치는 그대로 두고 결과만 받지 않음 (끝나면 onPackageReplaced가 알림) */
+    static synchronized void detach(Listener gone) {
+        if (listener == gone) listener = null;
     }
 
     /** UpdateInstallReceiver가 부름 */
@@ -298,6 +304,8 @@ final class AppUpdater {
 
     /** 백그라운드 확인 때 12시간에 한 번. 같은 버전은 한 번만 알림. 보내는 정보 없음 */
     static void checkInBackground(Context context) {
+        // 알림을 못 띄우면 '알린 버전'으로 남기지 않게 확인도 하지 않음
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
         SharedPreferences p = prefs(context);
         long now = System.currentTimeMillis();
         long last = p.getLong(PREF_CHECKED_AT, 0L);
@@ -324,7 +332,7 @@ final class AppUpdater {
         if (!tag.matches("[vV]?\\d+(\\.\\d+)*") || assets == null) return null;
         for (int i = 0; i < assets.length(); i++) {
             JSONObject a = assets.optJSONObject(i);
-            if (a != null && a.optString("name").endsWith(".apk")) return tag.replaceFirst("^[vV]", "");
+            if (a != null && a.optString("name").endsWith(".apk") && "uploaded".equals(a.optString("state")) && a.optLong("size") > 0) return tag.replaceFirst("^[vV]", "");
         }
         return null;
     }

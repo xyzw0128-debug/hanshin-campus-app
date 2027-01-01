@@ -27,14 +27,21 @@ const AppUpdate = registerPlugin<AppUpdatePluginInterface>('AppUpdate');
 const WAITING_KEY = 'hs_update_waiting';
 const WAITING_MS = 10 * 60 * 1000;
 
-let state: UpdateState = { phase: 'idle', percent: 0, manufacturer: '' };
+/** 설치기가 결과를 알려 주지 않을 때 기다리는 시간. 정상이면 그 전에 앱이 닫히거나 확인 창이 뜸 */
+const INSTALL_TIMEOUT_MS = 90_000;
+
+const IDLE: UpdateState = { phase: 'idle', percent: 0, manufacturer: '' };
+let state = IDLE;
 const listeners = new Set<() => void>();
 /** 다시 누르면 이전 시도의 결과는 버림 */
 let attempt = 0;
 let listening = false;
+let installTimer: ReturnType<typeof setTimeout> | undefined;
 
 function set(next: Partial<UpdateState>) {
   state = { ...state, ...next };
+  clearTimeout(installTimer);
+  if (state.phase === 'install') installTimer = setTimeout(() => set({ phase: 'failed' }), INSTALL_TIMEOUT_MS);
   listeners.forEach(l => l());
 }
 
@@ -49,14 +56,16 @@ export const useUpdateState = (): UpdateState =>
 
 export const canUpdateInApp = (info: UpdateInfo) => isNativeApp() && !!info.apk;
 
+const isWorking = () => state.phase === 'download' || state.phase === 'install';
+
 async function startUpdate(info: UpdateInfo): Promise<void> {
-  if (!info.apk || state.phase === 'download' || state.phase === 'install') return;
+  if (!info.apk || isWorking()) return;
   const mine = ++attempt;
   set({ phase: 'download', percent: 0 });
   try {
     if (!listening) {
-      listening = true;
       await AppUpdate.addListener('updateState', e => set({ phase: e.phase, percent: e.percent }));
+      listening = true;
     }
     const r = await AppUpdate.install({ version: info.version, ...info.apk });
     debugLog('update', `결과 ${r.status}`);
@@ -70,6 +79,10 @@ async function startUpdate(info: UpdateInfo): Promise<void> {
 
 async function openInstallPermission(info: UpdateInfo): Promise<void> {
   try {
+    if ((await AppUpdate.canInstall()).allowed) {
+      startUpdate(info);
+      return;
+    }
     localStorage.setItem(WAITING_KEY, JSON.stringify({ version: info.version, at: Date.now() }));
     await AppUpdate.openInstallPermission();
   } catch {
@@ -78,22 +91,36 @@ async function openInstallPermission(info: UpdateInfo): Promise<void> {
   }
 }
 
-/** 설치 허용 설정에서 돌아왔을 때: 허용했으면 이어서 업데이트 */
-export async function resumeUpdate(info: UpdateInfo): Promise<void> {
-  if (!canUpdateInApp(info)) return;
+/** 설치 허용 설정으로 보낸 버전 (10분 안). 없으면 null */
+function waitingVersion(): string | null {
   try {
-    const waiting = JSON.parse(localStorage.getItem(WAITING_KEY) || 'null') as { version: string; at: number } | null;
-    if (!waiting) return;
-    if (waiting.version !== info.version || Date.now() - waiting.at > WAITING_MS) {
-      localStorage.removeItem(WAITING_KEY);
-      return;
-    }
-    if (!(await AppUpdate.canInstall()).allowed) return;
+    const w = JSON.parse(localStorage.getItem(WAITING_KEY) || 'null') as { version: string; at: number } | null;
+    if (w && Date.now() - w.at <= WAITING_MS) return w.version;
     localStorage.removeItem(WAITING_KEY);
-    await startUpdate(info);
+  } catch {}
+  return null;
+}
+
+export const isUpdateWaiting = () => waitingVersion() !== null;
+
+/** 설치 허용 설정에서 돌아왔을 때: 허용했으면 이어서 업데이트를 시작하고 true */
+export async function resumeUpdate(info: UpdateInfo): Promise<boolean> {
+  if (!canUpdateInApp(info) || waitingVersion() !== info.version) return false;
+  try {
+    if (!(await AppUpdate.canInstall()).allowed) return false;
   } catch {
-    // 이어서 하지 못하면 안내의 버튼으로 다시 시작
+    return false;
   }
+  localStorage.removeItem(WAITING_KEY);
+  startUpdate(info);
+  return true;
+}
+
+/** 안내를 닫음: 다음에 다시 열면 처음 상태부터 */
+export function resetUpdate(): void {
+  if (isWorking()) return;
+  attempt++;
+  set(IDLE);
 }
 
 /** 안내의 버튼을 눌렀을 때 */

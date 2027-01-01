@@ -1,11 +1,13 @@
 package kr.ac.hs.lmsnotifier;
 
-import android.content.ActivityNotFoundException;
+import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+
+import androidx.lifecycle.Lifecycle;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -24,17 +26,72 @@ import java.util.concurrent.Executors;
  * 성공하면 시스템이 앱을 닫으므로 답하지 못할 수 있다. 도중 상태는 updateState 이벤트로: download(percent) · install · confirm
  */
 @CapacitorPlugin(name = "AppUpdate")
-public class AppUpdatePlugin extends Plugin implements AppUpdater.Listener {
+public class AppUpdatePlugin extends Plugin {
     private static final String STATE_EVENT = "updateState";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    /** 답을 기다리는 호출과, 내려받는 중인지 (둘 다 synchronized) */
-    private PluginCall pending;
-    private boolean downloading;
+    /** 지금 시도. 다시 누르면 새 시도로 바뀌고, 이전 시도에 늦게 온 결과는 버림 */
+    private Attempt current;
+    /** 내려받기부터 설치기에 넘기기까지 (그동안은 다시 시작할 수 없음) */
+    private boolean working;
+    /** 화면이 가려져 있을 때 온 확인 창. Android 10부터 백그라운드에서 연 화면은 말없이 버려지므로 돌아오면 엶 */
+    private Intent waitingConfirm;
+
+    private final class Attempt implements AppUpdater.Listener {
+        final PluginCall call;
+
+        Attempt(PluginCall call) {
+            this.call = call;
+        }
+
+        @Override
+        public void onInstallStatus(int status, String message, Intent confirm) {
+            switch (status) {
+                case PackageInstaller.STATUS_PENDING_USER_ACTION:
+                    openConfirm(this, confirm);
+                    return;
+                case PackageInstaller.STATUS_SUCCESS:
+                    finish(this, "installed");
+                    return;
+                case PackageInstaller.STATUS_FAILURE_ABORTED:
+                    finish(this, "cancelled");
+                    return;
+                case PackageInstaller.STATUS_FAILURE_BLOCKED:
+                    finish(this, "blocked");
+                    return;
+                case PackageInstaller.STATUS_FAILURE_CONFLICT:
+                case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
+                    finish(this, "conflict");
+                    return;
+                case PackageInstaller.STATUS_FAILURE_STORAGE:
+                    finish(this, "storage");
+                    return;
+                default:
+                    log("install failure " + status + ": " + message);
+                    finish(this, "failed");
+            }
+        }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        Intent confirm;
+        Attempt attempt;
+        synchronized (this) {
+            confirm = waitingConfirm;
+            attempt = current;
+            waitingConfirm = null;
+        }
+        if (confirm != null && attempt != null) openConfirm(attempt, confirm);
+    }
 
     @Override
     protected void handleOnDestroy() {
         executor.shutdownNow();
+        synchronized (this) {
+            if (current != null) AppUpdater.detach(current);
+            current = null;
+        }
     }
 
     @PluginMethod
@@ -48,12 +105,8 @@ public class AppUpdatePlugin extends Plugin implements AppUpdater.Listener {
     @PluginMethod
     public void openInstallPermission(PluginCall call) {
         Uri pkg = Uri.parse("package:" + getContext().getPackageName());
-        try {
-            getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg));
-            call.resolve();
-        } catch (ActivityNotFoundException | SecurityException e) {
-            call.reject("설정 화면을 열 수 없습니다.");
-        }
+        if (open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))) call.resolve();
+        else call.reject("설정 화면을 열 수 없습니다.");
     }
 
     @PluginMethod
@@ -70,21 +123,35 @@ public class AppUpdatePlugin extends Plugin implements AppUpdater.Listener {
             resolve(call, "permission");
             return;
         }
+        Attempt attempt = new Attempt(call);
+        Attempt previous;
         synchronized (this) {
-            if (downloading) {
+            if (working) {
                 call.reject("이미 업데이트를 받고 있습니다.");
                 return;
             }
-            finish("cancelled"); // 확인 창을 닫지 않고 다시 누름: 이전 호출을 끝내고 새로 시작
-            downloading = true;
-            pending = call;
+            working = true;
+            previous = current;
+            current = attempt;
+            waitingConfirm = null;
         }
-        executor.execute(() -> run(url, sha256, size, version));
+        if (previous != null) resolve(previous.call, "cancelled"); // 확인 창에 답하지 않고 다시 누름
+        executor.execute(() -> {
+            String error;
+            try {
+                error = run(attempt, url, sha256, size, version);
+            } finally {
+                synchronized (this) {
+                    working = false;
+                }
+            }
+            if (error != null) finish(attempt, error);
+        });
     }
 
-    private void run(String url, String sha256, long size, String version) {
-        File apk = null;
-        String error = null;
+    /** 받아서 설치기에 넘김. 넘겼으면 null, 못 했으면 이유 */
+    private String run(Attempt attempt, String url, String sha256, long size, String version) {
+        File apk;
         try {
             int[] shown = {-1};
             apk = AppUpdater.fetchVerified(getContext(), url, sha256, size, (received, total) -> {
@@ -96,67 +163,58 @@ public class AppUpdatePlugin extends Plugin implements AppUpdater.Listener {
             });
         } catch (IOException | RuntimeException e) {
             log("download failed: " + e.getMessage());
-            error = "network";
+            return "network";
         }
+        try {
+            if (!AppUpdater.isNewerBuild(getContext(), apk)) {
+                log("not a newer build of this app");
+                return "failed";
+            }
+            emit("install", 100);
+            AppUpdater.install(getContext(), apk, version, attempt);
+            return null;
+        } catch (IOException | RuntimeException e) {
+            log("install failed: " + e.getMessage());
+            return "failed";
+        }
+    }
+
+    /** 시스템 확인 창 (메인 스레드) */
+    private void openConfirm(Attempt attempt, Intent confirm) {
         synchronized (this) {
-            downloading = false;
-        }
-        if (apk != null) {
-            try {
-                if (!AppUpdater.isNewerBuild(getContext(), apk)) {
-                    log("not a newer build of this app");
-                    error = "failed";
-                } else {
-                    emit("install", 100);
-                    AppUpdater.install(getContext(), apk, version, this);
-                }
-            } catch (IOException | RuntimeException e) {
-                log("install failed: " + e.getMessage());
-                error = "failed";
+            if (attempt != current) return;
+            if (confirm != null && !isVisible()) {
+                waitingConfirm = confirm;
+                return;
             }
         }
-        if (error != null) finish(error);
+        if (confirm != null && open(confirm)) emit("confirm", 100);
+        else finish(attempt, "failed");
     }
 
-    @Override
-    public void onInstallStatus(int status, String message, Intent confirm) {
-        switch (status) {
-            case PackageInstaller.STATUS_PENDING_USER_ACTION:
-                emit("confirm", 100);
-                if (confirm == null || getActivity() == null) return;
-                try {
-                    getActivity().startActivity(confirm);
-                } catch (ActivityNotFoundException | SecurityException e) {
-                    log("cannot open confirm: " + e.getClass().getSimpleName());
-                    finish("failed");
-                }
-                return;
-            case PackageInstaller.STATUS_SUCCESS:
-                finish("installed");
-                return;
-            case PackageInstaller.STATUS_FAILURE_ABORTED:
-                finish("cancelled");
-                return;
-            case PackageInstaller.STATUS_FAILURE_BLOCKED:
-                finish("blocked");
-                return;
-            case PackageInstaller.STATUS_FAILURE_CONFLICT:
-            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
-                finish("conflict");
-                return;
-            case PackageInstaller.STATUS_FAILURE_STORAGE:
-                finish("storage");
-                return;
-            default:
-                log("install failure " + status + ": " + message);
-                finish("failed");
+    private boolean isVisible() {
+        return getActivity() != null && getActivity().getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+    }
+
+    private boolean open(Intent intent) {
+        Activity activity = getActivity();
+        if (activity == null) return false;
+        try {
+            activity.startActivity(intent);
+            return true;
+        } catch (RuntimeException e) { // 화면이 없거나 막힌 기기
+            log("cannot open " + intent.getAction() + ": " + e.getClass().getSimpleName());
+            return false;
         }
     }
 
-    private synchronized void finish(String status) {
-        PluginCall call = pending;
-        pending = null;
-        if (call != null) resolve(call, status);
+    private void finish(Attempt attempt, String status) {
+        synchronized (this) {
+            if (attempt != current) return;
+            current = null;
+            waitingConfirm = null;
+        }
+        resolve(attempt.call, status);
     }
 
     private static void resolve(PluginCall call, String status) {

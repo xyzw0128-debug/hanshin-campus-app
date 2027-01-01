@@ -35,7 +35,7 @@ import {
 import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors, setWindowTheme } from './services/appShell';
 import { setRootBack, useBackHandler } from './services/backNav';
 import { checkForUpdate, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
-import { resumeUpdate } from './services/appUpdate';
+import { isUpdateWaiting, resetUpdate, resumeUpdate } from './services/appUpdate';
 import { usePullToRefresh, PULL_TRIGGER_PX } from './hooks/usePullToRefresh';
 import { useSwipeTabs } from './hooks/useSwipeTabs';
 import { useNow } from './hooks/useNow';
@@ -2124,15 +2124,15 @@ export const App: React.FC = () => {
     if (!syncPaused) setPcBannerDismissed(false);
   }, [syncPaused]);
   useEffect(() => {
-    if (!loggedIn) return;
-    // 앱을 켜 둔 채 며칠 쓰는 경우도 있으므로 화면에 돌아올 때도 확인 (GitHub 요청은 12시간에 한 번)
-    const check = () => {
-      if (document.visibilityState !== 'visible') return;
-      checkForUpdate().then(info => {
-        if (!info) return;
-        if (!isUpdateDismissed(info.version)) setUpdateInfo(info);
-        resumeUpdate(info);
-      });
+    // 앱을 켜 둔 채 며칠 쓰는 경우도 있으므로 화면에 돌아올 때도 확인 (GitHub 요청은 12시간에 한 번).
+    // 로그인 전에는 앱 정보에서 시작한 업데이트를 이어서 할 때만
+    const check = async () => {
+      if (document.visibilityState !== 'visible' || (!loggedIn && !isUpdateWaiting())) return;
+      const info = await checkForUpdate();
+      if (!info) return;
+      const resumed = await resumeUpdate(info);
+      if (resumed) showToast('새 버전을 받아 업데이트할게요.');
+      if (resumed || !isUpdateDismissed(info.version)) setUpdateInfo(info);
     };
     check();
     document.addEventListener('visibilitychange', check);
@@ -2436,6 +2436,7 @@ export const App: React.FC = () => {
           onDismissUpdate={() => {
             if (!updateInfo) return;
             dismissUpdate(updateInfo.version);
+            resetUpdate();
             setUpdateInfo(null);
           }}
           notifyOff={notifyOff && activeTab === 'home' && config.pushNotificationsEnabled !== false}

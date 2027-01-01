@@ -42,14 +42,17 @@ public class AppUpdaterTest {
 
     @Test
     public void latestVersionNeedsAnApk() throws Exception {
-        JSONObject release = new JSONObject().put("tag_name", "v2.1.0")
-                .put("assets", new JSONArray().put(new JSONObject().put("name", "lms-notifier-v2.1.0.apk")));
+        JSONObject apk = new JSONObject().put("name", "lms-notifier-v2.1.0.apk").put("state", "uploaded").put("size", 2767703);
+        JSONObject release = new JSONObject().put("tag_name", "v2.1.0").put("assets", new JSONArray().put(apk));
         assertEquals("2.1.0", AppUpdater.latestVersion(release));
         assertNull(AppUpdater.latestVersion(new JSONObject(release.toString()).put("prerelease", true)));
         assertNull(AppUpdater.latestVersion(new JSONObject(release.toString()).put("draft", true)));
         assertNull(AppUpdater.latestVersion(new JSONObject(release.toString()).put("assets", new JSONArray())));
         assertNull(AppUpdater.latestVersion(new JSONObject(release.toString()).put("tag_name", "nightly")));
         assertNull(AppUpdater.latestVersion(new JSONObject()));
+        // 아직 올리는 중인 파일
+        JSONObject uploading = new JSONObject(apk.toString()).put("state", "starter").put("size", 0);
+        assertNull(AppUpdater.latestVersion(new JSONObject(release.toString()).put("assets", new JSONArray().put(uploading))));
     }
 
     @Test
