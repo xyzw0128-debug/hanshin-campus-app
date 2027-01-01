@@ -1,4 +1,5 @@
 import { HttpClient } from './httpClient';
+import { withSsoTurn } from './ssoQueue';
 import { SSO_BASE, USER_AGENT } from './hsctisAuth';
 import { extractAccessToken } from './ucheckAuth';
 import { EROOM_BASE } from '../utils/nonsubject';
@@ -57,7 +58,11 @@ export class EroomAuthService {
   }
 
   /** SSO 세션으로 이룸 세션을 연다. 성공 여부는 호출한 쪽이 목록·마일리지 화면으로 확인 */
-  public static async login(owner?: string): Promise<void> {
+  public static login(owner?: string): Promise<void> {
+    return withSsoTurn(() => this.openSession(owner));
+  }
+
+  private static async openSession(owner?: string): Promise<void> {
     this.sessionOwner = '';
     const nav = { 'User-Agent': USER_AGENT };
     let html = '';

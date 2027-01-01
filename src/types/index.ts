@@ -48,10 +48,11 @@ export interface NoticeItem {
   title: string;
   author: string;
   dateStr: string;
-  summaryLines: string[];
+  summaryLines: string[]; // 예전 3줄 요약 자리 (지금은 목록 제목). 화면에 쓰지 않고 DB 열(summary_lines)과 맞추려고 남김
   fullBody: string;
   attachments: string[];
   attachmentLinks?: LmsAttachment[];
+  noTextBody?: boolean; // 열어 봤는데 글자 본문이 없던 공지 (동기화 때마다 다시 받지 않게)
   mark?: boolean; // 학생이 직접 중요 표시(true)·해제(false)한 공지. 화면에만 붙이고 us_item_flag에 저장
 }
 
@@ -534,7 +535,6 @@ export interface SchoolNoticeDetail {
   author: string;
   dateStr: string;
   bodyText: string;
-  summaryLines: string[];
   attachments: SchoolNoticeAttachment[];
   images: string[];
   url: string;

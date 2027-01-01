@@ -1,4 +1,5 @@
 import { HttpClient } from './httpClient';
+import { withSsoTurn } from './ssoQueue';
 import { SSO_BASE, USER_AGENT } from './hsctisAuth';
 import { extractAccessToken } from './ucheckAuth';
 
@@ -67,7 +68,11 @@ export class LibraryAuthService {
   }
 
   /** 기존 SSO 세션 쿠키로 도서관 세션을 연다. 실패 시 LibraryAuthError */
-  public static async login(owner?: string): Promise<void> {
+  public static login(owner?: string): Promise<void> {
+    return withSsoTurn(() => this.openSession(owner));
+  }
+
+  private static async openSession(owner?: string): Promise<void> {
     this.sessionOwner = '';
     const nav = { 'User-Agent': USER_AGENT };
     let html = '';

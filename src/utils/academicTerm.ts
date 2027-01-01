@@ -191,6 +191,22 @@ function termOfRegistration(iso: string): TermRef {
   return { year: String(Number(iso.slice(0, 4)) + (m >= 11 ? 1 : 0)), semester: '1' };
 }
 
+/** 취소 기간이 끝난 뒤에도 시간표를 확인하는 날수 (폐강·정정이 늦게 반영되는 경우) */
+const TIMETABLE_SETTLE_DAYS = 7;
+
+/** 시간표를 자동으로 확인할 기간: 개강 전에는 수강신청 날만, 개강부터는 취소 기간이 끝나고 1주일 뒤까지 */
+export function timetableCheckWindows(events: AcademicEvent[], classPeriods: ApplicationPeriod[] | undefined): DateWindow[] {
+  const windows = registrationWindows(events, classPeriods);
+  const regulars = regularWindows(events);
+  return registrationSpans(windows).flatMap(span => {
+    const term = termOfRegistration(span.start);
+    const termStart = regulars.find(w => sameTerm(w.term, term))?.start ?? `${term.year}-${term.semester === '1' ? '03' : '09'}-01`;
+    const before = windows.filter(w => w.start >= span.start && w.end <= span.end && w.start < termStart);
+    const last = span.end > termStart ? span.end : termStart;
+    return [...before, { start: termStart, end: addDays(last, TIMETABLE_SETTLE_DAYS), title: '개강 후 수강 확정' }];
+  });
+}
+
 /** 시간표를 조회할 학기: 수강신청이 시작됐으면 그 학기, 아니면 지금 학기 */
 export function timetableQueryTerm(events: AcademicEvent[], classPeriods: ApplicationPeriod[] | undefined, nowMs: number): TermRef {
   const today = isoOf(nowMs);
@@ -329,9 +345,10 @@ export function mergeAttendance(academic: AcademicData, courses: ClassAttendance
 // ---------- 일정에 맞춘 자동 조회 ----------
 
 /** 자동으로 받을 수 있는 묶음 */
-export type AutoSyncPart = 'timetable' | 'seasonal' | 'grades' | 'tuition' | 'periods' | 'attendance' | 'nonsubject' | 'phonebook';
+export type AutoSyncPart = 'timetable' | 'seasonal' | 'grades' | 'tuition' | 'periods' | 'attendance' | 'nonsubject' | 'library' | 'phonebook';
 
 const WEEK_MS = 7 * DAY;
+const NONSUBJECT_REFRESH_MS = 3 * DAY;
 export const PHONEBOOK_REFRESH_MS = 30 * DAY;
 /** 이보다 오래전에 끝난 기간은 놓쳤어도 다시 받지 않음 */
 const CATCH_UP_DAYS = 120;
@@ -373,9 +390,8 @@ export function dueParts({ events, academic, phonebookAt, nowMs }: AutoSyncInput
     const at = academic.fetchedTimes || {};
     const status = termStatus(events, nowMs);
     const notToday = (ms?: number) => isoOf(ms || 0) !== isoOf(nowMs);
-    const spans = registrationSpans(registrationWindows(events, academic.classPeriods));
     const view = timetableView(academic, events, nowMs);
-    if (windowsDue(spans, at.timetable, nowMs) || ((view.mode === 'stale' || view.mode === 'none') && notToday(at.timetable))) out.push('timetable');
+    if (windowsDue(timetableCheckWindows(events, academic.classPeriods), at.timetable, nowMs) || ((view.mode === 'stale' || view.mode === 'none') && notToday(at.timetable))) out.push('timetable');
 
     // 계절학기: 들을 과목이 있는지는 처음 며칠만 확인하면 됨
     const seasonal = status.seasonal;
@@ -394,7 +410,8 @@ export function dueParts({ events, academic, phonebookAt, nowMs }: AutoSyncInput
     if (seasonal && view.mode === 'now') attend.push({ start: seasonal.start, end: seasonal.end, title: '계절학기' });
     if (windowsDue(attend, academic.classAttendance?.fetchedAt, nowMs)) out.push('attendance');
 
-    if (nowMs - (academic.nonsubject?.fetchedAt || 0) >= WEEK_MS) out.push('nonsubject');
+    if (nowMs - (academic.nonsubject?.fetchedAt || 0) >= NONSUBJECT_REFRESH_MS) out.push('nonsubject');
+    if (notToday(academic.libraryLoans?.fetchedAt)) out.push('library');
   }
   if (nowMs - (phonebookAt || 0) >= PHONEBOOK_REFRESH_MS) out.push('phonebook');
   return out;

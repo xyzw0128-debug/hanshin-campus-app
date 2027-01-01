@@ -1,6 +1,7 @@
 import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
 import { debugLog } from './debugLog';
+import { createLimiter } from '../utils/limiter';
 import { UCHECK_BASE, UcheckAccount, UcheckAuthService } from './ucheckAuth';
 import type { AttendanceTerm, ClassAttendance, ClassAttendanceWeek, ClassAttendStatus, TermRef } from '../types';
 
@@ -148,6 +149,9 @@ export function attendanceTermNow(acc: UcheckAccount, today: string): { year: nu
   return cur ? { year: Number(cur.year), term: Number(cur.semester) } : { year: acc.year, term: acc.term };
 }
 
+/** 주차별 기록을 한 번에 묻는 과목 수 */
+const WEEK_CONCURRENCY = 4;
+
 export interface ClassAttendanceResult {
   courses: ClassAttendance[];
   /** 기록이 있는 학기 (서버가 주지 않으면 없음) */
@@ -163,15 +167,24 @@ export async function fetchClassAttendance(expectedStudentNo: string, today: str
   };
   const courses = parseLectureRows(await postJson('/lecture/lecture/student/page/select.json', lectureQuery(acc)), acc);
   let weekFailures = 0;
-  for (const c of courses) {
+  let unfiltered = false;
+  const loadWeeks = async (c: ClassAttendance) => {
+    if (unfiltered) return;
     try {
       c.weeks = parseWeekRows(await postJson('/attend/attend/lecture/student/page/select.json', weekQuery(acc.studentNo, c.lectureNo)), acc.studentNo, c.lectureNo);
     } catch (e) {
-      // 걸러지지 않은 응답이면 같은 요청을 다른 과목에 반복하지 않고 전체를 실패로
-      if (e instanceof UcheckUnfilteredError) throw e;
+      if (e instanceof UcheckUnfilteredError) {
+        unfiltered = true;
+        throw e;
+      }
       weekFailures++;
     }
-  }
+  };
+  // 걸러지지 않은 응답이면 같은 요청을 다른 과목에 반복하지 않고 전체를 실패로: 첫 과목으로 확인한 뒤 나머지를 묶어서
+  const [head, ...rest] = courses;
+  if (head) await loadWeeks(head);
+  const limit = createLimiter(WEEK_CONCURRENCY);
+  await Promise.all(rest.map(c => limit(() => loadWeeks(c))));
   debugLog('ucheck', `전자출결 ${courses.length}과목 받음`, weekFailures ? { weekFailures } : undefined);
   return { courses, terms: account.terms };
 }

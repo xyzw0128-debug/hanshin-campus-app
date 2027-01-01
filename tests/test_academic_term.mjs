@@ -111,14 +111,33 @@ await test('기간 조회: 하루 1번, 지나간 기간은 다음에 열 때 1�
   assert.strictEqual(at.windowsDue(w, ms(2027, 1, 10), ms(2027, 1, 11)), false, '한 번 받으면 끝');
 });
 
+await test('시간표 확인 기간: 수강신청 날 + 개강부터 취소 기간이 끝나고 1주일', () => {
+  const day = (m, d) => `2027-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const wins = at.timetableCheckWindows(EVENTS, UL);
+  const open = iso => wins.some(w => w.start <= iso && iso <= w.end);
+  const got = [[1, 24], [1, 25], [1, 29], [1, 30], [2, 2], [2, 4], [2, 5], [2, 24], [2, 28], [3, 1], [3, 11], [3, 18], [3, 19], [5, 1]].map(([m, d]) => open(day(m, d)));
+  assert.deepStrictEqual(got, [false, true, true, false, true, true, false, false, false, true, true, true, false, false]);
+  // 2학기: 개강일(9.1)을 일정에서 알고, 취소 기간(9.9)까지 + 7일
+  assert.ok(wins.some(w => w.start === '2026-09-01' && w.end === '2026-09-16'));
+  // 취소 기간이 아직 안 올라왔으면 개강 뒤 1주일
+  assert.deepStrictEqual(at.timetableCheckWindows([ev('수강신청기간(재학,복학)', '2027-02-02', '2027-02-04')], undefined).slice(-1)[0].end, '2027-03-08');
+});
+
 await test('자동 조회 대상', () => {
   const now = ms(2027, 1, 20);
-  const fresh = { ...base, applicationPeriods: [], classPeriods: UL, fetchedTimes: { timetable: now, grades: now, tuition: now, periods: now, seasonal: now }, classAttendance: { fetchedAt: ms(2026, 12, 20), courses: [] }, nonsubject: { fetchedAt: now, programs: [] } };
-  const due = (a, t, phonebookAt = t) => at.dueParts({ events: EVENTS, academic: a, phonebookAt, nowMs: t });
+  const fresh = { ...base, applicationPeriods: [], classPeriods: UL, fetchedTimes: { timetable: now, grades: now, tuition: now, periods: now, seasonal: now }, classAttendance: { fetchedAt: ms(2026, 12, 20), courses: [] }, nonsubject: { fetchedAt: now, programs: [] }, libraryLoans: { fetchedAt: now, loans: [] } };
+  // 매일 받는 도서관은 따로 확인하고 나머지 비교에서는 뺌
+  const all = (a, t, phonebookAt = t) => at.dueParts({ events: EVENTS, academic: a, phonebookAt, nowMs: t });
+  const due = (...args) => all(...args).filter(p => p !== 'library');
+  assert.deepStrictEqual(all(fresh, now), [], '오늘 받았으면 도서관도 다시 받지 않음');
+  assert.deepStrictEqual(all(fresh, ms(2027, 1, 21, 1)), ['library'], '도서관은 하루 1번');
   assert.deepStrictEqual(due(fresh, now), [], '방학에는 아무것도 받지 않음');
-  assert.deepStrictEqual(due(fresh, ms(2027, 1, 25)), ['timetable'], '예비 수강신청 시작');
+  const on = t => ({ ...fresh, fetchedTimes: { ...fresh.fetchedTimes, periods: t, timetable: ms(2027, 1, 30, 1) }, nonsubject: { fetchedAt: t, programs: [] } });
+  assert.deepStrictEqual(due({ ...on(ms(2027, 1, 25)), fetchedTimes: { ...fresh.fetchedTimes, periods: ms(2027, 1, 25) } }, ms(2027, 1, 25)), ['timetable'], '예비 수강신청 시작');
+  assert.deepStrictEqual(due(on(ms(2027, 2, 1)), ms(2027, 2, 1)), [], '예비와 본 수강신청 사이에는 시간표를 받지 않음');
   assert.deepStrictEqual(due({ ...fresh, fetchedTimes: { ...fresh.fetchedTimes, periods: ms(2027, 2, 23, 1), timetable: ms(2027, 2, 23, 1) }, nonsubject: { fetchedAt: ms(2027, 2, 23, 1), programs: [] } }, ms(2027, 2, 23)), ['tuition'], '등록기간');
-  assert.deepStrictEqual(due(fresh, ms(2027, 1, 28)).includes('nonsubject') && due(fresh, ms(2027, 1, 28)).includes('periods'), true, '일주일');
+  assert.strictEqual(due(fresh, ms(2027, 1, 28)).includes('periods'), true, '신청 기간은 일주일');
+  assert.deepStrictEqual([ms(2027, 1, 22), ms(2027, 1, 23)].map(t => due(fresh, t).includes('nonsubject')), [false, true], '이룸은 3일');
   assert.deepStrictEqual(due(undefined, now, 0), ['phonebook'], '학사 자료가 없으면 전화번호부만');
   assert.deepStrictEqual(due(fresh, now, now - 31 * 864e5), ['phonebook']);
   // 계절학기: 들으면 전자출결 매일, 안 들으면 없음

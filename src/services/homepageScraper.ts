@@ -4,11 +4,10 @@ import { debugLog } from './debugLog';
 import type { AcademicEvent, HomepageData, HomepageNotice, SchoolNoticeAttachment, SchoolNoticeDetail } from '../types';
 import { BASE_SOURCES, SchoolSource, sourceById } from '../data/schoolSources';
 import { fetchSource } from './schoolSources';
-import { noticeSummaryLines } from '../utils/noticeSummary';
 
 /**
  * 학교 홈페이지(www.hs.ac.kr) 학사일정·게시판 공지. 로그인이 필요 없고 SSO 세션과 무관하다.
- * 서버가 gzip·ETag를 지원하지 않으므로 요청 횟수를 앱에서 제한한다(학사일정 하루 1번, 공지 2시간에 1번).
+ * 서버가 gzip·ETag를 지원하지 않으므로 요청 횟수를 앱에서 제한한다(학사일정 일주일에 1번, 공지 2시간에 1번).
  * 상세: docs/research-2026-11.md 2.1, 5.1
  */
 export const HOMEPAGE_BASE = 'https://www.hs.ac.kr';
@@ -42,7 +41,9 @@ export function noticeViewUrl(n: { boardId: string; artclNo: string; url?: strin
   return `${HOMEPAGE_BASE}/${site}/${src.menuId}/subview.do?enc=${encodeURIComponent(enc)}`;
 }
 
-export const SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const SCHEDULE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+/** 한 연도만 받지 못했을 때 다시 묻는 간격 */
+const SCHEDULE_RETRY_MS = 24 * 60 * 60 * 1000;
 export const NOTICE_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const NOTICE_ROWS = 5;
 
@@ -244,7 +245,7 @@ export function dropUnfollowed(data: HomepageData, sources: SchoolSource[]): Hom
 }
 
 /**
- * 기한이 지난 것만 다시 받는다 (학사일정 하루 1번, 공지 2시간에 1번). force면 기한 무시.
+ * 기한이 지난 것만 다시 받는다 (학사일정 일주일에 1번, 공지 2시간에 1번). force면 기한 무시.
  * sources: 받을 출처 (기본 5개 + 켠 출처, data/schoolSources.followedSources). 한 번도 받지 않은 출처는 기한과 관계없이 받는다.
  * 게시판·연도 하나가 실패해도 이전 데이터를 남기고 나머지는 갱신한다. 끈 출처의 글은 지운다.
  * onlyMissing: 출처를 켜고 끌 때. 새로 켠 출처만 받고 끈 출처만 지움 (기한이 지났어도 학사일정·다른 출처는 받지 않음:
@@ -270,21 +271,29 @@ export async function syncHomepage(
   const newNotices: HomepageNotice[] = [];
   let changed = kept !== prev;
 
-  const scheduleDue = !onlyMissing && (force || !base.scheduleFetchedAt || nowMs - base.scheduleFetchedAt >= SCHEDULE_INTERVAL_MS);
+  // 해가 바뀌거나 11월이 되어 받을 연도가 늘면 일주일을 기다리지 않음
+  const years = scheduleYears(now);
+  const scheduleDue =
+    !onlyMissing &&
+    (force ||
+      !base.scheduleFetchedAt ||
+      nowMs - base.scheduleFetchedAt >= SCHEDULE_INTERVAL_MS ||
+      (years.some(y => !(String(y) in base.schedules)) && nowMs - base.scheduleFetchedAt >= SCHEDULE_RETRY_MS));
   const noticesDue = !onlyMissing && (force || !base.noticesFetchedAt || nowMs - base.noticesFetchedAt >= NOTICE_INTERVAL_MS);
   // 기한 전이어도 새로 켠 출처(받은 적 없음)는 받음. 이때는 받은 시각을 바꾸지 않음
   const toFetch = noticesDue ? sources : sources.filter(s => !(s.id in base.notices));
 
   const tasks: Promise<void>[] = [];
   if (scheduleDue) {
-    const years = scheduleYears(now);
     tasks.push(
       Promise.allSettled(years.map(y => fetchYearSchedule(y))).then(results => {
         let ok = false;
         results.forEach((r, i) => {
           if (r.status === 'fulfilled') {
-            // 다음 해는 일부만 등록돼 비어 있을 수 있음 → 빈 결과도 저장
-            base.schedules[String(years[i])] = r.value;
+            // 받아 둔 일정이 있는데 빈 화면이 오면 지우지 않음 (학기 판단에도 씀). 다음 해는 아직 비어 있을 수 있어 처음이면 빈 결과도 저장
+            const year = String(years[i]);
+            if (!r.value.length && base.schedules[year]?.length) return;
+            base.schedules[year] = r.value;
             ok = true;
           } else {
             debugLog('homepage', '학사일정 실패', { year: years[i], error: String(r.reason?.message || r.reason) });
@@ -435,7 +444,7 @@ function extractBalancedClassBlock(html: string, classTokens: string[], tags: st
   return '';
 }
 
-/** HTML 조각 → 줄바꿈을 보존한 평문 (공지 본문 미리보기·3줄 요약용) */
+/** HTML 조각 → 줄바꿈을 보존한 평문 (공지 본문 미리보기용) */
 function htmlToMultilineText(html: string): string {
   return (html || '')
     .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, '')
@@ -458,7 +467,7 @@ function htmlToMultilineText(html: string): string {
 
 /**
  * K2Web 공지 상세 HTML (`/bbs/{site}/{bbs}/{artclNo}/artclView.do`) 파싱.
- * 제목·작성자·작성일·본문 평문·인라인 이미지·첨부파일 다운로드 링크·기기 내 3줄 요약을 추출한다.
+ * 제목·작성자·작성일·본문 평문·인라인 이미지·첨부파일 다운로드 링크를 추출한다.
  */
 export function parseK2NoticeDetail(
   html: string,
@@ -497,9 +506,8 @@ export function parseK2NoticeDetail(
     }
   }
 
-  const summaryLines = noticeSummaryLines(title, bodyText) || [];
   const url = meta.url || noticeViewUrl({ boardId: meta.boardId, artclNo: meta.artclNo });
-  return { boardId: meta.boardId, artclNo: meta.artclNo, title, author, dateStr, bodyText, summaryLines, attachments, images, url };
+  return { boardId: meta.boardId, artclNo: meta.artclNo, title, author, dateStr, bodyText, attachments, images, url };
 }
 
 /**
@@ -520,7 +528,6 @@ export async function fetchSchoolNoticeDetail(
       author: notice.author,
       dateStr: notice.dateStr,
       bodyText: '',
-      summaryLines: [],
       attachments: [],
       images: [],
       url: toAbsoluteUrl(notice.extUrl, HOMEPAGE_BASE),
@@ -562,7 +569,6 @@ export async function fetchSchoolNoticeDetail(
       const name = decode(am[2]);
       if (u && name && !attachments.some(a => a.url === u)) attachments.push({ name, url: u });
     }
-    const summaryLines = noticeSummaryLines(notice.title, bodyText) || [];
     return {
       boardId: notice.boardId,
       artclNo: notice.artclNo,
@@ -570,7 +576,6 @@ export async function fetchSchoolNoticeDetail(
       author: notice.author,
       dateStr: notice.dateStr,
       bodyText,
-      summaryLines,
       attachments,
       images: [],
       url: targetUrl,
@@ -583,7 +588,6 @@ export async function fetchSchoolNoticeDetail(
       author: notice.author,
       dateStr: notice.dateStr,
       bodyText: '',
-      summaryLines: [],
       attachments: [],
       images: [],
       url: toAbsoluteUrl(notice.url || '', HOMEPAGE_BASE) || viewUrl,

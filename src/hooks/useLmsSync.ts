@@ -12,7 +12,7 @@ import {
 import { claimNewItems, claimSchoolNotices, loadBaselines, loadSeen, loadWorkerSchoolNotified, recordSeen, type LedgerTarget } from '../services/ledgerStore';
 import { newItemChecker, SEEN_KINDS } from '../db/repos/ledger';
 import { noticeReason } from '../utils/noticeReason';
-import { noticeSummaryLines } from '../utils/noticeSummary';
+import { isSameNoticeTitle } from '../utils/noticeMatch';
 import { syncHomepage } from '../services/homepageScraper';
 import { followedSources, sourceName } from '../data/schoolSources';
 import { Capacitor } from '@capacitor/core';
@@ -67,15 +67,18 @@ export interface SyncOptions {
   forceLogin?: boolean;
   /** 소식 > 학교 공지·일정에서 새로고침: LMS 완료 문구 대신 홈페이지를 받은 뒤 학교 쪽 문구를 띄움 */
   schoolView?: boolean;
-  /** 학교 소식·학사일정을 기한과 관계없이 다시 받고, 다 받을 때까지 기다림 ('지금 동기화') */
+  /** 학교 소식·학사일정을 기한과 관계없이 다시 받음 ('지금 동기화') */
   forceHomepage?: boolean;
+  /** 학교 소식·학사일정은 기다리지 않고 돌아오므로, 다 받은 시점과 성공 여부가 필요하면 여기서 받음 (LMS가 실패하면 불리지 않음) */
+  onHomepage?: (task: Promise<boolean>) => void;
   /** 완료 문구를 띄우지 않음 (부른 쪽이 전체 결과를 한 번에 알림) */
   quietDone?: boolean;
 }
 
 export function useLmsSync(
   config: UserConfig | null,
-  state: AppStateData,
+  /** 화면 상태의 최신 값. App과 같은 것을 써야 동시에 끝난 동기화가 서로의 결과를 지우지 않음 */
+  stateRef: React.MutableRefObject<AppStateData>,
   setState: React.Dispatch<React.SetStateAction<AppStateData>>,
   setConfig: React.Dispatch<React.SetStateAction<UserConfig | null>>,
   setActiveTab: (tab: TabType) => void,
@@ -84,29 +87,27 @@ export function useLmsSync(
   getAuthSnapshot?: () => { userId: string; loggedIn: boolean; epoch: number }
 ): {
   isSyncing: boolean;
-  /** 새 목록을 화면에 반영했으면 true. App의 stateRef는 다시 그려진 뒤에야 바뀌므로 성공 여부는 이 값으로 판단할 것 */
+  /** 새 목록을 화면에 반영했으면 true (학교 공지·학사일정은 기다리지 않음 → onHomepage) */
   performSync: (userCfg?: UserConfig, curState?: AppStateData, options?: SyncOptions) => Promise<boolean>;
 } {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   // 진행 중인 동기화 수. 조용한(자동) 동기화는 이미 진행 중이면 건너뜀: 겹치면 같은 요청을 두 번 보내고,
   // 세션이 끊긴 경우 SSO 로그인을 두 번 해서 먼저 만든 세션이 끊김("다른 PC 로그인" 오탐)
   const activeSyncsRef = useRef(0);
-  const backgroundSummaryTaskRef = useRef<number>(0);
+  const bodyTaskRef = useRef<number>(0);
 
   const configRef = useRef(config);
   configRef.current = config;
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const getAuthSnapshotRef = useRef(getAuthSnapshot);
   getAuthSnapshotRef.current = getAuthSnapshot;
 
-  /** 홈페이지 갱신 → 상태 저장, 학사·장학 새 글 알림. 학사일정이 바뀌면 App이 rc_event에 쓴 뒤 마감 알림을 다시 예약함 */
+  /** 받았으면 true (기한 전이라 받지 않은 것 포함). 홈페이지 갱신 → 상태 저장, 학사·장학 새 글 알림. 학사일정이 바뀌면 App이 rc_event에 쓴 뒤 마감 알림을 다시 예약함 */
   const refreshHomepage = useCallback(
-    async (cfg: UserConfig, isCurrent?: () => boolean, ledger?: LedgerTarget, force = false) => {
+    async (cfg: UserConfig, isCurrent?: () => boolean, ledger?: LedgerTarget, force = false): Promise<boolean> => {
       const prevHp = stateRef.current.homepage;
       const { data, newNotices, changed } = await syncHomepage(prevHp, new Date(), force, followedSources(cfg.schoolBoardAlerts, cfg.schoolBoardSubscribed));
-      if (isCurrent && !isCurrent()) return;
-      if (!changed) return;
+      if (isCurrent && !isCurrent()) return true;
+      if (!changed) return !force;
       const next: AppStateData = { ...stateRef.current, homepage: data };
       stateRef.current = next;
       setState(next); // DB(rc_school_notice·rc_event)에는 App의 학교 공지·일정 효과가 씀
@@ -126,13 +127,13 @@ export function useLmsSync(
           workerSeen = (await loadWorkerSchoolNotified(ledger)) || {};
         }
       }
-      if (isCurrent && !isCurrent()) return;
+      if (isCurrent && !isCurrent()) return true;
       const candidates = newNotices.filter(n => alertBoards.has(n.boardId) && Number(n.artclNo) > (workerSeen[n.boardId] || 0));
-      if (latestCfg.pushNotificationsEnabled === false || candidates.length === 0) return;
+      if (latestCfg.pushNotificationsEnabled === false || candidates.length === 0) return true;
       const toAlert = ledger
         ? await claimSchoolNotices(ledger, candidates, n => n.boardId, n => n.artclNo, 'app')
         : candidates;
-      if (isCurrent && !isCurrent()) return;
+      if (isCurrent && !isCurrent()) return true;
       if (toAlert.length > 3) {
         // 한꺼번에 많이 오면 한 번에 묶어 알림 → 학교 공지 목록
         NotificationService.sendLocalNotification(
@@ -152,6 +153,7 @@ export function useLmsSync(
           );
         }
       }
+      return true;
     },
     [setState]
   );
@@ -283,7 +285,7 @@ export function useLmsSync(
         }
       }
 
-      // 기존 캐시된 과제 및 공지사항 맵 (제출 완료 상태 및 이미 요약된 본문 보존)
+      // 기존 캐시된 과제 및 공지사항 맵 (제출 완료 상태 및 이미 받은 본문 보존)
       const cachedAssignmentMap = new Map<string, AssignmentItem>();
       for (const a of activeState.assignments || []) {
         if (a.id) cachedAssignmentMap.set(a.id, a);
@@ -330,12 +332,13 @@ export function useLmsSync(
       for (const pn of portalNotices) {
         if (!noticeMap.has(pn.id)) {
           const cached = cachedNoticeMap.get(pn.id);
-          if (cached && (cached.fullBody || (cached.summaryLines && cached.summaryLines.length > 1))) {
+          if (cached && (cached.fullBody || cached.noTextBody)) {
             noticeMap.set(pn.id, {
               ...pn,
               author: cached.author || pn.author,
               dateStr: cached.dateStr || pn.dateStr,
               fullBody: cached.fullBody || pn.fullBody,
+              ...(cached.noTextBody ? { noTextBody: true } : {}),
               summaryLines: cached.summaryLines || pn.summaryLines,
               attachments: cached.attachments?.length ? cached.attachments : pn.attachments,
             });
@@ -349,12 +352,13 @@ export function useLmsSync(
       for (const cn of todo.notices) {
         if (!noticeMap.has(cn.id)) {
           const cached = cachedNoticeMap.get(cn.id);
-          if (cached && (cached.fullBody || (cached.summaryLines && cached.summaryLines.length > 1))) {
+          if (cached && (cached.fullBody || cached.noTextBody)) {
             noticeMap.set(cn.id, {
               ...cn,
               author: cached.author || cn.author,
               dateStr: cached.dateStr || cn.dateStr,
               fullBody: cached.fullBody || cn.fullBody,
+              ...(cached.noTextBody ? { noTextBody: true } : {}),
               summaryLines: cached.summaryLines || cn.summaryLines,
               attachments: cached.attachments?.length ? cached.attachments : cn.attachments,
             });
@@ -423,11 +427,10 @@ export function useLmsSync(
           if (activeCfg.discordWebhookUrl) {
             const safeCourse = sanitizeDiscordText(n.courseNm);
             const safeTitle = sanitizeDiscordText(n.title);
-            const safeSummary = (n.summaryLines || []).map(sanitizeDiscordText).join('\n↳ ');
             const prefix = noticeReason(n) ? `🚨 **[${noticeReason(n)}]** ` : '📢 ';
             NotificationService.sendDiscordWebhook(
               activeCfg.discordWebhookUrl,
-              `${prefix}**[${safeCourse}] 새 공지사항!**\n**${safeTitle}**\n↳ ${safeSummary}`
+              `${prefix}**[${safeCourse}] 새 공지사항!**\n**${safeTitle}**`
             );
           }
         }
@@ -459,7 +462,7 @@ export function useLmsSync(
           const n = toPushNotices[0];
           NotificationService.sendLocalNotification(
             `${noticeReason(n) ? `[${noticeReason(n)}] ` : '📢 '}${n.courseNm} 새 공지`,
-            `${n.title}\n${n.summaryLines[0] || ''}`,
+            n.title,
             n.id,
             { open: 'news:notices', itemId: n.id }
           );
@@ -567,21 +570,28 @@ export function useLmsSync(
       // 홈페이지 학사일정·게시판 공지 (로그인 불필요, 기한이 지난 것만 요청). 실패해도 LMS 동기화와 무관
       // 소식 > 학교 공지·일정에서 새로고침했으면 홈페이지까지 받은 뒤 학교 쪽 완료 문구
       const homepageTask = refreshHomepage(latestCfg, isCurrentAccount, ledger, options?.forceHomepage)
-        .then(() => isCurrentAccount() && !silent && options?.schoolView && showToast('학교 공지·일정 새로고침 완료!'))
-        .catch(e => console.warn('Homepage sync failed', e));
+        .then(ok => {
+          if (isCurrentAccount() && !silent && options?.schoolView) showToast('학교 공지·일정 새로고침 완료!');
+          return ok;
+        })
+        .catch(e => {
+          console.warn('Homepage sync failed', e);
+          return false;
+        });
+      options?.onHomepage?.(homepageTask);
 
-      // 4. 백그라운드로 최근 공지 본문을 받아 기기 안에서 3줄 요약 (UI 차단 없음, 외부 전송 없음)
-      const taskId = ++backgroundSummaryTaskRef.current;
+      // 4. 최근 공지 본문을 미리 받아 둠: 목록 미리보기와 바로 열기용 (화면을 기다리게 하지 않음)
+      const taskId = ++bodyTaskRef.current;
 
-      const unsummarizedNotices = allNotices.filter(
-        n => n.boardNo && n.boardItemNo && (!n.fullBody || n.fullBody === n.title)
-      ).slice(0, 5); // 최근 미요약 공지 상위 5건만 선별 처리
+      const missingBodies = allNotices.filter(
+        n => n.boardNo && n.boardItemNo && !n.noTextBody && (!n.fullBody || n.fullBody === n.title)
+      ).slice(0, 5); // 최근 5건만
 
-      if (unsummarizedNotices.length > 0) {
+      if (missingBodies.length > 0) {
         (async () => {
-          const summarizedMap = new Map<string, NoticeItem>();
-          for (const n of unsummarizedNotices) {
-            if (backgroundSummaryTaskRef.current !== taskId || !isCurrentAccount()) break;
+          const fetchedMap = new Map<string, NoticeItem>();
+          for (const n of missingBodies) {
+            if (bodyTaskRef.current !== taskId || !isCurrentAccount()) break;
             try {
               let detail;
               if (n.courseId === 'PORTAL_LMS' || n.boardNo === '14' || n.boardNo === '140') {
@@ -609,33 +619,31 @@ export function useLmsSync(
               if (detail.author) updated.author = detail.author;
               if (detail.date) updated.dateStr = detail.date;
               if (detail.body) updated.fullBody = detail.body;
+              else if (isSameNoticeTitle(detail.title, n.title)) updated.noTextBody = true;
               if (detail.attachments.length > 0) updated.attachments = detail.attachments;
               if (detail.attachmentLinks.length > 0) updated.attachmentLinks = detail.attachmentLinks;
 
-              const localSummary = noticeSummaryLines(updated.title || n.title, updated.fullBody || n.fullBody);
-              if (localSummary) updated.summaryLines = localSummary;
-
               // 원본 객체를 변이하지 않고 새 객체로 대체
               const merged = { ...n, ...updated };
-              const idx = unsummarizedNotices.indexOf(n);
+              const idx = missingBodies.indexOf(n);
               if (idx >= 0) {
-                unsummarizedNotices[idx] = merged;
+                missingBodies[idx] = merged;
               }
-              summarizedMap.set(n.id, merged);
+              fetchedMap.set(n.id, merged);
             } catch (err) {
-              console.warn('Background notice summary error', err);
+              console.warn('Background notice body error', err);
             }
           }
 
-          if (summarizedMap.size > 0 && backgroundSummaryTaskRef.current === taskId && isCurrentAccount()) {
+          if (fetchedMap.size > 0 && bodyTaskRef.current === taskId && isCurrentAccount()) {
             // setState 업데이터 실행 시점에 의존하지 않도록 최신 상태에서 직접 계산 후 반영
             const base = stateRef.current;
-            const finalNotices = base.notices.map(existing => summarizedMap.get(existing.id) || existing);
+            const finalNotices = base.notices.map(existing => fetchedMap.get(existing.id) || existing);
             const latestState = { ...base, notices: finalNotices };
             stateRef.current = latestState;
             setState(latestState);
-            // 요약을 마친 공지만 DB에도 (목록에 있는 공지만 갱신, 목록 그림자 쓰기 이후 실행)
-            const done = finalNotices.filter(x => summarizedMap.has(x.id));
+            // 본문을 받은 공지만 DB에도 (목록에 있는 공지만 갱신, 목록 그림자 쓰기 이후 실행)
+            const done = finalNotices.filter(x => fetchedMap.has(x.id));
             shadowWritePromise.finally(() => {
               shadowWriteNoticeDetails(syncUserId, done, { isCurrent: isCurrentAccount }).catch(e =>
                 debugLog('db', '공지 상세 그림자 쓰기 실패', { error: e?.name || 'error' })
@@ -644,7 +652,6 @@ export function useLmsSync(
           }
         })();
       }
-      if (options?.forceHomepage) await homepageTask;
       return true;
     } catch (e: any) {
       if (e instanceof SyncPausedError) {

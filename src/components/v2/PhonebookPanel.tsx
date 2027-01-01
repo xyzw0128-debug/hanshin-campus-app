@@ -35,7 +35,7 @@ export const PhonebookPanel: React.FC<{
     setLoading(true);
     setError(null);
     try {
-      const next = await refreshPhonebook(force);
+      const next = await refreshPhonebook(force ? 0 : undefined);
       setData(next);
       onDataLoaded?.(next);
     } catch (e) {

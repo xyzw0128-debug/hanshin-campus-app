@@ -27,6 +27,7 @@ import {
 } from './nexacroClient';
 import { HsctisAuthService } from './hsctisAuth';
 import { debugLog } from './debugLog';
+import { createLimiter } from '../utils/limiter';
 import { parseApplicationPeriods, filterRegistrationPeriods, filterStudentPeriods } from '../utils/applicationPeriods';
 import { parseLeaveRequests, parseRecordChanges, parseMajorRequests } from '../utils/studentRecord';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
@@ -229,6 +230,9 @@ export function resolveTimeFields(
     timeStr: `${startTime} - ${endTime}`,
   };
 }
+
+/** 종합정보에 한 번에 보내는 조회 수 */
+const ACADEMIC_CONCURRENCY = 8;
 
 export class HsctisScraperService {
   /**
@@ -692,34 +696,50 @@ export class HsctisScraperService {
   public static async getAllAcademicData(userId?: string, opts: AcademicFetchOptions = {}): Promise<FetchedAcademicData> {
     const activeUser = userId || HsctisAuthService.getLoggedInUser();
     const wants = (part: AcademicPart) => !opts.parts || opts.parts.includes(part);
-    const when = <T,>(part: AcademicPart, run: () => Promise<T>): Promise<T | undefined> => (wants(part) ? run() : Promise.resolve(undefined));
+    const limit = createLimiter(ACADEMIC_CONCURRENCY);
+    // 세션이 끊긴 걸 알면 아직 보내지 않은 조회는 보내지 않음 (다시 로그인한 뒤 모두 다시 물음)
+    let expired: unknown;
+    const when = <T,>(part: AcademicPart, run: () => Promise<T>, lonely = false): Promise<T | undefined> => {
+      if (!wants(part)) return Promise.resolve(undefined);
+      return limit(async () => {
+        if (expired) throw expired;
+        try {
+          return await run();
+        } catch (e) {
+          // lonely: 세션과 관계없이 혼자 세션 오류를 주기도 하는 조회 (1483 공시 성적)
+          if (!lonely && this.isSessionError(e)) expired = e;
+          throw e;
+        }
+      });
+    };
     const { term, seasonalTerm, seasonalGradesTerm, nextTerm } = opts;
 
     // 채플은 부가 정보라 실패해도 나머지 갱신은 진행 (세션 만료만 위로 올림)
-    const [gradesResult, timetableResult, graduationResult, chapelResult] = await Promise.allSettled([
+    const coreTask = Promise.allSettled([
       when('grades', () => this.getGrades(activeUser)),
       when('timetable', () => this.getTimetable(activeUser, term?.year, term?.semester)),
       when('grades', () => this.getGraduationDiagnosis(activeUser)),
       when('timetable', () => this.getChapelSeat(term?.year, term?.semester)),
     ]);
-    // 세션이 끊겼으면 부가 조회를 보내지 않고 바로 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
-    for (const r of [gradesResult, timetableResult, graduationResult, chapelResult]) {
-      if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
-    }
     // 학사 하위 화면(학적·휴복학·다전공·등록금·장학·신청 기간)용. 부가 정보라 하나가 실패해도 나머지는 진행하고,
     // 실패한 항목은 undefined로 돌려 저장할 때 이전 값을 유지한다 (App의 handleSyncAcademic)
-    const extras = await Promise.allSettled([
+    const extrasTask = Promise.allSettled([
       when('tuition', () => this.getTuitionPayments(activeUser)),
       when('tuition', () => this.getScholarships()),
       when('tuition', () => this.getLeaveRequests()),
       when('tuition', () => this.getReturnRequestsWith(nextTerm)),
       when('tuition', () => this.getRecordChanges()),
       when('periods', () => this.getApplicationPeriods()),
-      when('grades', () => this.getCurrentTermGrades(activeUser)),
+      when('grades', () => this.getCurrentTermGrades(activeUser), true),
       when('seasonal', async () => (seasonalTerm ? this.getTimetable(activeUser, seasonalTerm.year, seasonalTerm.semester) : undefined)),
-      when('grades', async () => (seasonalGradesTerm ? this.getCurrentTermGrades(activeUser, seasonalGradesTerm.year, seasonalGradesTerm.semester) : undefined)),
+      when('grades', async () => (seasonalGradesTerm ? this.getCurrentTermGrades(activeUser, seasonalGradesTerm.year, seasonalGradesTerm.semester) : undefined), true),
     ]);
 
+    // 둘 다 끝난 뒤에 판단: 세션이 끊겨 다시 로그인하는 동안 이전 세션의 요청이 남아 있지 않게
+    const [[gradesResult, timetableResult, graduationResult, chapelResult], extras] = await Promise.all([coreTask, extrasTask]);
+    for (const r of [gradesResult, timetableResult, graduationResult, chapelResult]) {
+      if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
+    }
     // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다.
     // 단, 1483 공시 성적(인덱스 6 정규·8 계절)은 기간/권한에 따라 단독 -7을 줄 수 있어 핵심·다른 부가가 살아 있으면 재로그인을 유발하지 않는다.
     for (let i = 0; i < extras.length; i++) {

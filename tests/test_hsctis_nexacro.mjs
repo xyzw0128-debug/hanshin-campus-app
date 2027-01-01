@@ -2708,7 +2708,7 @@ console.log('\nTest 44: Academic sync reuses HSCTIS session, re-login only on ex
     HsctisAuthService.login = async (_id, _pw, force = false) => { logins.push(force); if (force) expired = false; return true; };
     await HsctisScraperService.syncAcademic('202400001', 'pw');
     assert.deepStrictEqual(logins, [false, true], '만료 확인 뒤에만 SSO 재로그인');
-    assert.strictEqual(posts, 15, '만료 4건(부가 조회는 보내지 않음) + 재시도 11건');
+    assert.strictEqual(posts, 19, '만료 8건(한 번에 보낸 만큼, 나머지는 보내지 않음) + 재시도 11건');
 
     // 재로그인 뒤에도 만료면 무한 반복하지 않고 오류
     logins.length = 0;

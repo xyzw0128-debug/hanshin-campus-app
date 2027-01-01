@@ -215,7 +215,7 @@ const DETAIL_TTL_MS = 15 * 60 * 1000;
 
 /**
  * 학교 공지 바텀시트 (v2):
- * - 열릴 때 `fetchSchoolNoticeDetail`로 본문·첨부·기기 내 3줄 요약을 온디맨드 조회
+ * - 열릴 때 `fetchSchoolNoticeDetail`로 본문·첨부를 온디맨드 조회
  * - 평문(`whitespace-pre-line`)으로만 렌더링(dangerouslySetInnerHTML 미사용)
  * - `us_read` 안 읽음으로 되돌리기 버튼 지원
  */
@@ -293,31 +293,6 @@ export const SchoolNoticeSheet: React.FC<{
               <V2Icon name="close" size={20} />
             </button>
           </div>
-
-          {/* 3줄 요약 */}
-          {detail && detail.summaryLines.length > 0 && (
-            <div className="px-5 pt-4">
-              <h4 className="mb-2 text-[13px] font-semibold text-ink-2 flex items-center gap-1.5">
-                <V2Icon name="spark" size={15} className="text-accent-ink" />
-                3줄 요약
-              </h4>
-              <div className="rounded-surface bg-accent-soft px-3.5 py-3">
-                <ol className="space-y-1.5">
-                  {detail.summaryLines.slice(0, 3).map((line, i) => (
-                    <li key={i} className="flex gap-2.5 text-[14px] leading-[20px] text-ink">
-                      <span className="w-[18px] h-[18px] rounded-full bg-accent text-on-accent text-[11px] font-bold grid place-items-center shrink-0 mt-0.5">
-                        {i + 1}
-                      </span>
-                      <span>{line}</span>
-                    </li>
-                  ))}
-                </ol>
-                <div className="mt-2 text-[11px] text-ink-2">
-                  앱이 원문에서 핵심 문장을 추렸어요. 중요한 일정·조건은 원문을 확인하세요.
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* 본문 (평문 렌더링) */}
           <div className="px-5 pt-4">

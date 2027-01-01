@@ -27,11 +27,11 @@ export function phonebookFetchedAt(): number | undefined {
   return c && !c.partial && c.entries.length > 0 ? c.fetchedAt : undefined;
 }
 
-/** 전화번호부를 받아 저장. force가 아니면 한 달이 지났을 때만 */
-export async function refreshPhonebook(force = false): Promise<PhonebookData> {
+/** 전화번호부를 받아 저장. 온전히 받은 지 maxAgeMs가 지났을 때만 (0이면 바로) */
+export async function refreshPhonebook(maxAgeMs = PHONEBOOK_REFRESH_MS): Promise<PhonebookData> {
   const cached = loadCachedPhonebook();
   const at = phonebookFetchedAt();
-  if (!force && cached && at && Date.now() - at < PHONEBOOK_REFRESH_MS) return cached;
+  if (cached && at && Date.now() - at < maxAgeMs) return cached;
   const fetched = await fetchPhonebook();
   // M8: 부분 실패 시 기존 온전한 캐시의 누락된 kind(부서/교수)를 보존
   let next = fetched;

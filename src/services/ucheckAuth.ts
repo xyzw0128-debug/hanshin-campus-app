@@ -1,5 +1,6 @@
 import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
+import { withSsoTurn } from './ssoQueue';
 import type { AttendanceTerm } from '../types';
 import { SSO_BASE, USER_AGENT } from './hsctisAuth';
 
@@ -88,9 +89,14 @@ export class UcheckAuthService {
    */
   public static async ensureSession(expectedStudentNo: string): Promise<UcheckAccount> {
     if (!expectedStudentNo) throw new UcheckAuthError('학번을 몰라 전자출결을 받지 않았어요.');
-    const current = await this.account().catch(() => null);
-    if (current?.studentNo === expectedStudentNo) return current;
+    // 세션 확인부터 차례 안에서: 먼저 부른 전자출결이 확인하는 사이 뒤의 도서관이 차례를 가져가지 않게
+    return withSsoTurn(async () => {
+      const current = await this.account().catch(() => null);
+      return current?.studentNo === expectedStudentNo ? current : this.openSession(expectedStudentNo);
+    });
+  }
 
+  private static async openSession(expectedStudentNo: string): Promise<UcheckAccount> {
     const nav = { 'User-Agent': USER_AGENT };
     // 1. SSO 세션 확인 → 전자출결용 access_token
     let check: HttpResponse;
