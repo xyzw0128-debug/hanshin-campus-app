@@ -6,6 +6,7 @@ import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../s
 import { summarizeNoticeWithGemini } from '../services/gemini';
 import { NotificationService, sanitizeDiscordText } from '../services/notifications';
 import { parseNoticeDate } from '../utils/date';
+import { isSameNoticeTitle } from '../utils/noticeMatch';
 import { newItemChecker, SeenGroup } from '../utils/newItems';
 import {
   getBackgroundSeenItems,
@@ -72,6 +73,8 @@ export type TabType = import('../utils/navHistory').MainTab;
 export interface SyncOptions {
   silent?: boolean;
   forceLogin?: boolean;
+  /** 세션이 살아 있는 것을 방금 확인했거나 방금 로그인함 → 세션 확인을 생략. 그사이 끊겼으면 조회가 실패해 평소처럼 판단 */
+  sessionVerified?: boolean;
 }
 
 export function useLmsSync(
@@ -162,7 +165,7 @@ export function useLmsSync(
     try {
       // 세션이 무효일 때만 SSO 재로그인. 다른 곳(PC) 로그인이 의심되면 재로그인하지 않음(PC 세션 보호)
       const reloginGuard = { enabled: activeCfg.protectPcSession !== false, interactive: !silent };
-      const sessionState = forceLogin ? 'invalid' : await LmsAuthService.checkSession();
+      const sessionState = forceLogin ? 'invalid' : options?.sessionVerified ? 'valid' : await LmsAuthService.checkSession();
       // 네트워크 오류(error)로 세션 상태를 모르면 로그인하지 않고 바로 조회한다.
       // 세션이 살아 있는데 SSO 로그인을 하면 PC 세션을 끊으므로, 끊긴 게 확인될 때(아래 조회 실패)만 판단
       if (sessionState === 'invalid') {
@@ -298,6 +301,7 @@ export function useLmsSync(
               author: cached.author || pn.author,
               dateStr: cached.dateStr || pn.dateStr,
               fullBody: cached.fullBody || pn.fullBody,
+              ...(cached.noTextBody ? { noTextBody: true } : {}),
               summaryLines: cached.summaryLines || pn.summaryLines,
               isUrgent: cached.isUrgent !== undefined ? cached.isUrgent : pn.isUrgent,
               attachments: cached.attachments?.length ? cached.attachments : pn.attachments,
@@ -318,6 +322,7 @@ export function useLmsSync(
               author: cached.author || cn.author,
               dateStr: cached.dateStr || cn.dateStr,
               fullBody: cached.fullBody || cn.fullBody,
+              ...(cached.noTextBody ? { noTextBody: true } : {}),
               summaryLines: cached.summaryLines || cn.summaryLines,
               isUrgent: cached.isUrgent !== undefined ? cached.isUrgent : cn.isUrgent,
               attachments: cached.attachments?.length ? cached.attachments : cn.attachments,
@@ -548,7 +553,7 @@ export function useLmsSync(
       const taskId = ++backgroundSummaryTaskRef.current;
 
       const unsummarizedNotices = allNotices.filter(
-        n => n.boardNo && n.boardItemNo && (!n.fullBody || n.fullBody === n.title)
+        n => n.boardNo && n.boardItemNo && !n.noTextBody && (!n.fullBody || n.fullBody === n.title)
       ).slice(0, 5); // 최근 미요약 공지 상위 5건만 선별 처리
 
       if (unsummarizedNotices.length > 0) {
@@ -583,6 +588,7 @@ export function useLmsSync(
               if (detail.author) updated.author = detail.author;
               if (detail.date) updated.dateStr = detail.date;
               if (detail.body) updated.fullBody = detail.body;
+              else if (isSameNoticeTitle(detail.title, n.title)) updated.noTextBody = true;
               if (detail.attachments.length > 0) updated.attachments = detail.attachments;
 
               if (apiKeyToUse) {

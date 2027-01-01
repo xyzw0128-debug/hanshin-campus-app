@@ -433,13 +433,13 @@ export const App: React.FC = () => {
           }
           try {
             await LmsAuthService.login(cfg.userId, cfg.userPw, true);
-            performSync(cfg, st, { silent: true });
+            performSync(cfg, st, { silent: true, sessionVerified: true });
           } catch (reauthErr) {
             if (isCredentialsError(reauthErr)) handleCredentialsRejected(cfg);
             else console.warn('Foreground silent re-auth skipped or failed', reauthErr);
           }
         } else {
-          performSync(cfg, st, { silent: true });
+          performSync(cfg, st, { silent: true, sessionVerified: true });
         }
       }
     }
@@ -476,7 +476,7 @@ export const App: React.FC = () => {
   }, [config, performSync]);
 
   // ---------- 로그인 전 학교 소식 ----------
-  // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 하루 1번, 공지 2시간에 1번).
+  // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 일주일에 1번, 공지 2시간에 1번).
   // 새 글 기준만 잡고 알림은 보내지 않음
   const openGuestNews = async (force = false) => {
     setGuestNews(true);
@@ -721,7 +721,7 @@ export const App: React.FC = () => {
       setConfig(next);
       await saveConfig(next);
       showToast('계정 정보를 확인하고 저장했습니다.');
-      performSync(next);
+      performSync(next, undefined, { sessionVerified: true });
       return true;
     } catch (e: any) {
       showToast('변경 실패: ' + (e.message || '아이디 또는 비밀번호가 올바르지 않습니다.'));
@@ -1175,7 +1175,7 @@ export const App: React.FC = () => {
             await configureBackgroundSync(isBackgroundSyncOn(updated), updated.syncIntervalMinutes ?? 30);
             await syncNotificationPrefs(updated);
 
-            performSync(updated, switchingUser ? fresh : undefined).catch(e =>
+            performSync(updated, switchingUser ? fresh : undefined, { sessionVerified: true }).catch(e =>
               console.error('Initial sync error:', e)
             );
           }}

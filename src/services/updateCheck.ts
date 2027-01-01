@@ -3,15 +3,16 @@ import pkg from '../../package.json';
 
 /**
  * 새 버전 확인. 앱은 Play 스토어가 아니라 GitHub Releases로 배포하므로 자동 업데이트가 없다.
- * 하루 두 번 정도 GitHub의 최신 릴리스 버전만 확인한다 (보내는 정보 없음, 응답에서 버전과 주소만 읽음).
+ * 하루 두 번 정도 GitHub의 릴리스 목록에서 1.x의 최신 버전만 확인한다 (보내는 정보 없음, 응답에서 버전과 주소만 읽음).
+ * 같은 저장소의 2.x(한신대 앱)는 구성이 다른 앱이라 여기서 권하지 않는다.
  */
 
-export const GITHUB_REPO = 'xyzw0128-debug/Hanshin-helpe-app-';
-export const RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
+export const GITHUB_REPO = 'xyzw0128-debug/hanshin-campus-app';
+export const RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
 export const ISSUES_PAGE = `https://github.com/${GITHUB_REPO}/issues`;
-const LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=100`;
 
-const CACHE_KEY = 'hs_update_check';
+const CACHE_KEY = 'hs_update_check_v1'; // 1.4.0이 쓰던 hs_update_check에는 2.x가 들어 있을 수 있어 이어 쓰지 않음
 const DISMISSED_KEY = 'hs_update_dismissed';
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
@@ -59,16 +60,22 @@ async function fetchLatestRelease(): Promise<UpdateInfo | null> {
   const headers = { Accept: 'application/vnd.github+json' };
   let data: any;
   if (Capacitor.isNativePlatform()) {
-    const res = await CapacitorHttp.get({ url: LATEST_API, headers, connectTimeout: 8000, readTimeout: 8000 });
+    const res = await CapacitorHttp.get({ url: RELEASES_API, headers, connectTimeout: 8000, readTimeout: 8000 });
     if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
   } else {
-    const res = await fetch(LATEST_API, { headers });
+    const res = await fetch(RELEASES_API, { headers });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json();
   }
-  if (!data?.tag_name || data.draft || data.prerelease) return null;
-  return { version: String(data.tag_name).replace(/^v/i, ''), url: data.html_url || RELEASES_PAGE };
+  if (!Array.isArray(data)) throw new Error('릴리스 목록 형식이 다름');
+  let latest: UpdateInfo | null = null;
+  for (const r of data) {
+    const version = String(r?.tag_name || '').replace(/^v/i, '');
+    if (!/^1\.\d/.test(version) || r.draft || r.prerelease) continue;
+    if (!latest || compareVersions(version, latest.version) > 0) latest = { version, url: r.html_url || RELEASES_PAGE };
+  }
+  return latest;
 }
 
 /**

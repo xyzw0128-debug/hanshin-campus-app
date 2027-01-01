@@ -50,6 +50,9 @@ await build({
     contents: `
       export { useLmsSync } from './src/hooks/useLmsSync';
       export { NotificationService } from './src/services/notifications';
+      export { syncHomepage } from './src/services/homepageScraper';
+      export { HttpClient } from './src/services/httpClient';
+      export { checkForUpdate, CURRENT_VERSION } from './src/services/updateCheck';
       export { renderToString } from 'react-dom/server';
       export { createElement } from 'react';`,
     resolveDir: ROOT,
@@ -82,6 +85,8 @@ const quiz = (id, title, days) => li('tab7', id, title, due(days));
 const notice = (id, title) => li('tab9', id, title, '(등록일 : 2026.12.20)');
 const pop = items => `<div class="todolist_pop"><ul>${items.join('')}</ul></div>`;
 
+const boardPage = (title, body) => `<h3>${title}</h3><div class="board_cont">${body}</div>`;
+
 const lms = {};
 const resetLms = () =>
   Object.assign(lms, { session: true, all: [], complete: [], portal: [], bodies: {}, todoFail: false, portalFail: false, portalPage: null, logins: 0, calls: [] });
@@ -106,12 +111,20 @@ function respond(url, method, data) {
     if (lms.todoFail) throw new Error('network');
     return pop(lms[new URLSearchParams(data).get('to_do_type')]);
   }
+  if (url.includes('BoardItem')) {
+    const no = new URLSearchParams(data).get('boarditem_no');
+    return no in lms.bodies ? boardPage(`공지 ${no}`, lms.bodies[no]) : '<html></html>';
+  }
   throw new Error('offline');
 }
 
 let inFlight = 0;
 let lastDone = 0;
+let releases = [];
 globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith('https://api.github.com/')) {
+    return { ok: true, status: 200, json: async () => (String(url).includes('/latest') ? releases[0] : releases) };
+  }
   inFlight++;
   try {
     const body = JSON.parse(init.body);
@@ -263,7 +276,124 @@ try {
     bridge.seen = ['C1_assignment_h2'];
     assert.deepStrictEqual(await d.sync(), []);
   });
-  // ----- 여기까지 알림 -----
+
+  // ----- 데이터 유지 -----
+  await test('포털 공지: 로그인한 뒤에도 동기화할 때마다 새로 받음 (추가 로그인 없음)', async () => {
+    const d = newDevice();
+    lms.session = false;
+    lms.portal = [['1', '포털 공지 A']];
+    await d.sync({ silent: false, forceLogin: true });
+    assert.deepStrictEqual(d.notices(), ['포털 공지 A']);
+    lms.portal = [['2', '포털 공지 B'], ['3', '포털 공지 C']];
+    await d.sync();
+    assert.deepStrictEqual(d.notices(), ['포털 공지 B', '포털 공지 C']);
+    assert.strictEqual(lms.logins, 1, 'SSO 로그인을 늘리지 않음 (PC 세션 보호)');
+  });
+
+  for (const [how, set] of [['요청 실패', () => (lms.portalFail = true)], ['메인 화면이 아닌 응답', () => (lms.portalPage = '<html>error</html>')]]) {
+    await test(`포털 공지를 못 받으면(${how}) 이전 공지와 읽음 표시를 지킴`, async () => {
+      const d = newDevice();
+      lms.portal = [['1', '포털 공지 A'], ['2', '포털 공지 B']];
+      lms.all = [notice('n1', '과목 공지')];
+      await d.sync();
+      d.patch({ readNoticeIds: ['PORTAL_LMS_board_14_1', 'C1_board_7_n1'] });
+      set();
+      await d.sync();
+      assert.deepStrictEqual(d.notices(), ['과목 공지', '포털 공지 A', '포털 공지 B']);
+      assert.deepStrictEqual(d.state().readNoticeIds, ['PORTAL_LMS_board_14_1', 'C1_board_7_n1']);
+    });
+  }
+
+  await test('포털 공지가 정말 없어지면 목록에서도 지움', async () => {
+    const d = newDevice();
+    lms.portal = [['1', '포털 공지 A']];
+    await d.sync();
+    lms.portal = [];
+    await d.sync();
+    assert.deepStrictEqual(d.notices(), []);
+  });
+
+  // ----- 요청 줄이기 -----
+  await test('세션 확인: 방금 확인했으면 다시 묻지 않고, 아니면 한 번 물음', async () => {
+    const d = newDevice();
+    await d.sync({ silent: true, sessionVerified: true });
+    assert.strictEqual(count('getSessionInfo'), 0);
+    await d.sync();
+    assert.strictEqual(count('getSessionInfo'), 1);
+  });
+
+  await test('세션 확인을 건너뛴 동기화 중 끊김: 방금까지 정상이었으면 다시 로그인하지 않음 (PC 세션 보호)', async () => {
+    const d = newDevice();
+    lms.all = [homework('h1', '과제', 5)];
+    await d.sync(); // 세션 정상 기록
+    lms.session = false;
+    await d.sync({ silent: true, sessionVerified: true });
+    assert.strictEqual(lms.logins, 0);
+    assert.strictEqual(d.state().assignments.length, 1);
+  });
+
+  await test('그림뿐인 공지: 본문을 한 번만 받고, 그 뒤 다른 공지의 본문을 받음', async () => {
+    const d = newDevice();
+    lms.portal = [1, 2, 3, 4, 5, 6].map(n => [String(n), `공지 ${n}`]);
+    for (const n of [1, 2, 3, 4, 5]) lms.bodies[n] = '<img src="/a.png">';
+    lms.bodies[6] = '여섯 번째 공지의 본문입니다';
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 5, lms.calls.join('\n'));
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 1);
+    assert.ok(d.state().notices.find(n => n.title === '공지 6').fullBody.includes('본문입니다'));
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 0);
+  });
+
+  await test('공지 본문 대신 다른 화면이 오면 본문이 없는 공지로 적지 않음', async () => {
+    const d = newDevice();
+    lms.portal = [['1', '공지 1']];
+    await d.sync(); // bodies에 없음 → 빈 화면
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 1);
+  });
+
+  // ----- 학사일정 -----
+  await test('학사일정: 빈 화면이 와도 받아 둔 일정을 지우지 않고, 일주일에 한 번만 받음', async () => {
+    const original = app.HttpClient.get;
+    const years = [];
+    let filled = true;
+    app.HttpClient.get = async o => {
+      if (!o.url.includes('yearSchdul')) throw new Error('offline');
+      years.push(o.params.year);
+      return { status: 200, data: filled ? '<dl><dt><span>03-02</span></dt><dd>1학기 개강일</dd></dl>' : '<html></html>' };
+    };
+    const at = (m, d) => new Date(2026, m - 1, d, 10);
+    try {
+      const first = (await app.syncHomepage(undefined, at(10, 20))).data;
+      assert.strictEqual(first.schedules['2026'].length, 1);
+      years.length = 0;
+      await app.syncHomepage(first, at(10, 26));
+      assert.deepStrictEqual(years, [], '일주일이 안 됐으면 받지 않음');
+      filled = false;
+      const second = (await app.syncHomepage(first, at(10, 28))).data;
+      assert.deepStrictEqual(years, ['2026']);
+      assert.strictEqual(second.schedules['2026'].length, 1, '빈 화면으로 지우지 않음');
+      years.length = 0;
+      await app.syncHomepage(second, at(11, 1));
+      assert.deepStrictEqual(years, ['2026', '2027'], '받을 연도가 늘면 일주일을 기다리지 않음');
+    } finally {
+      app.HttpClient.get = original;
+    }
+  });
+
+  // ----- 업데이트 안내 -----
+  await test('업데이트 안내: 1.x 중 가장 높은 정식 버전만 봄 (2.x·시험판 제외)', async () => {
+    const rel = (tag_name, extra = {}) => ({ tag_name, html_url: `https://github.com/x/releases/tag/${tag_name}`, draft: false, prerelease: false, ...extra });
+    storage.clear();
+    storage.set('hs_update_check', JSON.stringify({ checkedAt: Date.now(), latest: { version: '2.0.1', url: 'u' } })); // 1.4.0이 남긴 값
+    releases = [rel('v2.0.1'), rel(`v${app.CURRENT_VERSION}`), rel('v1.3.6')];
+    assert.strictEqual(await app.checkForUpdate(), null);
+    assert.strictEqual(await app.checkForUpdate({ force: true }), null);
+    releases = [rel('v2.1.0'), rel('v1.99.0'), rel('v1.100.0'), rel('v1.101.0', { prerelease: true }), rel('v1.102.0', { draft: true }), rel('v10.0.0')];
+    assert.deepStrictEqual(await app.checkForUpdate({ force: true }), { version: '1.100.0', url: 'https://github.com/x/releases/tag/v1.100.0' });
+  });
 } finally {
   console.warn = realWarn;
   console.error = realError;

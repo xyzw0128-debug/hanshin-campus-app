@@ -46,6 +46,7 @@ export interface NoticeItem {
   isUrgent: boolean;
   summaryLines: string[];
   fullBody: string;
+  noTextBody?: boolean; // 열어 봤는데 글자 본문이 없던 공지 (동기화 때마다 다시 받지 않게)
   attachments: string[];
 }
 

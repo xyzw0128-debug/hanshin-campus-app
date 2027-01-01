@@ -5,7 +5,7 @@ import type { AcademicEvent, HomepageData, HomepageNotice } from '../types';
 
 /**
  * 학교 홈페이지(www.hs.ac.kr) 학사일정·게시판 공지. 로그인이 필요 없고 SSO 세션과 무관하다.
- * 서버가 gzip·ETag를 지원하지 않으므로 요청 횟수를 앱에서 제한한다(학사일정 하루 1번, 공지 2시간에 1번).
+ * 서버가 gzip·ETag를 지원하지 않으므로 요청 횟수를 앱에서 제한한다(학사일정 일주일에 1번, 공지 2시간에 1번).
  * 상세: docs/research-2026-11.md 2.1, 5.1
  */
 export const HOMEPAGE_BASE = 'https://www.hs.ac.kr';
@@ -22,7 +22,9 @@ export const HOMEPAGE_BOARDS: { id: string; name: string }[] = [
   { id: '276', name: '취업' },
 ];
 
-export const SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const SCHEDULE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+/** 한 연도만 받지 못했을 때 다시 묻는 간격 */
+const SCHEDULE_RETRY_MS = 24 * 60 * 60 * 1000;
 export const NOTICE_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const NOTICE_ROWS = 5;
 
@@ -158,7 +160,7 @@ export interface HomepageSyncResult {
 }
 
 /**
- * 기한이 지난 것만 다시 받는다 (학사일정 하루 1번, 공지 2시간에 1번). force면 기한 무시.
+ * 기한이 지난 것만 다시 받는다 (학사일정 일주일에 1번, 공지 2시간에 1번). force면 기한 무시.
  * 게시판·연도 하나가 실패해도 이전 데이터를 남기고 나머지는 갱신한다.
  */
 export async function syncHomepage(
@@ -177,12 +179,17 @@ export async function syncHomepage(
   const newNotices: HomepageNotice[] = [];
   let changed = false;
 
-  const scheduleDue = force || !base.scheduleFetchedAt || nowMs - base.scheduleFetchedAt >= SCHEDULE_INTERVAL_MS;
+  // 해가 바뀌거나 11월이 되어 받을 연도가 늘면 일주일을 기다리지 않음
+  const years = scheduleYears(now);
+  const scheduleDue =
+    force ||
+    !base.scheduleFetchedAt ||
+    nowMs - base.scheduleFetchedAt >= SCHEDULE_INTERVAL_MS ||
+    (years.some(y => !(String(y) in base.schedules)) && nowMs - base.scheduleFetchedAt >= SCHEDULE_RETRY_MS);
   const noticesDue = force || !base.noticesFetchedAt || nowMs - base.noticesFetchedAt >= NOTICE_INTERVAL_MS;
 
   const tasks: Promise<void>[] = [];
   if (scheduleDue) {
-    const years = scheduleYears(now);
     tasks.push(
       Promise.allSettled(years.map(y => fetchYearSchedule(y))).then(results => {
         let ok = false;
