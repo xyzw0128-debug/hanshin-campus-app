@@ -123,6 +123,19 @@ await test('시간표 확인 기간: 수강신청 날 + 개강부터 취소 기�
   assert.deepStrictEqual(at.timetableCheckWindows([ev('수강신청기간(재학,복학)', '2027-02-02', '2027-02-04')], undefined).slice(-1)[0].end, '2027-03-08');
 });
 
+await test('옛 다전공 자료는 한 번 다시 받고, 성적만 못 받으면 계산해 둔 졸업 진단을 유지', () => {
+  const now = ms(2026, 11, 2); // 등록·장학 기간 아님
+  const due = (majorRequests, tuition = ms(2026, 10, 1)) =>
+    at.dueParts({ events: [], academic: { ...base, majorRequests, fetchedTimes: { tuition } }, phonebookAt: now, nowMs: now }).includes('tuition');
+  const old = { type: '부전공', dept: '철학', confirmed: true, cancelled: false };
+  assert.deepStrictEqual([due([old]), due([old], now), due([{ ...old, code: '3' }]), due([{ ...old, code: '' }]), due([]), due(undefined)], [true, false, false, false, false, false]);
+
+  const done = { totalAcquiredCredits: 60, creditsComputed: true };
+  const failed = { totalAcquiredCredits: 0, creditsComputed: false };
+  const merged = (prev, graduation) => at.mergeAcademic({ ...base, graduation: prev }, { graduation }, T('2026', '2'), now).graduation;
+  assert.deepStrictEqual([merged(done, failed), merged(null, failed), merged(failed, done), merged(done, { ...done, totalAcquiredCredits: 63 }).totalAcquiredCredits], [done, failed, done, 63]);
+});
+
 await test('자동 조회 대상', () => {
   const now = ms(2027, 1, 20);
   const fresh = { ...base, applicationPeriods: [], classPeriods: UL, fetchedTimes: { timetable: now, grades: now, tuition: now, periods: now, seasonal: now }, classAttendance: { fetchedAt: ms(2026, 12, 20), courses: [] }, nonsubject: { fetchedAt: now, programs: [] }, libraryLoans: { fetchedAt: now, loans: [] } };

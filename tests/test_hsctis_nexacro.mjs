@@ -3491,7 +3491,10 @@ console.log('\nTest 51-2: Special student cases...');
   const mj = (type, dept, confirmed, cancelled = false) => ({ type, dept, requested: true, confirmed, confirmedDate: '', curriculumYear: '', cancelled });
   const majors = [mj('주전공', 'AI·SW학', true), mj('복수전공', '경영학', true), mj('부전공', '철학', false), mj('복수전공', '한국사학', true, true)];
   assert.deepStrictEqual(sr.activeMultiMajors(majors).map(m => m.dept), ['경영학', '철학']);
-  assert.deepStrictEqual(sr.confirmedMultiMajorDepts(majors), ['경영학']);
+  assert.deepStrictEqual(sr.confirmedMultiMajorDepts(majors.map(m => ({ ...m, code: '' }))), ['경영학']);
+  assert.deepStrictEqual(sr.confirmedMultiMajorDepts(majors), [], 'v2.0.1이 저장한 자료(코드 없음)는 포기했을 수 있어 게시판을 켜지 않음');
+  // 코드 없는 주전공 행의 이름은 '전공', 학·석사연계는 다전공이 아님
+  assert.deepStrictEqual(sr.activeMultiMajors([mj('전공', 'AI·SW학', true), mj('학석사연계', 'AI·SW학', true), mj('학·석사연계과정', 'x', true), mj('연계전공', 'c', true)]).map(m => m.dept), ['c']);
   assert.deepStrictEqual(sr.confirmedMultiMajorDepts(undefined), []);
   assert.deepStrictEqual([sr.hasSecondMajor(majors), sr.hasSecondMajor([mj('부전공', '철학', true)])], [true, false]);
   assert.strictEqual(gc.summarizeSeasonal(sum([]), { ...ano, completedSemesters: 1 }).eligible, true, '아노덴은 1학년도 계절학기 가능');
@@ -3525,6 +3528,30 @@ console.log('\nTest 51-2: Special student cases...');
   assert.deepStrictEqual(
     [duty(ctxOf({}), []), duty(real('1'), undefined), duty(real('1'), []), duty(real('1'), [mk('2', '복수전공', 'a')]), duty(real('1'), [mk('3', '부전공', 'a')]), duty(real('1', { foreign: true }), []), duty(real('2'), [])],
     [null, 'unknown', 'none', 'progress', 'met', null, null]);
+
+  const noAdmission = { ...real('1'), transfer: null };
+  assert.deepStrictEqual(
+    [duty(noAdmission, []), duty(noAdmission, [mk('3', '부전공', 'a')]), duty(real('1'), [mj('전공', 'a', true)]), duty(real('1'), [mk('9', '학석사연계', 'a')]), duty(real('1'), [mk('9', '새 과정', 'a')])],
+    ['unknown', 'met', 'none', 'none', 'unknown'], '편입 여부나 전공 종류를 모르면 신청 필요로 단정하지 않음');
+
+  // 편입 여부를 모르면 과목 수가 다른 과목은 보류, 같은 과목은 그대로. 비고에 면제 표시가 없고 표에서만 면제면 보류
+  const need = (c, ctx) => { const s = one(c, ctx); return [s.applies, s.remaining]; };
+  assert.deepStrictEqual(need(chapel, noAdmission), [null, null]);
+  assert.deepStrictEqual(need(row('진로와상담', '2016학번부터 4개 과목(편입생 2개 과목)'), noAdmission), [null, null]);
+  assert.deepStrictEqual(need(row('대학생활길잡이', '2011학번부터', 0), noAdmission), [true, 1]);
+  assert.deepStrictEqual(need(row('글쓰기의기초', '2023학번부터', 0), real('2')), [null, null]);
+  assert.deepStrictEqual(need(row('글쓰기의기초', '2023학번부터(편입생 면제)', 0), real('2')), [false, null]);
+  assert.deepStrictEqual(need(row('글쓰기의기초', '2023학번부터(편입생 면제)', 0), real('1')), [true, 1]);
+
+  // 로그아웃·계정 전환: 자동으로 켠 학과 게시판은 여러 개여도 모두 지우고, 직접 켠 것은 남김
+  const { deptSourcesToEnable } = await import('../src/data/schoolSources.ts');
+  const { stripPrivateConfig } = await import('../src/utils/privateConfig.ts');
+  for (const names of [['철학'], ['경제금융'], ['AI·SW학', '철학']]) {
+    const auto = deptSourcesToEnable(undefined, ...names);
+    const cfg = stripPrivateConfig({ userId: 'a', userPw: '', schoolDeptAuto: auto.key, schoolBoardAlerts: ['lib/notice', ...auto.add], schoolBoardSubscribed: auto.add, disabledStudent: true }, true);
+    assert.deepStrictEqual([cfg.schoolBoardAlerts, cfg.schoolBoardSubscribed, cfg.schoolDeptAuto, cfg.disabledStudent, cfg.userId], [['lib/notice'], [], undefined, undefined, ''], names.join());
+  }
+  assert.ok(deptSourcesToEnable(undefined, '경제금융').add.length > 1, '학과 이름 하나로 게시판 두 개');
 
   // 편입 인정학점: 과목 목록에 없는 만큼 있을 때만 더함. 계열공통 기준은 전공으로
   const tc = [{ compDiv: '교선', courseNm: 'a', credits: 40 }, { compDiv: '전선', courseNm: 'b', credits: 15 }, { compDiv: '일선', courseNm: 'c', credits: 10 }];

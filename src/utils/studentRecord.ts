@@ -111,17 +111,20 @@ export function parseTransferCredits(result: NexacroResult | null | undefined): 
 export const isTransferStudent = (record: StudentRecord | null | undefined): boolean | null =>
   record?.admissionCode === '2' || /편입/.test(record?.admissionType || '') ? true : record?.admissionType ? false : null;
 
-/** 포기하지 않은 다전공. 주전공 행이 섞여 와도 뺌 */
+/** 포기하지 않은 다전공. 주전공·학석사연계 행이 섞여 와도 뺌 */
 export const activeMultiMajors = (majors: MajorRequest[] | undefined): MajorRequest[] =>
-  (majors || []).filter(m => !m.cancelled && multiMajorKind(m) !== 'main');
+  (majors || []).filter(m => !m.cancelled && !['main', 'none'].includes(multiMajorKind(m) || ''));
+
+/** v2.0.1까지 저장한 다전공 자료인지. 그때는 포기 여부를 잘못 읽어 늘 '포기 안 함'이었고 전공구분 코드가 없음 */
+export const isOldMajorRequest = (m: MajorRequest): boolean => m.code === undefined;
 
 /** 제2전공이 되는 것(복수·융합·연계전공). 이때는 제1전공 최소 학점이 단일전공보다 낮아짐. 부전공·마이크로전공 등은 아님 */
 export const hasSecondMajor = (majors: MajorRequest[] | undefined): boolean =>
   activeMultiMajors(majors).some(m => multiMajorKind(m) === 'second');
 
-/** 확정된 다전공 학과 이름 (학과 게시판 자동 추적) */
+/** 확정된 다전공 학과 이름 (학과 게시판 자동 추적). 옛 자료는 포기한 전공일 수 있어 다시 받을 때까지 뺌 */
 export const confirmedMultiMajorDepts = (majors: MajorRequest[] | undefined): string[] =>
-  activeMultiMajors(majors).filter(m => m.confirmed && m.dept).map(m => m.dept);
+  activeMultiMajors(majors).filter(m => m.confirmed && m.dept && !isOldMajorRequest(m)).map(m => m.dept);
 
 /**
  * 일반휴학 누적 학기 (학칙: 통산 6학기, 편입 3학기. 창업·임신출산육아·군휴학은 제외, 특별휴학은 통산과 별도).

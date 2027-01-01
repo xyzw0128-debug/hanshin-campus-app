@@ -18,36 +18,11 @@ import { isSameNoticeTitle } from './utils/noticeMatch';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
 import { backgroundCheckSources, deptSourcesToEnable, followedSources } from './data/schoolSources';
 import { confirmedMultiMajorDepts, isTransferStudent } from './utils/studentRecord';
+import { publicScheduleAlertOverrides, stripPrivateConfig } from './utils/privateConfig';
 
 /** 기록에서 고른 출처 id만 */
 const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
   Object.fromEntries(Object.entries(r || {}).filter(([k]) => ids.has(k)));
-
-/** 공개 학사일정(hp_schedule_*) 알림 오버라이드만 남기고 개인 일정(hs_period_*, er_*) 제거 (M-2) */
-function publicScheduleAlertOverrides(
-  overrides: Record<string, boolean> | undefined
-): Record<string, boolean> | undefined {
-  if (!overrides) return undefined;
-  const kept = Object.fromEntries(Object.entries(overrides).filter(([k]) => k.startsWith('hp_schedule_')));
-  return Object.keys(kept).length > 0 ? kept : undefined;
-}
-
-/** 로그아웃·타 계정 전환 시 이전 계정의 학과 자동 추적·과목 색·개인 일정 알림·학적 특이사항 설정을 제거 (M-2) */
-function stripPrivateConfig(cfg: UserConfig, clearUserId: boolean): UserConfig {
-  const autoDept = cfg.schoolDeptAuto;
-  const dropDept = (list: string[] | undefined) => (autoDept && list ? list.filter(id => id !== autoDept) : list);
-  return {
-    ...cfg,
-    userId: clearUserId ? '' : cfg.userId,
-    schoolDeptAuto: undefined,
-    schoolBoardAlerts: dropDept(cfg.schoolBoardAlerts),
-    schoolBoardSubscribed: dropDept(cfg.schoolBoardSubscribed),
-    courseColorOverrides: undefined,
-    scheduleAlertOverrides: publicScheduleAlertOverrides(cfg.scheduleAlertOverrides),
-    foreignStudent: undefined,
-    disabledStudent: undefined,
-  };
-}
 import {
   configureBackgroundSync,
   restoreLmsSession,

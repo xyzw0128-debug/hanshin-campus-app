@@ -163,6 +163,11 @@ function courseApplies(name: string, note: string, ctx: StudentContext): boolean
 
 /** 비고 문구 → 필요 과목 수. 예: "신학대학 8개 과목, 그외대학 4개 과목(…일반편입생_신학대학 4개/그외대학 2개 과목)", "2016학번부터 4개 과목(편입생 2개 과목)" */
 function courseCount(note: string, ctx: StudentContext): number | null | undefined {
+  if (ctx.transfer === null) {
+    // 편입 여부를 모르면 신입·편입 기준이 같을 때만 확정
+    const [freshman, transfer] = [false, true].map(t => courseCount(note, { ...ctx, transfer: t }));
+    return freshman === transfer ? freshman : null;
+  }
   const pick = (theo: string, other: string) =>
     ctx.theology === null ? (theo === other ? Number(theo) : null) : Number(ctx.theology ? theo : other);
   if (ctx.transfer) {
@@ -192,6 +197,8 @@ export function checkRequiredCourses(courses: GraduationRequiredCourse[] | undef
         const inTable = GENERAL_REQUIRED_COURSES.some(r => r.name === c.name);
         const fromTable = requiredCourseCount(c.name, ctx);
         if (applies === null && fromTable !== null) applies = fromTable > 0;
+        // 비고에는 면제 표시가 없는데 표에서는 대상이 아니면 어느 쪽인지 단정하지 않음
+        else if (applies && count === undefined && inTable && fromTable === 0) applies = null;
         if (count == null) {
           if (fromTable !== null && fromTable > 0) count = fromTable;
           else if (count === undefined && (!inTable || fromTable === 0)) count = 1;
@@ -283,7 +290,8 @@ export function multiMajorAreas(
 
 /**
  * 다전공 필수(2025학년도 신입생부터, 외국인 유학생 제외). 대상이 아니면 null.
- * met = 학점을 채운 다전공이 있음, progress = 신청했지만 학점이 모자람, none = 신청 없음, unknown = 신청 이력을 못 받음
+ * met = 학점을 채운 다전공이 있음, progress = 신청했지만 학점이 모자람, none = 신청 없음,
+ * unknown = 신청 이력을 못 받았거나 편입 여부·전공 종류를 모름
  */
 export function multiMajorDuty(
   ctx: StudentContext,
@@ -291,9 +299,11 @@ export function multiMajorDuty(
   areas: MultiMajorArea[]
 ): 'met' | 'progress' | 'none' | 'unknown' | null {
   if (ctx.admissionYear === null || ctx.admissionYear < MULTI_MAJOR.requiredFrom || ctx.foreign || ctx.transfer) return null;
-  if (!majors) return 'unknown';
   if (areas.some(a => a.remaining === 0)) return 'met';
-  return activeMultiMajors(majors).length ? 'progress' : 'none';
+  if (!majors || ctx.transfer === null) return 'unknown';
+  const active = activeMultiMajors(majors);
+  if (!active.length) return 'none';
+  return active.some(m => multiMajorKind(m)) ? 'progress' : 'unknown';
 }
 
 export interface GraduationReview {

@@ -151,8 +151,9 @@ export const MeView: React.FC<MeViewProps> = ({
     [academic?.graduation, academic?.transferCredits, grades, record, studentCtx],
   );
   const multiAreas = useMemo(
-    () => multiMajorAreas(academic?.majorRequests, grades, transferCredits?.state === 'added' ? academic?.transferCredits : undefined),
-    [academic?.majorRequests, academic?.transferCredits, grades, transferCredits?.state],
+    // 다른 영역의 학점을 계산하지 못했으면(0) 다전공만 따로 세지 않음
+    () => multiMajorAreas(academic?.majorRequests, grad?.creditsComputed ? grades : null, transferCredits?.state === 'added' ? academic?.transferCredits : undefined),
+    [academic?.majorRequests, academic?.transferCredits, grad?.creditsComputed, grades, transferCredits?.state],
   );
   const multiDuty = multiMajorDuty(studentCtx, academic?.majorRequests, multiAreas);
   const koreanTest = !!studentCtx.foreign && (studentCtx.admissionYear || 0) >= FOREIGN_KOREAN_TEST_FROM;

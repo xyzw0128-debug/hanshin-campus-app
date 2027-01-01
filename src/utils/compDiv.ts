@@ -35,12 +35,16 @@ export const countedSubjects = (grades: GradeSummary | null | undefined): GradeS
 /** second = 학위가 하나 더 나오는 제2전공(복수·융합·연계·세부전공), minor 부전공, special 특화전공, micro 마이크로전공 */
 export type MultiMajorKind = 'second' | 'minor' | 'special' | 'micro';
 
-/** 전공구분 코드(MAJR_GBCD) 1 주전공 2 복수 3 부전공 5 마이크로 7 특화. 코드가 없거나 모르면 이름으로 */
-export function multiMajorKind(m: Pick<MajorRequest, 'type' | 'code'>): MultiMajorKind | 'main' | null {
+/**
+ * 전공구분 코드(MAJR_GBCD) 1 주전공 2 복수 3 부전공 5 마이크로 7 특화. 코드가 없거나 모르면 이름으로.
+ * main 주전공(이름은 '전공'으로 옴), none 다전공이 아닌 학·석사연계과정, null 모르는 종류
+ */
+export function multiMajorKind(m: Pick<MajorRequest, 'type' | 'code'>): MultiMajorKind | 'main' | 'none' | null {
   const byCode = { '1': 'main', '2': 'second', '3': 'minor', '5': 'micro', '7': 'special' } as const;
   const known = byCode[m.code as keyof typeof byCode];
   if (known) return known;
-  if (/주전공|제1전공|단일전공/.test(m.type)) return 'main';
+  if (/^전공$|주전공|제1전공|단일전공/.test(m.type)) return 'main';
+  if (/학\s*[·ㆍ.]?\s*석사/.test(m.type)) return 'none'; // 이름의 '연계'가 연계전공으로 잡히지 않게 먼저 봄
   if (/마이크로/.test(m.type)) return 'micro';
   if (/특화/.test(m.type)) return 'special';
   if (/부전공/.test(m.type)) return 'minor';
