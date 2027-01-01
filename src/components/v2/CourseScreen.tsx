@@ -4,11 +4,12 @@ import { matchClassAttendance, sumClassAttendance } from '../../utils/classAtten
 import { matchCourse } from '../../utils/courseMatch';
 import { parseNoticeDate } from '../../utils/date';
 import { lectureAttendance } from '../../utils/lectureAttendance';
-import { needsConfirm, noticeReason } from '../../utils/noticeReason';
+import { needsConfirm, noticeTag } from '../../utils/noticeReason';
 import { courseColorVar } from '../../utils/subjectTheme';
 import { mergeDayTimetable } from '../../utils/timetable';
 import { parseLectureDeadline } from '../../services/lmsScraper';
 import { useNow } from '../../hooks/useNow';
+import { homepageEvents, timetableView } from '../../utils/academicTerm';
 import { nextClass } from '../TimetableBoard';
 import { AttendanceScreen } from './AttendanceScreen';
 import { CourseColorPicker } from './CourseColorPicker';
@@ -78,16 +79,18 @@ export const CourseScreen: React.FC<{
 
   const mine = useMemo(
     () =>
-      (state.academicData?.timetable || []).filter(
+      [...(state.academicData?.timetable || []), ...(state.academicData?.seasonalTimetable?.items || [])].filter(
         t => !t.unscheduled && matchCourse(t, state.courses, courseLinks)?.course_id === courseId
       ),
-    [state.academicData?.timetable, state.courses, courseLinks, courseId]
+    [state.academicData?.timetable, state.academicData?.seasonalTimetable, state.courses, courseLinks, courseId]
   );
   const slots = useMemo(
     () => [1, 2, 3, 4, 5, 6].flatMap(d => mergeDayTimetable(mine.filter(t => t.dayOfWeek === d))),
     [mine]
   );
-  const next = nextClass(mine, now);
+  // 방학이나 지난 학기 시간표로 다음 수업을 안내하지 않음
+  const inTerm = timetableView(state.academicData, homepageEvents(state.homepage), nowMs).mode === 'now';
+  const next = inTerm ? nextClass(mine, now) : null;
   const record = useMemo(
     () => matchClassAttendance(course, state.academicData?.classAttendance?.courses),
     [course, state.academicData?.classAttendance]
@@ -218,8 +221,6 @@ export const CourseScreen: React.FC<{
         (notices.length > 0 ? (
           notices.map((n, i) => {
             const read = readIds.has(n.id);
-            const reason = noticeReason(n);
-            const urgent = reason === '긴급';
             const ms = parseNoticeDate(n.dateStr);
             return (
               <button
@@ -234,8 +235,7 @@ export const CourseScreen: React.FC<{
                 </span>
                 <span className="flex-1 min-w-0 flex flex-col gap-[3px]">
                   <span className="flex items-center gap-1.5 text-[12px] text-ink-2">
-                    {urgent && <Badge tone="urgent">긴급</Badge>}
-                    {!urgent && needsConfirm(n, readIds, nowMs) && <Badge tone="soon">{reason || '확인 필요'}</Badge>}
+                    {needsConfirm(n, readIds, nowMs) && <Badge tone="soon">{noticeTag(n)}</Badge>}
                     {read ? (
                       <span>읽음</span>
                     ) : (
@@ -249,7 +249,7 @@ export const CourseScreen: React.FC<{
                     )}
                   </span>
                   <span className={`text-[15px] leading-[21px] break-keep ${read ? 'font-medium text-ink-2' : 'font-semibold text-ink'}`}>
-                    {urgent ? n.title.replace(/^\[긴급\]\s*/, '') : n.title}
+                    {n.title}
                   </span>
                 </span>
                 <span className="pt-px text-[12px] text-ink-3 shrink-0">{ms ? mdOf(ms) : n.dateStr}</span>

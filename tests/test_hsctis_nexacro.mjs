@@ -912,8 +912,9 @@ console.log('\nTest 20: notice reason replaces the broad urgent rule...');
 {
   const { noticeReason } = await import('../src/utils/noticeReason.ts');
   const why = (title, courseId = 'C1') => noticeReason({ title, courseId });
-  // 긴급은 교수가 직접 단 말머리만. 다른 이유와 겹치면 긴급이 먼저
-  for (const t of ['[긴급] 내일 수업 안내', '(긴급) 확인 바랍니다', '[ 긴급 ] 공지', '[긴급] 10/5 휴강 안내']) assert.strictEqual(why(t), '긴급', t);
+  // 이유를 못 찾으면 교수가 직접 단 [긴급] 말머리만 '확인 필요'
+  for (const t of ['[긴급] 내일 수업 안내', '(긴급) 확인 바랍니다', '[ 긴급 ] 공지']) assert.strictEqual(why(t), '확인 필요', t);
+  assert.strictEqual(why('[긴급] 10/5 휴강 안내'), '휴강·수업 변경', '무엇이 바뀌었는지를 보여 줌');
   // 수업·일정이 바뀌는 공지는 구체적인 이유로
   assert.strictEqual(why('[휴강] 10월 5일 데이터베이스 휴강 안내'), '휴강·수업 변경');
   assert.strictEqual(why('과제 마감 연장 공지'), '마감 변경');
@@ -3476,14 +3477,31 @@ console.log('\nTest 53: School schedule alerts by category...');
   const sch = await import('../src/utils/schedule.ts');
   const c = sch.categorizeSchedule;
   assert.strictEqual(c('2027-1학기 휴학 신청'), 'record');
-  assert.strictEqual(c('전공결과조회'), 'major', "'공결'(수업)에 걸리지 않음");
-  assert.strictEqual(c('복수전공 신청'), 'major');
-  assert.strictEqual(c('생활관비 납부'), 'dorm', '생활관이 등록금보다 먼저');
-  assert.strictEqual(c('국가장학금 2차 신청'), 'scholarship');
+  assert.strictEqual(c('특화전공결과조회'), 'record', "'공결'(수업)에 걸리지 않음");
+  assert.strictEqual(c('복수전공 신청'), 'record');
+  assert.strictEqual(c('생활관비 납부'), 'other', '생활관은 등록금이 아니라 기타');
+  assert.strictEqual(c('국가장학금 2차 신청'), 'tuition');
   assert.strictEqual(c('1학기 등록금 납부'), 'tuition');
   assert.strictEqual(c('수강신청'), 'class', "'수강신청'의 '등록'이 아님");
   assert.strictEqual(c('성적 이의신청'), 'class');
   assert.strictEqual(c('개교기념일'), 'other');
+  // 2027-01-01 실제 일정에서 잘못 분류되던 제목 (5개 분류로 바꾸며 고침)
+  for (const [t, want] of [
+    ['수강신청기간(재학,복학)', 'class'], ['예비수강신청기간(재학,복학)', 'class'], ['수업일수 1/4선', 'class'], ['이수구분 변경신청', 'class'],
+    ['2학기 개강일, 수업시작일', 'class'], ['3.1절, 1학기 개강일', 'class'], ['복학,휴학기간', 'record'], ['다전공, 재입학 신청기간', 'record'],
+    ['2026학년도 전기학위수여식', 'record'], ['성빈학사 입사비납부조회', 'other'], ['신입생 입학식 및 오리엔테이션', 'other'],
+    ['교육비납입증명서(연말정산학부)', 'tuition'], ['국가근로장학신청기간', 'tuition'], ['등록기간', 'tuition'],
+    ['근로자의 날', 'holiday'], ['대체휴일(2.9)', 'holiday'], ['설연휴(2.6~8)', 'holiday'], ['한글날(10.9)', 'holiday'], ['신정(1.1)', 'holiday'], ['추석 연휴 보강', 'class'],
+  ]) assert.strictEqual(c(t), want, t);
+  assert.ok(!sch.SCHEDULE_CATEGORIES.some(x => x.id === 'holiday') && sch.SCHEDULE_CATEGORIES.length === 5);
+  assert.deepStrictEqual(sch.migrateAlertCategories(['class', 'scholarship', 'tuition', 'major', 'dorm']), ['class', 'tuition', 'record', 'other'], '합쳐진 카테고리로 옮김');
+  const same = ['class', 'record'];
+  assert.strictEqual(sch.migrateAlertCategories(same), same, '바꿀 것이 없으면 그대로');
+  assert.strictEqual(sch.migrateAlertCategories(undefined), undefined);
+  assert.strictEqual(sch.scheduleCategoryOf({ title: 'x', category: 'major' }), 'record', '예전 DB 행의 카테고리');
+  const hol = (title, startDate, endDate) => ({ id: title, title, startDate, endDate, source: 'homepage', deadlineMs: 0, long: false });
+  assert.deepStrictEqual(sch.holidaysOf([hol('설연휴(2.6~8)', '2027-02-06', '2027-02-08'), hol('3.1절, 1학기 개강일', '2026-03-01', '2026-03-31'), hol('중간고사기간', '2026-04-21', '2026-04-27')]),
+    [{ name: '설연휴', startDate: '2027-02-06', endDate: '2027-02-08' }, { name: '3.1절', startDate: '2026-03-01', endDate: '2026-03-01' }]);
 
   const day = 864e5;
   const now = new Date(2026, 10, 28, 12).getTime();
@@ -3495,9 +3513,9 @@ console.log('\nTest 53: School schedule alerts by category...');
   const periods = [{ id: 'p1', code: 'X', name: '복수전공 신청', group: '학부생서비스', target: 'IS', year: '2026', semester: '2', startDate: iso(-1), endDate: iso(4), menuCd: '', always: false, endDateFixed: false }];
   const ids = prefs => sch.buildScheduleAlertReminders(homepage, periods, prefs, now).map(r => r.id);
   assert.deepStrictEqual(ids({}), [], '기본은 모두 꺼짐');
-  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'] }), ['hp_schedule_e1']);
-  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record', 'major'] }), ['hp_schedule_e1', 'hs_period_p1']);
-  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'], scheduleAlertOverrides: { hp_schedule_e1: false } }), [], '일정별로 끈 값이 카테고리보다 우선');
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'] }), ['hp_schedule_e1', 'hs_period_p1']);
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['tuition', 'class'] }), []);
+  assert.deepStrictEqual(ids({ scheduleAlertCategories: ['record'], scheduleAlertOverrides: { hp_schedule_e1: false } }), ['hs_period_p1'], '일정별로 끈 값이 카테고리보다 우선');
   assert.deepStrictEqual(ids({ scheduleAlertOverrides: { hp_schedule_e2: true } }), ['hp_schedule_e2'], '후보가 아닌 일정(시험)도 직접 켜면 마감 알림');
   const forced = sch.buildScheduleAlertReminders(homepage, periods, { scheduleAlertOverrides: { hp_schedule_e2: true } }, now)[0];
   assert.strictEqual(forced.deadlineMs, new Date(now + 9 * day).setHours(18, 0, 0, 0), '종료일 18시');
@@ -3550,7 +3568,7 @@ console.log('\nTest 56: New screens rules...');
   assert.strictEqual(why('과제 3 제출기한 연장'), '마감 변경');
   assert.strictEqual(why('기말고사 범위'), '시험');
   assert.strictEqual(why('강의실 변경 공지'), '장소·시간 변경');
-  assert.strictEqual(why('[긴급] 확인 바랍니다'), '긴급');
+  assert.strictEqual(why('[긴급] 확인 바랍니다'), '확인 필요');
   assert.strictEqual(why('중요한 자료 올립니다'), null);
   assert.strictEqual(why('과제 2 제출 안내'), null);
   assert.strictEqual(why('온라인 강의 시스템 휴강 안내', 'PORTAL_LMS'), null, 'LMS 전체 공지는 해당 없음');
@@ -3559,6 +3577,14 @@ console.log('\nTest 56: New screens rules...');
   assert.strictEqual(needsConfirm(n, new Set(), nowMs), true);
   assert.strictEqual(needsConfirm(n, new Set(['n1']), nowMs), false, '확인하면 빠짐');
   assert.strictEqual(needsConfirm({ ...n, dateStr: '2026.10.01' }, new Set(), nowMs), false, '오래된 공지는 올리지 않음');
+  const { noticeBoard, noticeTag } = await import('../src/utils/noticeReason.ts');
+  assert.strictEqual(needsConfirm({ ...n, mark: false }, new Set(), nowMs), false, '직접 해제');
+  assert.strictEqual(needsConfirm({ ...n, title: '자료', dateStr: '2026.09.01', mark: true }, new Set(['n1']), nowMs), true, '직접 표시하면 읽어도 남음');
+  assert.deepStrictEqual([noticeTag({ ...n, title: '자료', mark: true }), noticeTag({ ...n, mark: false }), noticeTag(n)], ['중요', null, '휴강·수업 변경']);
+  assert.deepStrictEqual(
+    [['C1', '운영체제'], ['PORTAL_LMS', '이러닝 공지'], ['PORTAL_LMS', '교수학습 공지']].map(([courseId, courseNm]) => noticeBoard({ courseId, courseNm })),
+    ['과목', 'LMS 안내', '학습지원']
+  );
 
   const sr = await import('../src/utils/schoolRead.ts');
   const from = sr.initialSchoolReadFrom(nowMs);
@@ -4125,6 +4151,12 @@ console.log('\nTest 61: U-Check class attendance...');
   assert.deepStrictEqual(ua.parseAccountInfo({ data: { student_no: ` ${ME} `, target_yearterm: { lecture_year: 2026, lecture_term: 2 } } }), acc);
   assert.deepStrictEqual(ua.parseAccountInfo({ data: { student_no: Number(ME), target_yearterm: {}, base_yearterm: { lecture_year: 2026, lecture_term: 2 } } }), acc, '숫자 학번, 빈 target');
   assert.strictEqual(ua.parseAccountInfo({ result_code: 'fail', data: null }), null);
+  // 기준 학기는 계절학기 중에도 2학기로 오므로, 학기 목록의 수업 기간으로 지금 학기를 고름
+  const yt = (lecture_year, lecture_term, start_date, end_date) => ({ lecture_year, lecture_term, start_date, end_date });
+  const withTerms = ua.parseAccountInfo({ data: { student_no: ME, target_yearterm: { lecture_year: 2026, lecture_term: 2 }, yearterms: [yt(2026, 7, '20261215', '20270106'), yt(2026, 2, '20260901', '20261214'), yt(2026, 1, '20260303', '20260630')] } });
+  assert.deepStrictEqual(withTerms.terms[1], { year: '2026', semester: '2', start: '2026-09-01', end: '2026-12-14' });
+  assert.deepStrictEqual([us.attendanceTermNow(withTerms, '2027-01-04').term, us.attendanceTermNow(withTerms, '2026-12-14').term, us.attendanceTermNow(withTerms, '2027-01-20').term], [7, 2, 2]);
+  assert.deepStrictEqual(us.attendanceTermNow(acc, '2027-01-04'), { year: 2026, term: 2 }, '목록이 없으면 기준 학기');
   assert.strictEqual(ua.extractAccessToken('<form><input type="hidden" name="access_token" value="TOK123"/></form>'), 'TOK123');
   assert.strictEqual(ua.extractAccessToken('<html>login</html>'), '');
 
@@ -4164,7 +4196,7 @@ console.log('\nTest 61: U-Check class attendance...');
       }
       throw new Error('unexpected ' + path);
     };
-    const got = await us.fetchClassAttendance(ME);
+    const { courses: got } = await us.fetchClassAttendance(ME, '2026-10-05');
     assert.deepStrictEqual(calls.slice(0, 6), [
       'POST /common/account/ajax/accountInfo.json noredir',
       'GET /oauth2/checkSession.do',
@@ -4179,23 +4211,23 @@ console.log('\nTest 61: U-Check class attendance...');
 
     // 열린 세션이 다른 계정이면 쓰지 않고 새로 열려 하며, 새로 연 것도 다르면 실패
     calls.length = 0;
-    await assert.rejects(() => us.fetchClassAttendance('20990009'), /계정/);
+    await assert.rejects(() => us.fetchClassAttendance('20990009', '2026-10-05'), /계정/);
     assert.ok(calls.includes('GET /oauth2/checkSession.do'), '다른 계정 세션은 재사용하지 않음');
-    await assert.rejects(() => us.fetchClassAttendance(''), /학번/);
+    await assert.rejects(() => us.fetchClassAttendance('', '2026-10-05'), /학번/);
 
     // 주차별 응답에 내 학번이 아닌 줄이 섞이면 남은 과목 요청을 멈추고 전체 실패
     calls.length = 0;
     const postOk = HttpClient.post;
     let weekCalls = 0;
     HttpClient.post = async (o) => (o.url.includes('/attend/attend/') ? (weekCalls++, { status: 200, headers: {}, url: '', data: { data: [w({ student_no: '20990002' })] } }) : postOk(o));
-    await assert.rejects(() => us.fetchClassAttendance(ME), us.UcheckUnfilteredError);
+    await assert.rejects(() => us.fetchClassAttendance(ME, '2026-10-05'), us.UcheckUnfilteredError);
     assert.strictEqual(weekCalls, 1, '두 과목 중 첫 과목에서 멈춤');
     HttpClient.post = postOk;
 
     // SSO 세션이 없으면(토큰 없음) 실패 → 호출한 쪽이 이전 값 유지
     opened = false; tokenSent = false; hsSsoDone = false; calls.length = 0;
     HttpClient.get = async (o) => ({ status: 200, headers: {}, url: '', data: o.url.includes('checkSession') ? '<html>login</html>' : '' });
-    await assert.rejects(() => us.fetchClassAttendance(ME), /SSO/);
+    await assert.rejects(() => us.fetchClassAttendance(ME, '2026-10-05'), /SSO/);
   } finally {
     HttpClient.get = origGet;
     HttpClient.post = origPost;

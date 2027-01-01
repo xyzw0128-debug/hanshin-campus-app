@@ -48,6 +48,24 @@ export class LibraryAuthService {
     this.sessionOwner = '';
   }
 
+  /**
+   * sso_portal_goto.mir는 302로 sso_portal_prss.mir에 넘기고, 로그인은 그 주소를 열어야 끝난다(2027-01-01 실기기 확인).
+   * 열지 않으면 대출 화면이 로그인 화면으로 돌려보낸다. 도서관 호스트 안에서만, 대출 화면에 닿기 전까지 따라간다.
+   */
+  private static async followToEnd(first: { status: number; headers?: Record<string, string> }): Promise<void> {
+    let resp = first;
+    let base = SSO_GOTO_URI;
+    for (let hop = 0; hop < 3 && resp?.status >= 300 && resp.status < 400; hop++) {
+      const loc = Object.entries(resp.headers || {}).find(([k]) => k.toLowerCase() === 'location')?.[1];
+      if (!loc) return;
+      const next = new URL(String(loc), base);
+      next.protocol = 'https:';
+      if (next.origin !== HSLIB_BASE || next.pathname === '/lend_lend.mir') return;
+      base = next.href;
+      resp = await HttpClient.get({ url: base, headers: { 'User-Agent': USER_AGENT, Referer: SSO_GOTO_URI }, disableRedirects: true });
+    }
+  }
+
   /** 기존 SSO 세션 쿠키로 도서관 세션을 연다. 실패 시 LibraryAuthError */
   public static async login(owner?: string): Promise<void> {
     this.sessionOwner = '';
@@ -66,12 +84,13 @@ export class LibraryAuthService {
     }
     const token = isLibraryGotoForm(html) ? extractAccessToken(html) : '';
     if (!token) throw new LibraryAuthError('SSO 로그인이 만료되어 도서관 대출 정보를 받지 못했어요.');
-    await HttpClient.post({
+    const goto = await HttpClient.post({
       url: SSO_GOTO_URI,
       headers: { ...nav, 'Content-Type': 'application/x-www-form-urlencoded', Origin: SSO_BASE, Referer: `${SSO_BASE}/` },
       data: new URLSearchParams({ access_token: token }).toString(),
       disableRedirects: true,
     });
+    await this.followToEnd(goto);
     if (owner) this.sessionOwner = owner;
   }
 }

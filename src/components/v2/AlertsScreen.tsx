@@ -52,7 +52,6 @@ export const AlertsScreen: React.FC<{
     >
       {rows.length > 0 ? (
         rows.map((r, i) => {
-          const urgent = !!r.notice && r.reason === '긴급';
           return (
             <button
               key={r.key}
@@ -62,16 +61,14 @@ export const AlertsScreen: React.FC<{
             >
               {i > 0 && <span aria-hidden="true" className="absolute top-0 left-14 right-0 h-px bg-line" />}
               <span
-                className={`w-7 h-7 mt-px rounded-[8px] grid place-items-center shrink-0 ${
-                  urgent ? 'bg-urgent-soft text-urgent' : 'bg-surface text-ink-2'
-                }`}
+                className="w-7 h-7 mt-px rounded-[8px] grid place-items-center shrink-0 bg-surface text-ink-2"
               >
                 <V2Icon name={r.notice ? 'notice' : 'portal'} size={16} />
               </span>
               <span className="flex-1 min-w-0 flex flex-col gap-[3px]">
                 <span className="text-[12px] text-ink-2 flex items-center gap-1.5">
                   <span className="min-w-0 truncate">
-                    {r.notice ? `${r.from} 공지${urgent ? ' · 긴급' : r.reason ? ` · ${r.reason}` : ''}` : `${sourceName(r.school!.boardId)} 새 글`}
+                    {r.notice ? `${r.from} 공지${r.reason ? ` · ${r.reason}` : ''}` : `${sourceName(r.school!.boardId)} 새 글`}
                   </span>
                   {!r.read && <span role="img" aria-label="안 읽음" className="w-1.5 h-1.5 rounded-full bg-urgent shrink-0" />}
                 </span>

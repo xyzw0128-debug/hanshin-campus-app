@@ -24,7 +24,7 @@
    - **LMS 첨부파일 다운로드** (`attachmentLinks`, `rc_course_notice_body`): 과목 공지·자료실 바텀시트에서 바로 열기/다운로드.
    - **당해학기 성적 (`1483`)** (`academicData.currentTermGrades`): `나 > 성적 조회` 상단에 당해학기 과목별 세부 점수·등급·피드백 표시(과목이 있을 때만 노출, 평점 가리기 연동).
    - **이룸 누적 마일리지** (`academicData.nonsubjectMileage`): `캠퍼스 > 비교과` 상단 진행 바 + `나` 3열 요약 + 졸업 진단 필수요건 연동.
-   - **도서관 대출/반납** (`academicData.libraryLoans`): 대출 도서가 **1권 이상일 때만** `오늘 > 마감 임박`(반납 예정 D-day)과 `나`에 조건부 노출(0권이면 숨김).
+   - **도서관 대출/반납** (`academicData.libraryLoans`): 대출 도서가 **1권 이상일 때만** `나`에, 반납이 **3일 이내이거나 연체**면 `오늘 > 마감 임박`에도 조건부 노출(0권이면 숨김).
 5. **로컬 SQLite `us_*` 기능 UI 연결**
    - 공지 `안 읽음으로 되돌리기`(`us_read.is_read = 0`), 할 일·일정 `숨김 / 수동 완료`(`us_item_flag`), `과목 수동 연결`(`us_course_link`), 개별 일정 알림(`us_alert_override`)을 바텀시트·설정에 연결.
 6. **사실·안전 정합성**

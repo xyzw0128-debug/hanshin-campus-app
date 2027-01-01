@@ -3,7 +3,7 @@ import { AssignmentItem, LectureItem, NoticeItem } from '../types';
 import { LMS_BASE } from '../services/lmsAuth';
 import { addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { parseLectureDeadline, stripLectureProgress } from '../services/lmsScraper';
-import { noticeReason } from '../utils/noticeReason';
+import { noticeBoard, noticeTag } from '../utils/noticeReason';
 import { useNow } from '../hooks/useNow';
 import { deadlineStatus } from '../utils/date';
 import { isQuizItem } from '../utils/lmsItems';
@@ -22,6 +22,8 @@ interface DetailBottomSheetProps {
   /** SQLite us_read 상태 (공지 안 읽음 되돌리기 · 읽음 표시) */
   noticeRead?: boolean;
   onSetNoticeRead?: (notice: NoticeItem, read: boolean) => void;
+  /** 직접 중요 표시·해제 (자동으로 찾은 이유보다 우선) */
+  onSetNoticeImportant?: (notice: NoticeItem, important: boolean) => void;
   onOpenCourse?: (courseId: string) => void;
   onClose: () => void;
   /** 먼저 볼 것: 있으면 '확인했어요' 버튼 표시 */
@@ -46,6 +48,7 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
   onToggleItemFlag,
   noticeRead = false,
   onSetNoticeRead,
+  onSetNoticeImportant,
   onOpenCourse,
   onClose,
   onConfirmNotice,
@@ -344,10 +347,8 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap text-[13px] text-ink-2">
                 <i aria-hidden="true" className="w-[9px] h-[9px] rounded-[2px] inline-block" style={{ backgroundColor: cc }} />
                 <span>{notice.courseNm}</span>
-                {noticeReason(notice) === '긴급' && <Badge tone="urgent">긴급</Badge>}
-                {noticeReason(notice) && noticeReason(notice) !== '긴급' && (
-                  <Badge tone="soon">{noticeReason(notice)}</Badge>
-                )}
+                {noticeBoard(notice) !== '과목' && <Badge tone="accent">{noticeBoard(notice)}</Badge>}
+                {noticeTag(notice) && <Badge tone="soon">{noticeTag(notice)}</Badge>}
                 <span className="ml-auto text-[12px] text-ink-3">{notice.dateStr || '최근'}</span>
               </div>
               <h3 className="text-[20px] leading-[27px] font-bold tracking-[-0.01em] text-ink">
@@ -433,6 +434,20 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+
+          {onSetNoticeImportant && (
+            <div className="px-5 pt-4">
+              <button
+                type="button"
+                aria-pressed={!!noticeTag(notice)}
+                onClick={() => onSetNoticeImportant(notice, !noticeTag(notice))}
+                className="w-full h-11 rounded-surface bg-surface text-ink text-[14px] font-semibold inline-flex items-center justify-center gap-1.5 active:bg-surface-2"
+              >
+                <V2Icon name="flag" size={16} className={noticeTag(notice) ? 'text-soon-ink' : 'text-ink-3'} />
+                {noticeTag(notice) ? '중요 표시 해제' : '중요 표시'}
+              </button>
             </div>
           )}
 

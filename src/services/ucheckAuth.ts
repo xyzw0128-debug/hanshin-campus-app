@@ -1,5 +1,6 @@
 import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
+import type { AttendanceTerm } from '../types';
 import { SSO_BASE, USER_AGENT } from './hsctisAuth';
 
 /**
@@ -30,6 +31,8 @@ export interface UcheckAccount {
   studentNo: string;
   year: number;
   term: number;
+  /** 기록이 있는 학기 (계절학기를 들으면 여기에 함께 옴) */
+  terms?: AttendanceTerm[];
 }
 
 const json = (resp: HttpResponse): any => {
@@ -57,7 +60,11 @@ export function parseAccountInfo(body: any): UcheckAccount | null {
   const year = Number(yt?.lecture_year);
   const term = Number(yt?.lecture_term);
   if (!studentNo || !Number.isFinite(year) || !Number.isFinite(term) || !year || !term) return null;
-  return { studentNo, year, term };
+  const ymd = (v: unknown) => String(v ?? '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+  const terms: AttendanceTerm[] = (Array.isArray(d?.yearterms) ? d.yearterms : [])
+    .filter((t: any) => Number(t?.lecture_year) && Number(t?.lecture_term))
+    .map((t: any) => ({ year: String(t.lecture_year), semester: String(t.lecture_term), start: ymd(t.start_date), end: ymd(t.end_date) }));
+  return { studentNo, year, term, ...(terms.length ? { terms } : {}) };
 }
 
 export class UcheckAuthService {

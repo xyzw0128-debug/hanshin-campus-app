@@ -62,6 +62,16 @@ user-invocable: false
 
 각 `get*` 메서드는 세션 초기화 후 `*AfterInit`을 호출하는 2단 구조다.
 
+학기 코드(`SMST`): `1`·`2` 정규, `4` 겨울 계절(2026년 12월~2027년 1월은 2026-4, 2027-01-01 신청 기간 응답에서 확인), `3` 여름 계절(짐작, 여름에 확인). 학기 판단은 `src/utils/academicTerm.ts`.
+
+수강신청 기간은 신청 기간 응답의 `WORK_GB` `UL`(수업) 행에 있다. 홈페이지 학사일정과 날짜가 며칠 다를 수 있어 둘을 합쳐 쓴다.
+
+전자출결(`ucheckAuth.ts`): `accountInfo.json`의 `yearterms`가 기록이 있는 학기 목록(시작·종료일 포함)이다. 기준 학기 `target_yearterm`은 계절학기 중에도 지난 정규학기로 온다(2027-01-01 확인).
+
+### 도서관 (`libraryAuth.ts`, `libraryScraper.ts`)
+
+SSO 토큰을 `/sso_portal_goto.mir`에 보내면 302로 `/sso_portal_prss.mir`을 알려 준다. 그 주소까지 열어야 로그인이 끝나고, 그 전에는 `/lend_lend.mir`이 로그인 화면으로 넘어간다.
+
 ## 4. 디버깅 방법
 
 1. `src/services/debugLog.ts`의 디버그 로그(앱 설정에서 켜기)를 공유받아 확인한다. 민감 정보는 `redactSensitive`로 가려져 있다.

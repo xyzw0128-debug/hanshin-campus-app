@@ -4,7 +4,7 @@ import { displayEnd, programDetailUrl } from '../utils/nonsubject';
 import { fetchSchoolNoticeDetail, noticeViewUrl } from '../services/homepageScraper';
 import { SCHOOL_SOURCES, sourceById } from '../data/schoolSources';
 import { schoolDate } from '../utils/schoolRead';
-import { addDeadlineToCalendar, openExternal } from '../services/appShell';
+import { addAllDayToCalendar, addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { useNow } from '../hooks/useNow';
 import { Badge, BottomSheet, FileTypeIcon, V2Icon } from './v2';
 
@@ -126,12 +126,21 @@ export const ScheduleSheet: React.FC<{ item: ScheduleItem | null; onClose: () =>
               <button
                 type="button"
                 onClick={() =>
-                  addDeadlineToCalendar({
-                    title: item.title,
-                    courseNm: item.program ? '비교과' : '학사일정',
-                    deadlineMs: item.deadlineMs,
-                    deadlineStr: item.endDate,
-                  }).catch(e => alert(e?.message || '캘린더를 열 수 없습니다.'))
+                  (item.program
+                    ? addDeadlineToCalendar({
+                        title: item.title,
+                        courseNm: '이룸 비교과 신청',
+                        deadlineMs: item.deadlineMs,
+                        deadlineStr: longDateTime(displayEnd(item.program.applyEnd)),
+                      })
+                    : // 날짜만 있는 일정이라 시작일~마지막 날 종일로 (18시는 마감 알림을 위한 기준일 뿐)
+                      addAllDayToCalendar({
+                        title: item.title,
+                        kind: item.source === 'hsctis' ? '종합정보 신청 기간' : '학사일정',
+                        startDate: item.startDate,
+                        endDate: item.endDate,
+                      })
+                  ).catch(e => alert(e?.message || '캘린더를 열 수 없습니다.'))
                 }
                 className="flex-1 h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5"
               >

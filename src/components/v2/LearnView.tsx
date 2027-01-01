@@ -8,7 +8,8 @@ import type {
 } from '../../types';
 import { parseNoticeDate } from '../../utils/date';
 import { isActiveLecture } from '../../utils/lmsItems';
-import { needsConfirm, noticeReason } from '../../utils/noticeReason';
+import { homepageEvents, timetableView } from '../../utils/academicTerm';
+import { needsConfirm, noticeBoard, noticeTag, type NoticeBoard } from '../../utils/noticeReason';
 import { courseColorVar } from '../../utils/subjectTheme';
 import type { LearnSeg } from '../../utils/v2Nav';
 import { useNow } from '../../hooks/useNow';
@@ -16,6 +17,7 @@ import { dayGap } from '../TodoAgenda';
 import { V2Icon } from './Icons';
 import { AssignmentRow, CourseDot, LectureRow, MaterialRow, mdOf, profLabel, RowGroup, Sep } from './LmsRows';
 import { FilterChips, SlidingSegments, StatusPill } from './Primitives';
+import { Tint } from './Tint';
 
 export interface LearnViewProps {
   state: AppStateData;
@@ -57,6 +59,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
   const nowMs = useNow().getTime();
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [boardFilter, setBoardFilter] = useState<NoticeBoard | 'all'>('all');
   const [showHidden, setShowHidden] = useState(false);
 
   const colorOf = (courseId: string) =>
@@ -149,10 +152,16 @@ export const LearnView: React.FC<LearnViewProps> = ({
   const filteredNotices = useMemo(() => {
     let list = filterByCourse(state.notices)
       .slice()
-      .sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
+      // 직접 중요 표시한 공지가 맨 위
+      .sort((a, b) => Number(!!b.mark) - Number(!!a.mark) || parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
+    if (boardFilter !== 'all') list = list.filter(n => noticeBoard(n) === boardFilter);
     if (unreadOnly) list = list.filter(n => !readIds.has(n.id));
     return list;
-  }, [state.notices, courseFilter, unreadOnly, readIds]);
+  }, [state.notices, courseFilter, boardFilter, unreadOnly, readIds]);
+  const noticeBoards = useMemo(() => {
+    const have = new Set(state.notices.map(noticeBoard));
+    return (['과목', 'LMS 안내', '학습지원'] as const).filter(b => have.has(b));
+  }, [state.notices]);
 
   const filteredTotal = filterByCourse(state.notices).length;
   const filteredUnread = filterByCourse(state.notices).filter(n => !readIds.has(n.id)).length;
@@ -173,10 +182,14 @@ export const LearnView: React.FC<LearnViewProps> = ({
     }));
   }, [state.materials, state.courses, courseFilter]);
 
-  const unscheduledTimetable = useMemo(
-    () => (state.academicData?.timetable || []).filter(t => t.unscheduled),
-    [state.academicData?.timetable],
+  // 방학·학기 전환 중에는 지난 학기 것이라 '그 밖의 수강'에 넣지 않음
+  const termView = useMemo(
+    () => timetableView(state.academicData, homepageEvents(state.homepage), nowMs),
+    [state.academicData, state.homepage, nowMs],
   );
+  const isTermOn = termView.mode === 'now' || termView.mode === 'upcoming';
+  const unscheduledTimetable = useMemo(() => (isTermOn ? termView.items.filter(t => t.unscheduled) : []), [isTermOn, termView.items]);
+  const showChapel = isTermOn && !!state.academicData?.chapel?.enrolled && !/[34]/.test(termView.term?.semester || '');
 
   const assignmentRow = (a: AssignmentItem) => (
     <AssignmentRow
@@ -296,10 +309,18 @@ export const LearnView: React.FC<LearnViewProps> = ({
       )}
 
       {/* ---------------- 3) 공지 ---------------- */}
+      {seg === 'notices' && noticeBoards.length > 1 && courseFilter === 'all' && (
+        <FilterChips
+          ariaLabel="공지 종류"
+          value={boardFilter}
+          onChange={v => setBoardFilter(v as NoticeBoard | 'all')}
+          options={[{ id: 'all' as const, label: '전체 공지' }, ...noticeBoards.map(b => ({ id: b, label: b }))]}
+        />
+      )}
       {seg === 'notices' && (
         <Section
           first
-          title="과목 공지"
+          title="공지"
           right={
             <button
               type="button"
@@ -318,9 +339,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
             <RowGroup>
               {filteredNotices.map(n => {
                 const read = readIds.has(n.id);
-                const reason = noticeReason(n);
-                const urgent = reason === '긴급';
-                const check = !urgent && needsConfirm(n, readIds, nowMs);
+                const check = needsConfirm(n, readIds, nowMs);
+                const board = noticeBoard(n);
                 const ms = parseNoticeDate(n.dateStr);
                 return (
                   <button
@@ -333,10 +353,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       {!read && <span role="img" aria-label="안 읽음" className="block w-[7px] h-[7px] rounded-full bg-accent" />}
                     </span>
                     <span className="flex-1 min-w-0">
-                      {(urgent || check || read) && (
+                      {(check || read || board !== '과목') && (
                         <span className="flex flex-wrap gap-[5px] mb-1">
-                          {urgent && <StatusPill tone="solid">긴급</StatusPill>}
-                          {check && <StatusPill tone="warn">{reason || '확인 필요'}</StatusPill>}
+                          {check && <StatusPill tone="warn">{noticeTag(n)}</StatusPill>}
+                          {board !== '과목' && <StatusPill>{board}</StatusPill>}
                           {read && <StatusPill>읽음</StatusPill>}
                         </span>
                       )}
@@ -345,7 +365,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                           read ? 'font-medium text-ink-2' : 'font-semibold text-ink'
                         }`}
                       >
-                        {urgent ? n.title.replace(/^\[긴급\]\s*/, '') : n.title}
+                        {n.title}
                       </span>
                       <span className="mt-0.5 flex items-center flex-wrap text-[12.5px] leading-[17px] text-ink-3">
                         <CourseDot color={colorOf(n.courseId)} />
@@ -401,7 +421,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
       {/* ---------------- 5) 과목 ---------------- */}
       {seg === 'courses' && (
         <>
-          <Section first title="수강 과목" meta={`미확인 ${totalUnreadNotices}개`}>
+          <Section first title="수강 과목" meta={state.courses.length ? `미확인 ${totalUnreadNotices}개` : undefined}>
             {shownCourses.length > 0 ? (
               <RowGroup indent>
                 {shownCourses.map(c => {
@@ -436,14 +456,16 @@ export const LearnView: React.FC<LearnViewProps> = ({
                 })}
               </RowGroup>
             ) : (
-              <EmptyBox title="수강 과목이 없어요">동기화하면 이번 학기 과목이 여기에 보여요.</EmptyBox>
+              <EmptyBox title={termView.mode === 'vacation' ? '방학이에요' : '수강 과목이 없어요'}>
+                {termView.mode === 'vacation' ? '지금은 듣는 과목이 없어요.' : '동기화하면 이번 학기 과목이 여기에 보여요.'}
+              </EmptyBox>
             )}
           </Section>
 
-          {(state.academicData?.chapel?.enrolled || unscheduledTimetable.length > 0) && (
+          {(showChapel || unscheduledTimetable.length > 0) && (
             <Section title="그 밖의 수강">
               <RowGroup indent>
-                {state.academicData?.chapel?.enrolled && (
+                {showChapel && (
                   <button
                     type="button"
                     onClick={onOpenTimetable}
@@ -541,9 +563,10 @@ const HiddenFold: React.FC<{
 const CourseAvatar: React.FC<{ name: string; color: string }> = ({ name, color }) => (
   <span
     aria-hidden="true"
-    className="w-10 h-10 rounded-[12px] grid place-items-center shrink-0 text-[15px] font-extrabold"
-    style={{ backgroundColor: `color-mix(in srgb, ${color} 18%, var(--surface))`, color }}
+    className="relative isolate bg-surface w-10 h-10 rounded-[12px] grid place-items-center shrink-0 text-[15px] font-extrabold"
+    style={{ color }}
   >
+    <Tint color={color} pct={18} />
     {(name || '?').trim()[0]}
   </span>
 );

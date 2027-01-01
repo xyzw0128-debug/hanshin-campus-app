@@ -1,35 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  fetchPhonebook,
-  PHONEBOOK_CACHE_MS,
-} from '../../services/phonebookScraper';
+import { loadCachedPhonebook, PHONEBOOK_UPDATED_EVENT, refreshPhonebook } from '../../services/phonebookStore';
 import type { PhonebookData, PhonebookEntry } from '../../types';
 import { V2Icon } from './Icons';
 import { EmptyState, FilterChips, NoticeBanner } from './Primitives';
 
-const CACHE_KEY = 'hs_app_phonebook_v1';
-
-export function loadCachedPhonebook(): PhonebookData | null {
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PhonebookData;
-    if (!parsed || !Array.isArray(parsed.entries) || typeof parsed.fetchedAt !== 'number') {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function saveCachedPhonebook(data: PhonebookData): void {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
-  } catch {
-    // 저장 공간 부족 등은 무시
-  }
-}
+export { loadCachedPhonebook };
 
 export function sanitizeDialNumber(raw: string): string {
   // 범위·복수 표기("031-379-0114~5", "031-379-0114, 0115", "031-379-0114/5")는 첫 번호만 추출하고 *# 제외 (L7)
@@ -44,7 +19,7 @@ export function dialPhoneNumber(phone: string): void {
 }
 
 /**
- * 교내 전화번호부 패널 (4986 부서 + 4987 교수, 7일 캐시).
+ * 교내 전화번호부 패널 (4986 부서 + 4987 교수, 한 달 캐시).
  * 게스트 모드와 로그인 후 `캠퍼스 > 전화` 탭이 공용으로 사용한다.
  */
 export const PhonebookPanel: React.FC<{
@@ -57,33 +32,10 @@ export const PhonebookPanel: React.FC<{
   const [kindFilter, setKindFilter] = useState<'all' | 'org' | 'prof'>('all');
 
   const refresh = async (force = false) => {
-    const cached = loadCachedPhonebook();
-    const fresh =
-      cached &&
-      !cached.partial &&
-      Date.now() - cached.fetchedAt < PHONEBOOK_CACHE_MS &&
-      cached.entries.length > 0;
-    if (!force && fresh) {
-      setData(cached);
-      onDataLoaded?.(cached);
-      return;
-    }
     setLoading(true);
     setError(null);
     try {
-      const fetched = await fetchPhonebook();
-      // M8: 부분 실패 시 기존 온전한 캐시의 누락된 kind(부서/교수)를 보존
-      let next = fetched;
-      if (fetched.partial && cached && cached.entries.length > 0) {
-        const hasOrg = fetched.entries.some(e => e.kind === 'org');
-        const hasProf = fetched.entries.some(e => e.kind === 'prof');
-        const kept = [
-          ...(hasOrg ? fetched.entries.filter(e => e.kind === 'org') : cached.entries.filter(e => e.kind === 'org')),
-          ...(hasProf ? fetched.entries.filter(e => e.kind === 'prof') : cached.entries.filter(e => e.kind === 'prof')),
-        ];
-        next = { ...fetched, entries: kept };
-      }
-      saveCachedPhonebook(next);
+      const next = await refreshPhonebook(force);
       setData(next);
       onDataLoaded?.(next);
     } catch (e) {
@@ -95,6 +47,11 @@ export const PhonebookPanel: React.FC<{
 
   useEffect(() => {
     void refresh(false);
+    // 동기화가 새로 받으면 열려 있는 목록도 바꿈
+    const onUpdated = () => setData(loadCachedPhonebook());
+    window.addEventListener(PHONEBOOK_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(PHONEBOOK_UPDATED_EVENT, onUpdated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const entries = data?.entries || [];
