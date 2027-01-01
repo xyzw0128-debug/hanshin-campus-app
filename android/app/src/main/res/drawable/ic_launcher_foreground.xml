@@ -1,21 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 앱 아이콘 전경: 한신 바이올렛(Pantone 2597C, #5C068C) 그러데이션 H. 108dp 중 가운데 안전 영역(66dp) 안에 둠 -->
+<!-- 앱 아이콘 전경: 체크 표시가 들어간 H와 알림 점. 108dp 중 가운데 안전 영역(지름 66dp 원) 안에 둠 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M37,35H47V50H61V35H71V73H61V58H47V73H37Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="37"
-                android:startY="73"
-                android:endX="71"
-                android:endY="35"
-                android:startColor="#FF8A3FC4"
-                android:endColor="#FF5C068C" />
-        </aapt:attr>
-    </path>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35.13,34.9L45.77,34.9L45.77,47.9L40.06,53.72L45.77,59.43L45.77,73.1L35.13,73.1ZM48.18,49.07L54,54.95L62.23,46.66L62.23,34.9L67.83,34.9A5.04,5.04 0,0 0 72.87,39.94L72.87,45.1L54,64.25L43.58,53.72ZM72.87,48.68L72.87,73.1L62.23,73.1L62.23,59.43Z" />
+    <path
+        android:fillColor="#FFFF5A38"
+        android:pathData="M69.62,34.9a3.25,3.25 0,1 1 6.5,0a3.25,3.25 0,1 1 -6.5,0Z" />
 </vector>
