@@ -3,7 +3,7 @@ import { AssignmentItem, LectureItem, NoticeItem } from '../types';
 import { LMS_BASE } from '../services/lmsAuth';
 import { addDeadlineToCalendar, openExternal } from '../services/appShell';
 import { parseLectureDeadline, stripLectureProgress } from '../services/lmsScraper';
-import { noticeReason } from '../utils/noticeReason';
+import { noticeBoard, noticeTag } from '../utils/noticeReason';
 import { useNow } from '../hooks/useNow';
 import { deadlineStatus } from '../utils/date';
 import { isQuizItem } from '../utils/lmsItems';
@@ -22,6 +22,8 @@ interface DetailBottomSheetProps {
   /** SQLite us_read 상태 (공지 안 읽음 되돌리기 · 읽음 표시) */
   noticeRead?: boolean;
   onSetNoticeRead?: (notice: NoticeItem, read: boolean) => void;
+  /** 직접 중요 표시·해제 (자동으로 찾은 이유보다 우선) */
+  onSetNoticeImportant?: (notice: NoticeItem, important: boolean) => void;
   onOpenCourse?: (courseId: string) => void;
   onClose: () => void;
   /** 먼저 볼 것: 있으면 '확인했어요' 버튼 표시 */
@@ -46,6 +48,7 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
   onToggleItemFlag,
   noticeRead = false,
   onSetNoticeRead,
+  onSetNoticeImportant,
   onOpenCourse,
   onClose,
   onConfirmNotice,
@@ -344,17 +347,25 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap text-[13px] text-ink-2">
                 <i aria-hidden="true" className="w-[9px] h-[9px] rounded-[2px] inline-block" style={{ backgroundColor: cc }} />
                 <span>{notice.courseNm}</span>
-                {noticeReason(notice) === '긴급' && <Badge tone="urgent">긴급</Badge>}
-                {noticeReason(notice) && noticeReason(notice) !== '긴급' && (
-                  <Badge tone="soon">{noticeReason(notice)}</Badge>
-                )}
-                <span className="ml-auto text-[12px] text-ink-3">{notice.dateStr || '최근'}</span>
+                {noticeBoard(notice) !== '과목' && <Badge tone="accent">{noticeBoard(notice)}</Badge>}
+                {noticeTag(notice) && <Badge tone="soon">{noticeTag(notice)}</Badge>}
               </div>
               <h3 className="text-[20px] leading-[27px] font-bold tracking-[-0.01em] text-ink">
                 {notice.title}
               </h3>
-              {notice.author && <span className="text-[12px] text-ink-3">작성자 · {notice.author}</span>}
+              <span className="text-[12px] text-ink-3">{[notice.author, notice.dateStr || '최근'].filter(Boolean).join(' · ')}</span>
             </div>
+            {onSetNoticeImportant && (
+              <button
+                type="button"
+                aria-label={noticeTag(notice) ? '중요 표시 해제' : '중요 표시'}
+                aria-pressed={!!noticeTag(notice)}
+                onClick={() => onSetNoticeImportant(notice, !noticeTag(notice))}
+                className="w-11 h-11 -mr-2.5 rounded-full inline-flex items-center justify-center active:bg-surface-2 shrink-0"
+              >
+                <V2Icon name="flag" size={20} className={noticeTag(notice) ? 'text-soon-ink' : 'text-ink-3'} />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -364,31 +375,6 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
               <V2Icon name="close" size={21} />
             </button>
           </div>
-
-          {/* 3줄 요약 (기기 내 규칙 요약) */}
-          {notice.summaryLines && notice.summaryLines.filter(Boolean).length > 0 && (
-            <div className="px-5 pt-4">
-              <h4 className="mb-2 text-[13px] font-semibold text-ink-2 flex items-center gap-1.5">
-                <V2Icon name="spark" size={15} className="text-accent-ink" />
-                핵심 요약
-              </h4>
-              <div className="rounded-surface bg-accent-soft px-3.5 py-3">
-                <ol className="space-y-1.5">
-                  {notice.summaryLines.filter(Boolean).slice(0, 3).map((line, i) => (
-                    <li key={i} className="flex gap-2.5 text-[14px] leading-[20px] text-ink">
-                      <span className="w-[18px] h-[18px] rounded-full bg-accent text-on-accent text-[11px] font-bold grid place-items-center shrink-0 mt-0.5">
-                        {i + 1}
-                      </span>
-                      <span>{line}</span>
-                    </li>
-                  ))}
-                </ol>
-                <div className="mt-2 text-[11px] text-ink-2">
-                  기기 안에서 핵심 문장을 추렸어요. 중요한 내용은 아래 본문과 원문을 확인하세요.
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* 본문 (평문 렌더링 — dangerouslySetInnerHTML 미사용) */}
           <div className="px-5 pt-4">
@@ -402,7 +388,11 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
               </div>
             ) : (
               <p className="text-[13.5px] text-ink-3">
-                {bodyLoading ? '본문을 가져오고 있어요...' : '본문을 가져오지 못했어요. LMS에서 볼 수 있어요.'}
+                {notice.noTextBody
+                  ? '그림으로만 된 공지예요. LMS에서 볼 수 있어요.'
+                  : bodyLoading
+                    ? '본문을 가져오고 있어요...'
+                    : '본문을 가져오지 못했어요. LMS에서 볼 수 있어요.'}
               </p>
             )}
           </div>
@@ -433,6 +423,20 @@ export const DetailBottomSheet: React.FC<DetailBottomSheetProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+
+          {onSetNoticeImportant && (
+            <div className="px-5 pt-4">
+              <button
+                type="button"
+                aria-pressed={!!noticeTag(notice)}
+                onClick={() => onSetNoticeImportant(notice, !noticeTag(notice))}
+                className="w-full h-11 rounded-surface bg-surface text-ink text-[14px] font-semibold inline-flex items-center justify-center gap-1.5 active:bg-surface-2"
+              >
+                <V2Icon name="flag" size={16} className={noticeTag(notice) ? 'text-soon-ink' : 'text-ink-3'} />
+                {noticeTag(notice) ? '중요 표시 해제' : '중요 표시'}
+              </button>
             </div>
           )}
 

@@ -27,7 +27,7 @@ interface AppShellPluginInterface {
   pinWidget(): Promise<{ supported: boolean }>;
   openExactAlarmSettings(): Promise<void>;
   openNotificationSettings(): Promise<void>;
-  addCalendarEvent(options: { title: string; description: string; beginMs: number; endMs: number }): Promise<void>;
+  addCalendarEvent(options: { title: string; description: string; beginMs: number; endMs: number; allDay?: boolean }): Promise<void>;
 }
 
 const AppShell = registerPlugin<AppShellPluginInterface>('AppShell', {
@@ -121,7 +121,31 @@ export async function addDeadlineToCalendar(item: { title: string; courseNm: str
   });
 }
 
-function downloadIcs(o: { title: string; description: string; beginMs: number; endMs: number }) {
+/**
+ * 종일 일정의 시작(첫날 0시 UTC)·끝(마지막 날 정오 UTC).
+ * 끝을 다음 날 0시로 주면 삼성 캘린더가 하루 더 길게 잡으므로(Android 9에서 확인), 어느 쪽으로 읽어도 마지막 날인 정오로 준다
+ */
+export function allDayRange(startDate: string, endDate: string): { beginMs: number; endMs: number } {
+  const utc = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return { beginMs: utc(startDate), endMs: utc(endDate) + HALF_DAY_MS };
+}
+
+const HALF_DAY_MS = 43_200_000;
+
+/** 날짜만 있는 일정(학사일정·신청 기간)을 시작일부터 마지막 날까지 종일 일정으로 추가 */
+export async function addAllDayToCalendar(item: { title: string; kind: string; startDate: string; endDate: string }) {
+  await AppShell.addCalendarEvent({
+    title: item.title,
+    description: [item.kind, '한신대 앱에서 추가'].filter(Boolean).join('\n'),
+    ...allDayRange(item.startDate, item.endDate),
+    allDay: true,
+  });
+}
+
+function downloadIcs(o: { title: string; description: string; beginMs: number; endMs: number; allDay?: boolean }) {
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
   const ics = [
@@ -131,8 +155,8 @@ function downloadIcs(o: { title: string; description: string; beginMs: number; e
     'BEGIN:VEVENT',
     `UID:${o.beginMs}-${Math.abs(hashCode(o.title))}@hs-lms-notifier`,
     `DTSTAMP:${stamp(Date.now())}`,
-    `DTSTART:${stamp(o.beginMs)}`,
-    `DTEND:${stamp(o.endMs)}`,
+    o.allDay ? `DTSTART;VALUE=DATE:${stamp(o.beginMs).slice(0, 8)}` : `DTSTART:${stamp(o.beginMs)}`,
+    o.allDay ? `DTEND;VALUE=DATE:${stamp(o.endMs + HALF_DAY_MS).slice(0, 8)}` : `DTEND:${stamp(o.endMs)}`,
     `SUMMARY:${esc(o.title)}`,
     `DESCRIPTION:${esc(o.description)}`,
     'END:VEVENT',

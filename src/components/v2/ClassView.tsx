@@ -1,17 +1,33 @@
 import React, { useMemo, useState } from 'react';
 import { launchCampusApp } from '../../utils/campusLauncher';
 import { CLASS_STATUS_LABEL, matchClassAttendance } from '../../utils/classAttendance';
+import {
+  activeRegistration,
+  attendanceOf,
+  attendanceTermLabel,
+  attendanceTermList,
+  attendanceView,
+  homepageEvents,
+  registrationWindows,
+  sameTerm,
+  termLabel,
+  timetableOf,
+  timetableTerms,
+  timetableView,
+  upcomingRegistration,
+} from '../../utils/academicTerm';
 import { matchCourse } from '../../utils/courseMatch';
 import {
   courseColorVar,
   getCoursePaletteColor,
   normalizeSubjectTheme,
+  subjectColors,
   SUBJECT_THEMES,
   type SubjectTheme,
 } from '../../utils/subjectTheme';
 import { mergeDayTimetable, type MergedTimetableItem } from '../../utils/timetable';
 import type { ClassSeg } from '../../utils/v2Nav';
-import type { AppStateData, ChapelInfo, ClassAttendance, ClassAttendStatus } from '../../types';
+import type { AppStateData, ChapelInfo, ClassAttendance, ClassAttendStatus, TermRef, TimetableItem } from '../../types';
 import { useNow } from '../../hooks/useNow';
 import {
   AttendanceIcon,
@@ -20,8 +36,11 @@ import {
   type AttendanceGlyphKind,
 } from './DataGraphics';
 import { V2Icon } from './Icons';
-import { Badge, EmptyState, SegmentedControl } from './Primitives';
+import { EmptyState, SegmentedControl } from './Primitives';
 import { BottomSheet, SubScreen } from './Shell';
+import { NextTermDates, RegistrationCard } from './TermCards';
+import { PastNotice, PastToggle, TermChips, usePastTerms } from './PastTerms';
+import { Tint } from './Tint';
 
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 const HOUR_PX = 52;
@@ -130,6 +149,8 @@ export interface ClassViewProps {
   onThemeChange: (t: SubjectTheme) => void;
   isLoading: boolean;
   onRefresh: () => void;
+  /** 지난 학기 시간표·출결 하나를 받아 저장. 받았으면 true */
+  onLoadPastTerm: (kind: 'timetable' | 'attendance', term: TermRef) => Promise<boolean>;
   onOpenCourse: (courseId: string) => void;
 }
 
@@ -150,12 +171,33 @@ export const ClassView: React.FC<ClassViewProps> = ({
   onThemeChange,
   isLoading,
   onRefresh,
+  onLoadPastTerm,
   onOpenCourse,
 }) => {
   const now = useNow();
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const todayDow = now.getDay();
-  const timetable = state.academicData?.timetable || [];
+  const nowMs = now.getTime();
+  const events = useMemo(() => homepageEvents(state.homepage), [state.homepage]);
+  const termView = useMemo(() => timetableView(state.academicData, events, nowMs), [state.academicData, events, nowMs]);
+  const regWindows = useMemo(() => registrationWindows(events, state.academicData?.classPeriods), [events, state.academicData?.classPeriods]);
+  const openRegistration = activeRegistration(regWindows, nowMs);
+  const ttTerms = useMemo(() => timetableTerms(state.academicData), [state.academicData]);
+  const pastTt = usePastTerms({
+    terms: ttTerms,
+    base: termView.items.length ? termView.term : undefined,
+    needsLoad: t => timetableOf(state.academicData, t) === undefined,
+    load: t => onLoadPastTerm('timetable', t),
+  });
+  const otherTt = pastTt.other;
+  /** 지금 듣는 시간표인지. 아니면 오늘 강조·현재 시각선·날짜를 그리지 않음 */
+  const isCurrent = termView.mode === 'now' && !otherTt;
+  /** 방학·새 학기 전환 중에는 안내만 보이고 시간표는 접어 둠 */
+  const ttFolded = (termView.mode === 'vacation' || termView.mode === 'stale') && !!state.academicData;
+  const timetable = useMemo(
+    () => (otherTt ? timetableOf(state.academicData, otherTt) || [] : termView.items),
+    [otherTt, state.academicData, termView.items],
+  );
   const scheduled = useMemo(() => timetable.filter(t => !t.unscheduled), [timetable]);
   const unscheduled = useMemo(() => timetable.filter(t => t.unscheduled), [timetable]);
   const days = useMemo(
@@ -171,8 +213,29 @@ export const ClassView: React.FC<ClassViewProps> = ({
   const [selectedSlot, setSelectedSlot] = useState<MergedTimetableItem | null>(null);
   const [selectedAtt, setSelectedAtt] = useState<ClassAttendance | null>(null);
 
+  const attView = useMemo(() => attendanceView(state.academicData, events, nowMs), [state.academicData, events, nowMs]);
+  const attTerms = useMemo(() => attendanceTermList(state.academicData), [state.academicData]);
+  const pastAtt = usePastTerms({
+    terms: attTerms,
+    base: attView.term,
+    // 주차별 기록을 받지 못한 과목이 있으면 다시 받음
+    needsLoad: t => attendanceOf(state.academicData, t)?.every(c => c.weeks) !== true,
+    load: t => onLoadPastTerm('attendance', t),
+  });
+  const otherAtt = pastAtt.other;
+  const attFolded = attView.mode === 'vacation' || attView.mode === 'stale';
+  const attCourses = useMemo(
+    () => (otherAtt ? attendanceOf(state.academicData, otherAtt) || [] : attView.courses),
+    [otherAtt, state.academicData, attView.courses],
+  );
+
   const palId = normalizeSubjectTheme(theme);
-  const colorIdxOf = (subjectNm: string) => subjectColor.get(subjectNm) ?? 0;
+  /** 지난 학기 과목은 지금 과목의 색에 영향을 주지 않게 따로 배정 */
+  const pastColors = useMemo(() => {
+    const names = seg === 'attendance' ? (otherAtt ? attCourses.map(c => c.name) : []) : otherTt ? timetable.map(t => t.subjectNm) : [];
+    return names.length ? subjectColors([], names.map(subjectNm => ({ subjectNm }) as TimetableItem)).bySubject : null;
+  }, [seg, otherAtt, attCourses, otherTt, timetable]);
+  const colorIdxOf = (subjectNm: string) => pastColors?.get(subjectNm) ?? subjectColor.get(subjectNm) ?? 0;
   const colorVarOf = (subjectNm: string) => courseColorVar(colorIdxOf(subjectNm));
 
   // 이번 주 각 요일 날짜 숫자 (월~금/토)
@@ -196,7 +259,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
   const totalHeight = (endHour - startHour) * HOUR_PX;
   const topPx = (min: number) => ((min - startHour * 60) / 60) * HOUR_PX;
   const hours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i);
-  const showNowLine = nowMin >= startHour * 60 && nowMin <= endHour * 60;
+  const showNowLine = isCurrent && nowMin >= startHour * 60 && nowMin <= endHour * 60;
 
   // 출결 집계
   // L14: 전체·과목별 출석률 계산 공식 통일 (공결 포함 진행 차시 기준)
@@ -214,7 +277,6 @@ export const ClassView: React.FC<ClassViewProps> = ({
     return { attend, late, early, absent, excused, held, rate };
   };
 
-  const attCourses = state.academicData?.classAttendance?.courses || [];
   const attTotals = useMemo(() => {
     let attend = 0;
     let late = 0;
@@ -250,11 +312,18 @@ export const ClassView: React.FC<ClassViewProps> = ({
     return { weeks: maxWeek, sessionsPerWeek: maxCls, slots, currentWeek: curWeek || undefined };
   };
 
-  const todayBlocks = byDay.get(todayDow) || [];
-  const selectedCourse = selectedSlot ? matchCourse(selectedSlot, state.courses, courseLinks) : null;
+  const todayBlocks = isCurrent ? byDay.get(todayDow) || [] : [];
+  const selectedCourse = selectedSlot && !otherTt ? matchCourse(selectedSlot, state.courses, courseLinks) : null;
   const selectedSlotAtt = selectedCourse
-    ? matchClassAttendance(selectedCourse, attCourses)
+    ? matchClassAttendance(selectedCourse, state.academicData?.classAttendance?.courses)
     : undefined;
+
+  const ttPicker = pastTt.open && (
+    <TermChips terms={ttTerms} value={pastTt.key} label={termLabel} onPick={pastTt.pick} />
+  );
+  const attPicker = pastAtt.open && (
+    <TermChips terms={attTerms} value={pastAtt.key} label={attendanceTermLabel} onPick={pastAtt.pick} />
+  );
 
   return (
     <div className="pb-8">
@@ -271,7 +340,43 @@ export const ClassView: React.FC<ClassViewProps> = ({
       {/* ================= 1) 시간표 ================= */}
       {seg === 'timetable' && (
         <div>
-          {timetable.length === 0 ? (
+          {openRegistration && <RegistrationCard window={openRegistration} />}
+          {ttFolded && state.academicData && (
+            <div className="mx-4 mt-3 p-4 rounded-card bg-surface">
+              {termView.mode === 'vacation' ? (
+                <>
+                  <b className="block text-[16px] font-bold text-ink">방학이에요</b>
+                  <p className="mt-1 mb-1 text-[13px] text-ink-2 break-keep">
+                    {sameTerm(state.academicData.seasonalTimetable, termView.status.seasonal?.term) ? '이번 계절학기에 신청한 수업이 없어요.' : '지금은 듣는 수업이 없어요.'}
+                  </p>
+                  <NextTermDates registrations={upcomingRegistration(regWindows, nowMs)} nextStart={termView.status.nextStart} />
+                </>
+              ) : (
+                <>
+                  <b className="block text-[16px] font-bold text-ink">이번 학기 시간표가 아직 없어요</b>
+                  <p className="mt-1 text-[13px] text-ink-2 break-keep">수강신청을 마쳤다면 다시 불러와 주세요.</p>
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={onRefresh}
+                    className="mt-3 w-full h-11 rounded-surface bg-accent text-on-accent text-[14.5px] font-bold disabled:opacity-50"
+                  >
+                    {isLoading ? '불러오는 중이에요...' : '시간표 불러오기'}
+                  </button>
+                </>
+              )}
+              {(termView.items.length > 0 || ttTerms.length > 0) && <PastToggle open={pastTt.open} what="시간표" onClick={pastTt.toggle} />}
+            </div>
+          )}
+          {ttPicker}
+          {ttFolded && !pastTt.open ? null : pastTt.open && !timetable.length ? (
+            <PastNotice
+              isLoading={pastTt.isLoading}
+              hasFailed={pastTt.hasFailed}
+              empty="이 학기에는 시간표가 없어요."
+              onRetry={() => pastTt.pick(pastTt.key)}
+            />
+          ) : timetable.length === 0 ? (
             <div className="mx-4 mt-3 p-5 rounded-card bg-surface">
               <b className="block text-[16px] font-bold text-ink">시간표가 아직 없어요</b>
               <p className="mt-1 text-[13px] text-ink-2">
@@ -285,15 +390,28 @@ export const ClassView: React.FC<ClassViewProps> = ({
               >
                 {isLoading ? '불러오는 중이에요...' : '시간표 불러오기'}
               </button>
+              {ttTerms.length > 0 && <PastToggle open={pastTt.open} what="시간표" onClick={pastTt.toggle} />}
             </div>
           ) : (
             <>
               <div className="flex items-center justify-between px-4 pt-2.5 pb-1">
                 <span className="text-[12px] text-ink-2">
-                  {state.academicData?.lastUpdated
-                    ? `업데이트 ${state.academicData.lastUpdated}`
-                    : '이번 학기 주간 시간표'}
+                  {otherTt || termView.term ? `${termLabel(otherTt || termView.term!)} 시간표` : isCurrent ? '이번 학기 시간표' : '지난 시간표'}
+                  {!otherTt && termView.mode === 'upcoming' && termView.status.nextStart
+                    ? ` · ${Number(termView.status.nextStart.slice(5, 7))}월 ${Number(termView.status.nextStart.slice(8, 10))}일 개강`
+                    : ''}
                 </span>
+                <span className="flex gap-1.5">
+                {!ttFolded && ttTerms.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={pastTt.open}
+                    onClick={pastTt.toggle}
+                    className="h-8 px-2.5 rounded-[7px] bg-surface text-ink text-[12px] font-semibold"
+                  >
+                    {pastTt.open ? '지난 학기 닫기' : '지난 학기'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPaletteOpen(true)}
@@ -302,6 +420,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
                   <V2Icon name="palette" size={14} />
                   과목 색
                 </button>
+                </span>
               </div>
 
               {/* 주간 시간표 그리드 */}
@@ -315,7 +434,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
                 >
                   <div />
                   {days.map(d => {
-                    const isToday = d === todayDow;
+                    const isToday = isCurrent && d === todayDow;
                     return (
                       <div
                         key={d}
@@ -324,9 +443,9 @@ export const ClassView: React.FC<ClassViewProps> = ({
                         }`}
                       >
                         <span>{DOW[d]}</span>
-                        <small className={`text-[11px] font-medium ${isToday ? 'opacity-75' : 'text-ink-3'}`}>
-                          {weekDates.get(d)}
-                        </small>
+                        {isCurrent && (
+                          <small className={`text-[11px] font-medium ${isToday ? 'opacity-75' : 'text-ink-3'}`}>{weekDates.get(d)}</small>
+                        )}
                       </div>
                     );
                   })}
@@ -354,7 +473,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
 
                   {/* 요일별 열 */}
                   {days.map(d => {
-                    const isToday = d === todayDow;
+                    const isToday = isCurrent && d === todayDow;
                     const blocks = byDay.get(d) || [];
                     return (
                       <div
@@ -363,16 +482,14 @@ export const ClassView: React.FC<ClassViewProps> = ({
                           height: totalHeight,
                           backgroundImage:
                             'repeating-linear-gradient(to bottom, transparent 0 51px, var(--line) 51px 52px)',
-                          backgroundColor: isToday
-                            ? 'color-mix(in srgb, var(--accent-soft) 55%, transparent)'
-                            : undefined,
                         }}
                         className="relative rounded-[6px] z-[1]"
                       >
+                        {isToday && <Tint color="var(--accent-soft)" pct={55} />}
                         {blocks.map(c => {
                           const cc = colorVarOf(c.subjectNm);
                           const live = isToday && c.startMinutes <= nowMin && nowMin < c.endMinutes;
-                          const past = d < todayDow || (isToday && c.endMinutes <= nowMin);
+                          const past = (isCurrent && d < todayDow) || (isToday && c.endMinutes <= nowMin);
                           return (
                             <button
                               key={c.id}
@@ -382,13 +499,16 @@ export const ClassView: React.FC<ClassViewProps> = ({
                               style={{
                                 top: topPx(c.startMinutes) + 1,
                                 height: Math.max(26, topPx(c.endMinutes) - topPx(c.startMinutes) - 2),
-                                backgroundColor: `color-mix(in srgb, ${cc} ${past ? (isDark ? 11 : 7) : isDark ? 24 : 16}%, var(--bg))`,
-                                boxShadow: live
-                                  ? `inset 2.5px 0 0 ${cc}, 0 0 0 1.5px ${cc}`
-                                  : `inset 2.5px 0 0 ${past ? `color-mix(in srgb, ${cc} 45%, var(--bg))` : cc}`,
+                                boxShadow: live ? `0 0 0 1.5px ${cc}` : undefined,
                               }}
-                              className="absolute inset-x-0 rounded-[7px] pl-[5px] pr-[3px] py-1 text-left overflow-hidden flex flex-col gap-0.5 active:scale-[0.96] transition-transform"
+                              className="absolute isolate bg-bg inset-x-0 rounded-[7px] pl-[5px] pr-[3px] py-1 text-left overflow-hidden flex flex-col gap-0.5 active:scale-[0.96] transition-transform"
                             >
+                              <Tint color={cc} pct={past ? (isDark ? 11 : 7) : isDark ? 24 : 16} />
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-y-0 left-0 w-[2.5px]"
+                                style={{ backgroundColor: cc, opacity: past ? 0.45 : 1 }}
+                              />
                               <b
                                 className={`text-[11px] leading-[13.5px] font-bold text-ink tracking-[-0.02em] line-clamp-2 ${
                                   past ? 'opacity-55' : ''
@@ -459,7 +579,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
               )}
 
               {/* 채플 카드 (수강 중일 때만) */}
-              {state.academicData?.chapel?.enrolled && (
+              {!otherTt && state.academicData?.chapel?.enrolled && !termView.term?.semester.match(/[34]/) && (
                 <>
                   <div className="px-4 pt-5 pb-2 text-[13px] font-semibold text-ink-2">채플</div>
                   <ChapelCardV2 chapel={state.academicData.chapel} />
@@ -473,7 +593,46 @@ export const ClassView: React.FC<ClassViewProps> = ({
       {/* ================= 2) 출결 ================= */}
       {seg === 'attendance' && (
         <div>
-          {attCourses.length === 0 ? (
+          {attFolded ? (
+            <div className="mx-4 mt-3 p-4 rounded-card bg-surface">
+              <b className="block text-[16px] font-bold text-ink">
+                {attView.mode === 'stale'
+                  ? '이번 학기 출결이 아직 없어요'
+                  : termView.mode === 'now'
+                    ? '계절학기 출결 기록이 아직 없어요'
+                    : '방학이에요'}
+              </b>
+              <p className="mt-1 text-[13px] text-ink-2 break-keep">
+                {attView.mode === 'stale' || termView.mode === 'now'
+                  ? '전자출결에 기록이 올라오면 여기에 보여요.'
+                  : '지금은 출석을 확인할 수업이 없어요.'}
+              </p>
+              <PastToggle open={pastAtt.open} what="출결" onClick={pastAtt.toggle} />
+            </div>
+          ) : (
+            attTerms.length > 1 && (
+              <div className="flex items-center justify-between px-4 pt-2.5">
+                <span className="text-[12px] text-ink-2">{attView.term ? attendanceTermLabel(otherAtt || attView.term) : ''}</span>
+                <button
+                  type="button"
+                  aria-expanded={pastAtt.open}
+                  onClick={pastAtt.toggle}
+                  className="h-8 px-2.5 rounded-[7px] bg-surface text-ink text-[12px] font-semibold"
+                >
+                  {pastAtt.open ? '지난 학기 닫기' : '지난 학기'}
+                </button>
+              </div>
+            )
+          )}
+          {attPicker}
+          {attFolded && !pastAtt.open ? null : otherAtt && !attCourses.length ? (
+            <PastNotice
+              isLoading={pastAtt.isLoading}
+              hasFailed={pastAtt.hasFailed}
+              empty="이 학기에는 전자출결 기록이 없어요."
+              onRetry={() => pastAtt.pick(pastAtt.key)}
+            />
+          ) : attCourses.length === 0 ? (
             <EmptyState
               icon="uchek"
               title="전자출결 기록이 아직 없어요"
@@ -546,7 +705,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
                           currentWeek={mat.currentWeek}
                         />
                       ) : (
-                        <p className="text-[12px] text-ink-3">주차별 기록은 다음 동기화 때 불러와요.</p>
+                        <p className="text-[12px] text-ink-3">{otherAtt ? '주차별 기록을 받지 못했어요. 학기를 다시 누르면 불러와요.' : '주차별 기록은 다음 동기화 때 불러와요.'}</p>
                       )}
                       <div className="flex flex-wrap gap-2.5 mt-1.5 text-[11px] text-ink-2">
                         <span>
@@ -643,12 +802,10 @@ export const ClassView: React.FC<ClassViewProps> = ({
               return (
                 <div
                   key={b.id}
-                  style={{
-                    backgroundColor: `color-mix(in srgb, ${cc} 18%, var(--bg))`,
-                    boxShadow: `inset 2.5px 0 0 ${cc}`,
-                  }}
-                  className="h-[30px] rounded-[6px] pl-[7px] pr-1 text-[11px] font-semibold text-ink flex items-center truncate"
+                  style={{ boxShadow: `inset 2.5px 0 0 ${cc}` }}
+                  className="relative isolate bg-bg h-[30px] rounded-[6px] pl-[7px] pr-1 text-[11px] font-semibold text-ink flex items-center truncate"
                 >
+                  <Tint color={cc} pct={18} />
                   {b.subjectNm}
                 </div>
               );
@@ -703,6 +860,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
                 <span className="block text-[11px] text-ink-2">교수</span>
                 <b className="text-[14px] font-semibold text-ink">{selectedSlot.profNm || '-'}</b>
               </div>
+              {!otherTt && (<>
               <div className="py-2.5 pr-2.5 border-b border-line">
                 <span className="block text-[11px] text-ink-2">LMS 연결</span>
                 <b className="text-[14px] font-semibold text-ink">
@@ -717,6 +875,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
                     : '-'}
                 </b>
               </div>
+              </>)}
             </div>
 
             <div className="px-5 pt-4 flex gap-2">
@@ -733,14 +892,16 @@ export const ClassView: React.FC<ClassViewProps> = ({
                   과목 보기
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => launchCampusApp('attendance').catch(() => {})}
-                className="flex-1 h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5"
-              >
-                <V2Icon name="uchek" size={17} />
-                전자출결 열기
-              </button>
+              {isCurrent && (
+                <button
+                  type="button"
+                  onClick={() => launchCampusApp('attendance').catch(() => {})}
+                  className="flex-1 h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <V2Icon name="uchek" size={17} />
+                  전자출결 열기
+                </button>
+              )}
             </div>
           </div>
         )}

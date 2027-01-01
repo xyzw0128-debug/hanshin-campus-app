@@ -1,5 +1,7 @@
 import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
+import { withSsoTurn } from './ssoQueue';
+import type { AttendanceTerm } from '../types';
 import { SSO_BASE, USER_AGENT } from './hsctisAuth';
 
 /**
@@ -30,6 +32,8 @@ export interface UcheckAccount {
   studentNo: string;
   year: number;
   term: number;
+  /** 기록이 있는 학기 (계절학기를 들으면 여기에 함께 옴) */
+  terms?: AttendanceTerm[];
 }
 
 const json = (resp: HttpResponse): any => {
@@ -57,7 +61,11 @@ export function parseAccountInfo(body: any): UcheckAccount | null {
   const year = Number(yt?.lecture_year);
   const term = Number(yt?.lecture_term);
   if (!studentNo || !Number.isFinite(year) || !Number.isFinite(term) || !year || !term) return null;
-  return { studentNo, year, term };
+  const ymd = (v: unknown) => String(v ?? '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+  const terms: AttendanceTerm[] = (Array.isArray(d?.yearterms) ? d.yearterms : [])
+    .filter((t: any) => Number(t?.lecture_year) && Number(t?.lecture_term))
+    .map((t: any) => ({ year: String(t.lecture_year), semester: String(t.lecture_term), start: ymd(t.start_date), end: ymd(t.end_date) }));
+  return { studentNo, year, term, ...(terms.length ? { terms } : {}) };
 }
 
 export class UcheckAuthService {
@@ -81,9 +89,14 @@ export class UcheckAuthService {
    */
   public static async ensureSession(expectedStudentNo: string): Promise<UcheckAccount> {
     if (!expectedStudentNo) throw new UcheckAuthError('학번을 몰라 전자출결을 받지 않았어요.');
-    const current = await this.account().catch(() => null);
-    if (current?.studentNo === expectedStudentNo) return current;
+    // 세션 확인부터 차례 안에서: 먼저 부른 전자출결이 확인하는 사이 뒤의 도서관이 차례를 가져가지 않게
+    return withSsoTurn(async () => {
+      const current = await this.account().catch(() => null);
+      return current?.studentNo === expectedStudentNo ? current : this.openSession(expectedStudentNo);
+    });
+  }
 
+  private static async openSession(expectedStudentNo: string): Promise<UcheckAccount> {
     const nav = { 'User-Agent': USER_AGENT };
     // 1. SSO 세션 확인 → 전자출결용 access_token
     let check: HttpResponse;

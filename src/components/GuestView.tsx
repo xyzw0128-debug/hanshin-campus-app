@@ -46,7 +46,7 @@ const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 const LOCKED_TABS: ReadonlySet<V2Tab> = new Set(['learn', 'class']);
 
 const QUICK_LINKS: ReadonlyArray<{
-  id: 'attendance' | 'library' | 'sugang' | 'lms' | 'portal';
+  id: 'attendance' | 'library' | 'homepage' | 'lms' | 'portal';
   label: string;
   name: string;
   kind: '앱' | '웹';
@@ -56,7 +56,7 @@ const QUICK_LINKS: ReadonlyArray<{
 }> = [
   { id: 'attendance', label: '전자출결', name: 'U-Check+', kind: '앱', desc: '대면 전자출결', icon: 'uchek' },
   { id: 'library', label: '도서관', name: '도서관 회원증', kind: '앱', desc: '도서관 모바일 회원증', icon: 'libcard' },
-  { id: 'sugang', label: '수강신청', name: '한신대 수강신청', kind: '앱', desc: '수강신청 앱', icon: 'enroll' },
+  { id: 'homepage', label: '홈페이지', name: '한신대 홈페이지', kind: '웹', desc: '학교 홈페이지', icon: 'globe', url: 'https://www.hs.ac.kr/' },
   { id: 'lms', label: 'LMS', name: 'LMS', kind: '웹', desc: 'LMS 웹', icon: 'lms', url: 'https://lms.hs.ac.kr/' },
   { id: 'portal', label: '종합정보', name: '종합정보시스템', kind: '웹', desc: '종합정보시스템 웹', icon: 'portal', url: 'https://hsctis.hs.ac.kr/' },
 ];
@@ -174,7 +174,7 @@ export const GuestView: React.FC<{
     if (q.url) {
       openExternal(q.url);
     } else {
-      launchCampusApp(q.id as 'attendance' | 'library' | 'sugang').catch(e =>
+      launchCampusApp(q.id as 'attendance' | 'library').catch(e =>
         console.warn('Campus app launch failed', e),
       );
     }

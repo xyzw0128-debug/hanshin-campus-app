@@ -11,6 +11,7 @@ import type {
 import { launchCampusApp } from '../../utils/campusLauncher';
 import { checkAcademicWarnings, findRetakeCandidates } from '../../utils/gradeChecks';
 import { buildStudentContext, reviewGraduation } from '../../utils/graduationCheck';
+import { gradeNotices, homepageEvents, termLabel } from '../../utils/academicTerm';
 import { filterStudentPeriods } from '../../utils/applicationPeriods';
 import { useNow } from '../../hooks/useNow';
 import {
@@ -25,6 +26,7 @@ import {
 import type { ScheduleItem } from '../../utils/schedule';
 import { dayGap } from '../TodoAgenda';
 import { CreditRuler, GpaTrendChart, PeekHoldButton } from './DataGraphics';
+import { GradeNoticeCard } from './GradeNoticeCard';
 import { V2Icon, type V2IconName } from './Icons';
 import { Badge, EmptyState, NoticeBanner, SectionLabel } from './Primitives';
 import { SubScreen } from './Shell';
@@ -121,7 +123,6 @@ export const MeView: React.FC<MeViewProps> = ({
   const record = academic?.studentRecord || null;
   const mileage = academic?.nonsubjectMileage;
   const loans = academic?.libraryLoans?.loans || [];
-  const currentTerm = academic?.currentTermGrades;
 
   const hideDefault = config.hideGrades !== false;
   const [revealed, setRevealed] = useState(false);
@@ -129,7 +130,6 @@ export const MeView: React.FC<MeViewProps> = ({
   /** 규정 화면을 연 화면 (뒤로가기로 돌아갈 곳) */
   const [ruleFrom, setRuleFrom] = useState<MeDetailScreen>(null);
   const [expandedSem, setExpandedSem] = useState<string | null>(null);
-  const [expandedCurCourse, setExpandedCurCourse] = useState<string | null>(null);
 
   const isMasked = hideDefault && !revealed && !peeking;
 
@@ -246,10 +246,9 @@ export const MeView: React.FC<MeViewProps> = ({
     </div>
   );
 
-  /** 지금 열려 있는 성적 정정·이의신청 기간 */
-  const gradeFixPeriod = studentPeriods.find(
-    p => /성적/.test(p.name) && /정정|이의/.test(p.name) && dayGap(parseIsoMs(p.startDate), nowMs) <= 0,
-  );
+  /** 공시 성적: 같은 학기가 과목별 성적에 들어오고 이의신청 기간도 끝나면 숨김 */
+  const events = useMemo(() => homepageEvents(state.homepage), [state.homepage]);
+  const gradeCards = useMemo(() => gradeNotices(academic, events, nowMs), [academic, events, nowMs]);
 
   return (
     <div className="pb-8">
@@ -362,8 +361,8 @@ export const MeView: React.FC<MeViewProps> = ({
           <span className="flex-1 min-w-0">
             <span className="flex items-center gap-1.5 text-[15px] font-medium text-ink">
               <span>성적 조회</span>
-              {currentTerm && currentTerm.subjects.length > 0 && (
-                <Badge tone="accent">{currentTerm.year}-{currentTerm.semester} 공시</Badge>
+              {gradeCards.length > 0 && (
+                <Badge tone="accent">{termLabel(gradeCards[0].grades)} 공시</Badge>
               )}
             </span>
             <span className="block text-[12px] text-ink-2 mt-0.5">
@@ -552,7 +551,7 @@ export const MeView: React.FC<MeViewProps> = ({
             </button>
           }
         >
-          {!grades && !(currentTerm && currentTerm.subjects.length > 0) ? (
+          {!grades && !gradeCards.length ? (
             <EmptyState
               icon="chart"
               title="성적 정보가 아직 없어요"
@@ -562,83 +561,10 @@ export const MeView: React.FC<MeViewProps> = ({
           ) : (
             <div>
               {/* 당해학기 공시 성적 (1483 · 1단계 수집기 연동) */}
-              {currentTerm && currentTerm.subjects.length > 0 && (
-                <div className="mx-4 mt-1.5 mb-3 px-3.5 pt-3 pb-3.5 rounded-card bg-accent-soft">
-                  <div className="flex flex-col gap-0.5 mb-2">
-                    <Badge tone="accent" className="self-start bg-bg">
-                      {gradeFixPeriod ? '성적 정정 기간' : '당해학기 성적'}
-                    </Badge>
-                    <b className="text-[16px] text-ink mt-1">
-                      {currentTerm.year}-{currentTerm.semester}학기 공시 성적
-                    </b>
-                    {currentTerm.gpa !== null && (
-                      <span className="text-[12px] text-ink-2">
-                        당해학기 평점 {isMasked ? '•.••' : currentTerm.gpa.toFixed(2)}
-                        {currentTerm.appliedCredits ? ` · ${currentTerm.appliedCredits}학점` : ''}
-                      </span>
-                    )}
-                  </div>
-                  <div className="divide-y divide-accent/15">
-                    {currentTerm.subjects.map(s => {
-                      const open = expandedCurCourse === s.courseCd + s.classNo;
-                      const detailParts = [
-                        s.attendScore ? `출석 ${s.attendScore}` : '',
-                        s.taskScore ? `과제 ${s.taskScore}` : '',
-                        s.midtermScore ? `중간 ${s.midtermScore}` : '',
-                        s.finalScore ? `기말 ${s.finalScore}` : '',
-                        s.totalScore ? `총점 ${s.totalScore}` : '',
-                      ].filter(Boolean);
-                      return (
-                        <button
-                          key={`${s.courseCd}_${s.classNo}`}
-                          type="button"
-                          onClick={() => setExpandedCurCourse(open ? null : s.courseCd + s.classNo)}
-                          className="w-full py-2.5 text-left"
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <span className="flex-1 min-w-0 text-[14.5px] font-medium text-ink truncate">
-                              {s.courseNm}
-                            </span>
-                            <span className="text-[12px] text-ink-3 shrink-0">
-                              {s.compDiv} · {s.credits}학점
-                            </span>
-                            <span className="w-11 text-right text-[15px] font-bold text-ink shrink-0">
-                              {s.grade ? (isMasked ? '••' : s.grade) : <span className="text-[11px] font-normal text-ink-3">공시 전</span>}
-                            </span>
-                          </div>
-                          {open && (detailParts.length > 0 || s.feedback) && (
-                            <div className="mt-1.5 text-[12px] text-ink-2 space-y-0.5">
-                              {detailParts.length > 0 && (
-                                <p>{isMasked ? '세부 점수 가려짐' : detailParts.join(' · ')}</p>
-                              )}
-                              {s.feedback && (
-                                <p className="text-accent-ink">
-                                  {isMasked ? '교수 피드백 가려짐' : `교수 피드백: ${s.feedback}`}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {gradeFixPeriod && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openExternal('https://hsctis.hs.ac.kr/')}
-                        className="mt-2.5 w-full h-10 rounded-surface bg-bg text-ink text-[13.5px] font-semibold inline-flex items-center justify-center gap-1.5"
-                      >
-                        <V2Icon name="ext" size={16} />
-                        종합정보에서 {gradeFixPeriod.name}
-                      </button>
-                      <p className="mt-1.5 text-center text-[11px] text-ink-2">
-                        {gradeFixPeriod.startDate} ~ {gradeFixPeriod.endDate}
-                      </p>
-                    </>
-                  )}
-                </div>
-              )}
+              {/* 이의신청이 끝나고 과목별 성적에 들어오면 사라짐 */}
+              {gradeCards.map(c => (
+                <GradeNoticeCard key={c.grades.semester} grades={c.grades} fixPeriod={c.fixPeriod} isMasked={isMasked} />
+              ))}
 
               {/* 전체 누적 평점 히어로 */}
               {!grades && maskTools}
@@ -716,8 +642,9 @@ export const MeView: React.FC<MeViewProps> = ({
                             <div className="bg-surface px-4 divide-y divide-line">
                               {sem.subjects.map((sub, i) => (
                                 <div key={`${sub.subjCode}-${i}`} className="py-2.5 flex items-center gap-2.5">
-                                  <span className="flex-1 min-w-0 text-[14px] text-ink truncate">
-                                    {sub.subjNm}
+                                  <span className="flex-1 min-w-0 flex items-center gap-1.5 text-[14px] text-ink">
+                                    {sub.retake && <Badge tone="soon">재수강</Badge>}
+                                    <span className="truncate">{sub.subjNm}</span>
                                   </span>
                                   <span className="text-[11.5px] text-ink-3 shrink-0">
                                     {sub.compDiv} · {sub.credits}학점

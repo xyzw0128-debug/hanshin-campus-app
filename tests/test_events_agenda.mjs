@@ -159,7 +159,7 @@ try {
   });
 
   await test('물질화 열: category·starts_at·due_at·eligible·dedup_key·alert_on이 기존 함수와 같음', async () => {
-    const rows = ev.materializeEvents(input(['record', 'major', 'nonsubject']));
+    const rows = ev.materializeEvents(input(['record', 'nonsubject']));
     const k = byKey(rows);
     const evs = Object.values(homepage.schedules).flat();
     // 홈페이지 학사일정
@@ -194,19 +194,19 @@ try {
     const candidates = new Set(buildScheduleAlertReminders(homepage, periods, { scheduleAlertCategories: ALL }, -Infinity, myOpenPrograms(programs, myNames, -Infinity)).map(r => r.id));
     for (const r of rows.filter(r => r.eligible)) {
       const id = ak.scheduleIdFromAlertKey(r.src_kind, r.src_id);
-      const want = isScheduleAlertOn({ id, title: r.title, category: r.category }, { scheduleAlertCategories: ['record', 'major', 'nonsubject'] }, candidates.has(id));
+      const want = isScheduleAlertOn({ id, title: r.title, category: r.category }, { scheduleAlertCategories: ['record', 'nonsubject'] }, candidates.has(id));
       assert.strictEqual(r.alert_on, want ? 1 : 0, id);
     }
     assert.strictEqual(k['hs_period:p2'].alert_on, 1);
     assert.strictEqual(k['hs_period:p8'].alert_on, 0, '같은 이름·종료일 두 번째는 알림 후보 아님');
     assert.strictEqual(k['hp_schedule:e2'].alert_on, 0, '시험은 후보 아님');
-    assert.deepStrictEqual(ev.materializeEvents(input(['record', 'major', 'nonsubject'])), rows, '결정적');
+    assert.deepStrictEqual(ev.materializeEvents(input(['record', 'nonsubject'])), rows, '결정적');
   });
 
   await test('화면 패리티: 일정 목록·학교 마감·다가오는 일정·알림 후보가 메모리 계산과 같음 (카테고리·개별 설정·시각 조합)', async () => {
     const db = freshDb();
     const acc = await accountScopeFor(USER);
-    const catSets = [[], ['record'], ['class', 'major', 'dorm'], ['nonsubject', 'tuition'], ['scholarship'], ALL];
+    const catSets = [[], ['record'], ['class', 'other'], ['nonsubject', 'tuition'], ['tuition'], ALL];
     const overrideSets = [{}, { hp_schedule_e2: true }, { hp_schedule_e1: false }, { hs_period_p2: false, er_pr1: true, hs_period_p4: true }, { hp_schedule_e5: true, hp_schedule_gone: true }];
     const times = [NOW, NOW - 3 * DAY, NOW + 4 * DAY, new Date(2026, 11, 18, 18, 0).getTime(), new Date(2026, 11, 22, 18, 0).getTime() + 1, NOW + 40 * DAY];
     await shadowWriteEvents(USER, input([]), { db });
@@ -242,20 +242,20 @@ try {
     await shadowWriteEvents(USER, input([]), { db });
     const before = await db.query(acc, 'SELECT src_kind, src_id, title, category, dedup_key, starts_at, due_at, eligible, meta_json, sync_gen FROM rc_event ORDER BY src_kind, src_id');
     assert.ok((await db.query(acc, 'SELECT 1 FROM rc_event WHERE alert_on = 1')).length === 0);
-    const r1 = await shadowUpdateEventAlerts(USER, ['record', 'dorm'], { db });
+    const r1 = await shadowUpdateEventAlerts(USER, ['record', 'other'], { db });
     assert.ok(r1.written && r1.rows > 0);
     const on = (await db.query(acc, 'SELECT src_kind, src_id FROM rc_event WHERE alert_on = 1 ORDER BY src_kind, src_id')).map(r => `${r.src_kind}:${r.src_id}`);
-    const expected = ev.materializeEvents(input(['record', 'dorm'])).filter(r => r.alert_on).map(r => `${r.src_kind}:${r.src_id}`).sort();
+    const expected = ev.materializeEvents(input(['record', 'other'])).filter(r => r.alert_on).map(r => `${r.src_kind}:${r.src_id}`).sort();
     assert.deepStrictEqual(on, expected);
     assert.ok(on.includes('hp_schedule:e1') && on.includes('hs_period:p3'));
     const after = await db.query(acc, 'SELECT src_kind, src_id, title, category, dedup_key, starts_at, due_at, eligible, meta_json, sync_gen FROM rc_event ORDER BY src_kind, src_id');
     assert.deepStrictEqual(after, before, 'alert_on 밖의 열은 그대로');
-    const r2 = await shadowUpdateEventAlerts(USER, ['dorm', 'record'], { db });
+    const r2 = await shadowUpdateEventAlerts(USER, ['other', 'record'], { db });
     assert.deepStrictEqual(r2, { written: false, skipped: 'unchanged', rows: 0 });
     // 같은 결과를 물질화로 다시 쓰면 rc_event가 그대로 (카테고리 갱신 뒤에는 gen이 달라 한 번 다시 씀)
-    const w1 = await shadowWriteEvents(USER, input(['record', 'dorm']), { db });
+    const w1 = await shadowWriteEvents(USER, input(['record', 'other']), { db });
     assert.strictEqual(w1.written, true);
-    const w2 = await shadowWriteEvents(USER, input(['record', 'dorm']), { db });
+    const w2 = await shadowWriteEvents(USER, input(['record', 'other']), { db });
     assert.deepStrictEqual(w2, { written: false, skipped: 'unchanged' });
     // batch 실패 시 직전 성공 메모를 오염시키지 않음 → 같은 새 입력으로 재시도 시 정상 기록
     let failOnce = true;

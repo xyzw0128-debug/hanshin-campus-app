@@ -8,10 +8,10 @@
 
 ## 1. 현재 위치
 
-- **브랜치**: `feat/landscape-layout` (`fix/alert-and-notice-bugs` `e09c1f1`에서 분기, PR 검토 대기, 기준 브랜치는 PR #17). `fix/alert-and-notice-bugs`는 PR #17 검토 대기. `main`·태그 `v2.0.0`(`22a58c2`)·GitHub Release `v2.0.0`은 두 작업 이전 상태
-- **최근 작업**: 가로 화면·태블릿 레이아웃 대응 (6절 2026-12-24 행)
-- **배포본**: `v2.0.0`(`versionCode 12`, 서명 APK, GitHub Release 게시). 버그 수정본은 아직 버전을 올리지 않았고 배포하지 않음
-- **다음 할 일**: 버그 수정 PR #17 병합 → 가로·태블릿 PR 병합 → 버전 `2.0.1`(`versionCode 13`) 결정·릴리스 빌드 → 실기기 설치·`v1.4.0 → v2` 덮어쓰기 확인 → 후속 개선(인앱 LMS WebView 브라우저[`docs/in-app-browser-plan.md`], 학기 전환 안내, 식단표 서버 연동 등)
+- **브랜치**: `feat/v2.0.1-improvements` (`main` `bd7235a`에서 분기, PR 검토 대기). PR #17(알림·공지 버그)·PR #18(가로·태블릿)은 `main`에 병합됨
+- **최근 작업**: 실사용 점검 7건 개선(PR #20) → 동기화 시간 단축·자동 조회 주기·공지 화면 정리(둘 다 PR #20). 6절 2027-01-01 두 행. 실기기(Android 9)에서 확인함
+- **배포본**: `v2.0.0`(`versionCode 12`, 서명 APK, GitHub Release 게시). 병합된 PR #17·#18과 이번 작업은 아직 배포하지 않음
+- **다음 할 일**: PR 병합 → 버전 `2.0.1`(`versionCode 13`) 릴리스 빌드 → 실기기 설치·`v1.4.0 → v2` 덮어쓰기 확인 → 후속 개선(인앱 LMS WebView 브라우저[`docs/in-app-browser-plan.md`], 식단표 서버 연동 등)
 
 ---
 
@@ -39,7 +39,7 @@
 | D3 | 비-K2Web 7개 출처 | **`도서관(서울)`(`lib/academic`)만 제외**, 나머지 6개(`lib/notice`, `sw/notice`, `sw/program`, `job/board`, `job/posting`, `him`)는 7단계에서 백그라운드 확인 유지 |
 | D4 | v1→v2 저장소 구분 (A안) | 단일 저장소 유지: `v1.x` = LMS 전용(`legacy/v1-lms`·`v1.4.0` 태그 동결) / **`v2.0.0+` = `한신대 앱`**(GitHub `xyzw0128-debug/hanshin-campus-app`). `applicationId`(`kr.ac.hs.lmsnotifier`)·Java 패키지·`hs-lms.keystore`·알림 채널 ID 고정. 8단계에서 버전 `2.0.0`(`versionCode 12`)·표시명·문구·`updateCheck.ts` 일괄 반영 |
 | D5 | v2.0.0 UI 기준·수집 범위 | 조합 시안 수정판 기준 5탭(`오늘·학습·수업·캠퍼스·나`) + 게스트/온보딩. **로그인 입력은 학번이 아니라 통합 ID/PW**. **식단표 이미지는 앱에 미포함**(추후 사용자 서버 텍스트 추출 검토). HSCTIS 포털 공지(`ds_notice`) 제외, 생활관(`1516/1531`)·졸업사정(`1990`) 보류. `schoolBoardSubscribed` 토글 UI 및 신규 수집기 화면 연결은 2단계 UI 재구성에서 구현 |
-| 불변 | AI·서버·백업·스키마 | Gemini AI 완전 제외(기기 안 규칙 요약만) · 서버 DB 미도입 · `allowBackup="false"` + `dataExtractionRules` 전체 제외 · `001_init.sql` 동결(변경은 `002_*.sql`부터, `v_agenda` 참조 열 변경 시 DROP→변경→CREATE) · 6단계 추천안 A(`SchoolNoticeChecker` 전환은 7단계) |
+| 불변 | AI·서버·백업·스키마 | Gemini AI 완전 제외(기기 안 규칙 요약도 2027-01-01 삭제) · 서버 DB 미도입 · `allowBackup="false"` + `dataExtractionRules` 전체 제외 · `001_init.sql` 동결(변경은 `002_*.sql`부터, `v_agenda` 참조 열 변경 시 DROP→변경→CREATE) · 6단계 추천안 A(`SchoolNoticeChecker` 전환은 7단계) |
 
 ---
 
@@ -74,6 +74,10 @@
   - 실계정: 새 강의가 열렸을 때 백그라운드 알림이 한 번 오는지 (`all`에 안 열린 강의가 있다는 근거는 HAR 2026-10-02 분석. 원본 HAR은 Linux PC에만 있음)
   - 로그인 실계정 실흐름: `v1.4.0` 릴리스 APK 위에 `v2.0.0` 릴리스 APK 덮어쓰기 업데이트 설치 → 읽음·알림 이력 유지·중복 알림 0건, 앱 종료→워커→앱 중복 알림 0건, 알람 발화·재부팅 재예약·위젯, 로그아웃 뒤 파일/알람 0건
   - 가로·태블릿: 실제 태블릿·폴더블 기기, 가로에서 키보드를 올린 입력 화면 (브라우저 크기 6종과 `lmsTest36` 폰 회전만 확인)
+  - 학기 전환(`src/utils/academicTerm.ts`, 날짜를 바꾼 단위 테스트만 확인): 계절학기를 실제로 듣는 계정의 시간표·전자출결, 여름 계절학기 코드 `3`(겨울 `4`에서 짐작), 수강신청 기간 카드와 새 학기 시간표 전환(2027-01-25~), 성적·등록 기간의 하루 1번 자동 조회
+  - 동시에 받기: 첫 로그인(저장된 학사일정이 없을 때), 전자출결·이룸 세션만 끊긴 상태, 느린 이동통신망은 단위 테스트만 확인
+  - 캘린더 종일 일정: 삼성 캘린더만 확인, 구글 캘린더 미확인
+  - 계절학기 공시 성적(수강 기록이 없어 응답 0건까지만 확인)·다음 학기 복학 신청 상태(신청 기록이 없음)
 
 ---
 
@@ -81,8 +85,8 @@
 
 | 일시 (KST) | 작업 | 커밋 | 검증 결과 | 다음 할 일 |
 | --- | --- | --- | --- | --- |
-| 2026-12-21 | **2단계 UI 전면 재구성 U0 ~ U5 완료 + Opus 독립 교차 리뷰 반영 + 에뮬레이터(API 36) 검증**: v2 5탭(`오늘·학습·수업·캠퍼스·나`)·게스트·ID/PW 로그인·온보딩·운영 배너·당해학기 성적 `1483`·학업 점검·졸업 진단·조건부 도서관·전화번호부·`us_item_flag`/`us_course_link`·구 UI 6파일/`--zinc-*` 제거·코드 스플리팅(`321.50 kB`)·Opus 리뷰(C0·H1·M9·L14·N5) 전면 반영 | *(워킹트리)* | `npm run build`(`321.50 kB`, 경고 0건) · `npm test`(17스위트) · `cap sync` · JUnit(40/40) · `assembleDebug` · **`lmsTest36` 라이트/다크 실확인(오류 0건)** | **Carbon High 보안 전용 리뷰** |
-| 2026-12-22 | **Carbon High 보안 리뷰(H-1·M-1~M-4·L-1~L-3) 반영 + `main` 병합·푸시 + `v2.0.0` 릴리스 APK 빌드·GitHub Release 배포**: 인증 일괄 정리, `openExternal`/학교 호스트/릴리스 URL 검증, 로그아웃 개인 설정·아이디·로그·알림 파기, 프로덕션 CSP, 프록시 격리, KeyStore 세션 쿠키 암호화, 런처 화이트리스트, `data_extraction_rules.xml` lint 수정, 태그 `v2.0.0`·Release 게시 | `0300555`, `4fc4b28` | `build`(`324.41 kB`) · `test`(17스위트) · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.62 MB`, `apksigner` 통과) · GitHub Release `v2.0.0` 게시 완료** | **실기기 확인 및 v2.1 후속 개선 기획** |
 | 2026-12-22 | **HTML 시안 1:1 UI 정합성 전면 반영(Opus) + 인앱 브라우저 검토 메모 + `v2.0.0` APK·릴리스 갱신**: 비로그인 게스트 첫 화면, 공용 헤더·알림함(`AlertsScreen`)·동기화 시트(`SyncSheet`)·`나` 테마 토글, 구 `ClassesView` 제거→`CourseScreen`·`AttendanceScreen`·`ScheduleCalendar`·`AcademicScreens`·`SettingsView` v2 전환, `학습` 탭 시안 일치, `나` 3×2 대칭, `Highlight` 검색 강조, [`docs/in-app-browser-plan.md`](docs/in-app-browser-plan.md) 저장 | *(main 최신)* | `build`(`327.64 kB`) · `test`(17스위트) · `cap sync` · JUnit(44/44) · `lintVitalRelease` · **`assembleRelease` (`lms-notifier-v2.0.0.apk`, `2.63 MB`, `apksigner` 통과) · 태그·Release `v2.0.0` 갱신 완료** | **실기기 확인 및 인앱 브라우저 등 후속 개선** |
 | 2026-12-23 | **알림·공지 버그 5건 + 로그인 직후 동기화 표시 1건 수정**: ① 새 강의 알림 누락(앱이 안 열린 강의까지 본 것으로 기록 → `lms_lecture`로 분리, 워커만 기록) ② 마감 지난 과제를 새 과제로 알림 ③ 첫 동기화 일부 실패 뒤 기존 항목을 몰아 알림(`newItemChecker`·`lg_app_baseline_*`) ④ 포털 공지가 다음 로그인까지 안 바뀜(`takeMainViewHtml`) ⑤ v2 UI에서 다시 붙은 옛 긴급 규칙 제거(`isUrgent`·`isEmergencyNotice` 삭제, `noticeReason`만 사용. DB `is_urgent` 열은 남겨 두되 쓰지 않음) ⑥ 로그인 직후 안내 화면이 첫 동기화에 성공해도 항상 실패 문구를 띄움(`App`과 `useLmsSync`의 `stateRef`가 따로라 옛 값을 읽음 → `performSync`가 성공 여부를 돌려줌) | `fix/alert-and-notice-bugs` PR | `npm test`(새 `test_sync_alerts` 8건, 수정별로 되돌리면 실패함을 확인) · `build`(`326.89 kB`) · JUnit(45/45) · `lmsTest36` `LocalDbInstrumentedTest` 14/14 · 앱 실행 확인 · 실기기(Android 17) 시험판에 실계정 로그인: 동기화 2회 정상, 시험·`[중요]` 공지에 "긴급" 안 붙음, 오류 0건(알림 권한을 허용하지 않아 알림 발송은 미확인). ⑥은 실제 `App`을 headless 브라우저에서 가짜 서버로 로그인해 전후 확인, 폰 재확인 전 | **PR 병합 → `2.0.1` 릴리스 → 실기기 확인** |
 | 2026-12-24 | **가로 화면·태블릿 대응**: 448px 고정 폭 제거, 폭 600px(`rail`)부터 왼쪽 세로 메뉴, 840px(`wide`)부터 오늘·나·일정 2단, 본문 최대 960px·하위 화면 720px·시트 560px(`index.css` `.app-frame`/`.app-overlay`/`.page-col`/`.page-bar`). 키보드가 올라온 세로 폰이 가로로 잡히지 않게 방향이 아닌 폭으로만 구분. 카메라 구멍 옆 회색 띠는 `AppShell.setWindowTheme`으로 창 배경을 앱 테마에 맞춤 | `feat/landscape-layout` | 세로 360×800 화면 28개 수정 전과 픽셀 동일, 640×360~1280×800 넘침 0건, `npm test` 18스크립트·JUnit 45건·`vite build`·`tsc` 통과, API 36 에뮬레이터 회전 확인 | PR #17 병합 후 이 PR 병합 |
+| 2027-01-01 | **실사용 점검 7건**: ① 계절학기 조회, 방학이면 안내와 다음 수강신청일을 보이고 지난 시간표는 접음, 수강신청 기간에 앱 열기 카드 ② 이의신청이 끝나고 과목별 성적에 들어온 공시 성적 카드 숨김·접기 ③ 재수강 태그(서버 평점은 이미 제외, 대체 계산도 제외) ④ 일정 카테고리 8→5개(알림 설정 자동 이전)·공휴일 분리 ⑤ `color-mix()` 제거(Chrome 111 미만에서 시간표 네모가 안 보임 → `Tint`) ⑥ 공지를 과목·LMS 안내·학습지원으로 구분, '긴급' 대신 이유 표시, 직접 중요 표시(`us_item_flag` `lms_notice`) ⑦ 첫 로그인·'지금 동기화'가 전부 받고 못 받은 항목 표시, 학사일정에 맞춘 자동 조회(앱을 열 때만), 도서관 SSO 마지막 이동 누락 수정. **추가 요청분**: 지난 학기 시간표·전자출결 보기(`PastTerms.tsx`, 학기를 누를 때 한 번 받아 `rc_academic`의 `pastTimetables`·`pastAttendance`에 보관), 출결도 계절학기·방학 구분(학기는 전자출결 서버의 `yearterms` 기간으로 고름), 학사일정 캘린더 추가를 마지막 날 17~18시가 아니라 시작일~마지막 날 종일로. 방학에 지난 학기 채플·시간 미지정 과목 숨김, 계절학기 공시 성적 카드(`GradeNoticeCard`), 방학에는 다음 학기 복학 신청도 조회, 과목 연결에 계절학기 과목 추가, 도서관 반납은 3일 전부터 '마감 임박'에 표시 | `feat/v2.0.1-improvements` | `npm test`(19스크립트, 새 `test_academic_term` 16건) · JUnit · `build` · `assembleDebug` · 실기기(Android 9, WebView 101): 시간표 네모, 방학 안내, 공시 카드 숨김, 재수강 태그, 카테고리, 중요 표시, 전체 동기화, 도서관 대출, 자동 조회가 필요한 항목만 받는 것, 지난 시간표·출결, 삼성 캘린더 종일 일정 확인 | PR 병합 → `2.0.1` 릴리스 |
+| 2027-01-01 | **동기화 시간 단축 + 자동 조회 주기 조정 + 공지 화면 정리**: ① LMS를 받은 뒤 학교 소식·종합정보·전화번호부를 함께, 종합정보 뒤에 이룸·전자출결·도서관을 함께 받음. SSO 세션 열기만 `services/ssoQueue.ts`로 하나씩(동시 `checkSession` 충돌), 동시 요청 수는 `utils/limiter.ts`(종합정보 8, 출결 주차 4) ② 화면 상태의 최신 값 `stateRef`를 App과 `useLmsSync`가 함께 쓰고 그릴 때 되돌리지 않음(동시에 끝난 결과가 서로 지우지 않게) ③ 주기: 학사일정 1주(빈 응답이면 이전 일정 유지), 시간표는 수강신청 날 + 개강~취소 기간 끝 1주일 뒤, 이룸 3일, 도서관 하루 1번(새로 추가), '지금 동기화'의 전화번호부는 하루 지났을 때만 ④ 그림뿐인 공지는 `noTextBody`로 기억해 매번 다시 받지 않음 ⑤ 공지의 '핵심 요약'·'3줄 요약' 삭제, LMS 공지 X 옆에 중요 표시 아이콘 | PR #20 | 테스트 스크립트 20개·JUnit·`assembleDebug` 통과. 실기기 실측: 켜진 상태 8.2초 → 2.7~3.5초, 새로 켠 직후 13.6초 → 5.3~5.5초, 5회 반복 실패 요청 0건·받은 항목 수 동일 | PR #20 병합 → `2.0.1` 릴리스 |

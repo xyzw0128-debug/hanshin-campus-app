@@ -48,10 +48,12 @@ export interface NoticeItem {
   title: string;
   author: string;
   dateStr: string;
-  summaryLines: string[];
+  summaryLines: string[]; // 예전 3줄 요약 자리 (지금은 목록 제목). 화면에 쓰지 않고 DB 열(summary_lines)과 맞추려고 남김
   fullBody: string;
   attachments: string[];
   attachmentLinks?: LmsAttachment[];
+  noTextBody?: boolean; // 열어 봤는데 글자 본문이 없던 공지 (동기화 때마다 다시 받지 않게)
+  mark?: boolean; // 학생이 직접 중요 표시(true)·해제(false)한 공지. 화면에만 붙이고 us_item_flag에 저장
 }
 
 export interface MaterialItem {
@@ -391,10 +393,38 @@ export interface LibraryLoansData {
   loans: LibraryLoan[];
 }
 
+/** 종합정보 학년도·학기 코드 (1·2 정규, 3 여름 계절, 4 겨울 계절) */
+export interface TermRef {
+  year: string;
+  semester: string;
+}
+
+export interface SeasonalTimetable extends TermRef {
+  /** 계절학기를 듣지 않으면 빈 목록 */
+  items: TimetableItem[];
+}
+
+export interface PastTimetable {
+  fetchedAt: number;
+  items: TimetableItem[];
+}
+
+/** 전자출결 학기. 계절학기 번호는 아직 본 적이 없어 이름은 기간으로 정함 (날짜는 YYYY-MM-DD) */
+export interface AttendanceTerm extends TermRef {
+  start: string;
+  end: string;
+}
+
 export interface AcademicData {
   lastUpdated: string | null;
   gradeSummary: GradeSummary | null;
   timetable: TimetableItem[];
+  timetableTerm?: TermRef; // timetable이 어느 학기 것인지 (v2.0.0까지 저장한 자료에는 없음)
+  seasonalTimetable?: SeasonalTimetable; // 마지막으로 조회한 계절학기 시간표
+  fetchedTimes?: Partial<Record<'timetable' | 'seasonal' | 'grades' | 'tuition' | 'periods', number>>; // 묶음별 마지막으로 받은 시각 (utils/academicTerm.ts dueParts)
+  pastTimetables?: Record<string, PastTimetable>; // 지난 학기 시간표 (열어 본 학기만, 키는 utils/academicTerm.ts termKey)
+  pastAttendance?: Record<string, ClassAttendanceData>; // 지난 학기 전자출결 (열어 본 학기만)
+  attendanceTerms?: AttendanceTerm[]; // 전자출결 기록이 있는 학기 (전자출결 서버가 준 목록)
   graduation: GraduationDiagnosis | null;
   chapel?: ChapelInfo | null; // 이전 버전에서 저장된 데이터에는 없음
   studentRecord?: StudentRecord | null; // 종합정보에 새로 로그인했을 때만 갱신 (세션 재사용 시 이전 값 유지)
@@ -405,8 +435,10 @@ export interface AcademicData {
   recordChanges?: RecordChange[];
   majorRequests?: MajorRequest[];
   applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
+  classPeriods?: ApplicationPeriod[]; // 종합정보 [수업] 기간 중 수강신청·변경·취소만 (일정 목록·알림에는 쓰지 않음)
   classAttendance?: ClassAttendanceData; // 전자출결(강의실 출석). 조회에 실패하면 이전 값 유지
   nonsubject?: NonsubjectData; // 이룸 교내비교과 (신청 마감 전인 것). 조회에 실패하면 이전 값 유지
+  seasonalGrades?: CurrentTermGrades; // 계절학기 공시 성적 (들은 경우만)
   currentTermGrades?: CurrentTermGrades; // 당해학기 공시 성적 (종합정보 1483, um72_0272001)
   nonsubjectMileage?: NonsubjectMileage; // 이룸 누적 비교과 마일리지 (findMyKumMilgList.do)
   libraryLoans?: LibraryLoansData; // 도서관 대출/반납 현황 (hslib.hs.ac.kr/lend_lend.mir)
@@ -503,7 +535,6 @@ export interface SchoolNoticeDetail {
   author: string;
   dateStr: string;
   bodyText: string;
-  summaryLines: string[];
   attachments: SchoolNoticeAttachment[];
   images: string[];
   url: string;

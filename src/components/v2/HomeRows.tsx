@@ -1,4 +1,5 @@
 import React from 'react';
+import { Tint } from './Tint';
 
 /* 오늘 탭(로그인 후·전)의 펼친 목록 줄 */
 
@@ -34,9 +35,10 @@ export const HomeNewsRow: React.FC<{
     className="w-full py-2.5 min-h-[46px] flex items-start gap-2 text-left border-b border-line last:border-b-0 active:bg-surface"
   >
     <span
-      className={`shrink-0 mt-px max-w-[84px] truncate px-1.5 py-0.5 rounded-[6px] text-[11px] leading-[15px] font-bold ${tagColor ? '' : TAG_CLASS[tone]}`}
-      style={tagColor ? { backgroundColor: `color-mix(in srgb, ${tagColor} 16%, var(--bg))`, color: tagColor } : undefined}
+      className={`relative isolate shrink-0 mt-px max-w-[84px] truncate px-1.5 py-0.5 rounded-[6px] text-[11px] leading-[15px] font-bold ${tagColor ? '' : TAG_CLASS[tone]}`}
+      style={tagColor ? { color: tagColor } : undefined}
     >
+      {tagColor && <Tint color={tagColor} pct={16} />}
       {tag}
     </span>
     <span className="flex-1 min-w-0">

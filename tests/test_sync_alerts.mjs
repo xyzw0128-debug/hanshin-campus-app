@@ -66,6 +66,7 @@ const quiz = (id, title, days) => li('tab7', id, title, due(days));
 const notice = (id, title) => li('tab9', id, title, '(등록일 : 2026.12.20)');
 const pop = items => `<div class="todolist_pop"><ul>${items.join('')}</ul></div>`;
 
+const SCHEDULE_HTML = '<dl><dt><span>03-02</span></dt><dd>1학기 개강일</dd></dl>';
 const lms = {};
 const resetLms = () => Object.assign(lms, { session: true, all: [], proceedable: [], complete: [], portal: [], todoFail: false, portalFail: false, coursesFail: false, logins: 0 });
 function respond(url, method, data) {
@@ -86,6 +87,7 @@ function respond(url, method, data) {
     if (lms.todoFail) throw new Error('network');
     return pop(lms[new URLSearchParams(data).get('to_do_type')]);
   }
+  if (url.includes('yearSchdul') && lms.schedule) return lms.schedule;
   throw new Error('offline');
 }
 
@@ -133,14 +135,16 @@ function newDevice() {
   const userId = `synctester${++users}`;
   const config = { userId, userPw: 'pw', schoolBoardAlerts: [], schoolBoardSubscribed: [] };
   let state = { courses: [], assignments: [], lectures: [], notices: [], materials: [], readNoticeIds: [], seenItemKeys: [], profile: {} };
+  const stateRef = { current: state };
   const setState = s => void (state = typeof s === 'function' ? s(state) : s);
   let performSync;
   const noop = () => undefined;
   /** 앱 다시 켬: 화면 상태의 seenItemKeys는 비고(appStateDb) 장부만 남는다 */
   const open = () => {
     state = { ...state, seenItemKeys: [] };
+    stateRef.current = state;
     app.renderToString(app.createElement(() => {
-      performSync = app.useLmsSync(config, state, setState, noop, noop, noop, noop, () => ({ userId, loggedIn: true, epoch: 1 })).performSync;
+      performSync = app.useLmsSync(config, stateRef, setState, noop, noop, noop, noop, () => ({ userId, loggedIn: true, epoch: 1 })).performSync;
       return null;
     }));
   };
@@ -149,6 +153,13 @@ function newDevice() {
     userId,
     open,
     notices: () => state.notices.map(n => n.title),
+    state: () => state,
+    /** App이 다른 동기화 결과를 저장하는 방식: 최신 값 위에 얹고 stateRef와 state를 함께 바꿈 */
+    store(patch) {
+      const next = { ...stateRef.current, ...patch };
+      stateRef.current = next;
+      setState(next);
+    },
     /** performSync가 돌려준 값: 로그인 직후 안내 화면이 첫 동기화 성공·실패를 이 값으로 표시 */
     async syncResult(options) {
       const ok = await performSync(config, state, options);
@@ -305,6 +316,51 @@ try {
       assert.strictEqual(await d.syncResult(), true);
     } finally {
       console.error = realError;
+    }
+  });
+
+  await test('동시에 받기: LMS가 끝나면 학교 공지를 기다리지 않고 돌아오고, 그사이 저장된 학사 정보를 학교 공지가 지우지 않음', async () => {
+    const d = newDevice();
+    lms.schedule = SCHEDULE_HTML;
+    let homepage;
+    const ok = await d.syncResult({ silent: true, forceHomepage: true, quietDone: true, onHomepage: task => {
+      homepage = task;
+      // 학교 공지를 받는 중에 종합정보가 먼저 끝나 저장됨 (화면은 아직 다시 그려지지 않음)
+      queueMicrotask(() => d.store({ academicData: { lastUpdated: 'mid' } }));
+    } });
+    assert.strictEqual(ok, true);
+    assert.strictEqual(await homepage, true);
+    assert.strictEqual(d.state().academicData?.lastUpdated, 'mid', '학사 정보가 남아 있음');
+    assert.ok(Object.values(d.state().homepage?.schedules || {}).flat().length > 0, '학사일정도 저장됨');
+    // 학교 홈페이지가 모두 실패하면 false (전체 동기화가 못 받은 항목으로 알림)
+    lms.schedule = '';
+    await d.syncResult({ silent: true, forceHomepage: true, onHomepage: task => (homepage = task) });
+    assert.strictEqual(await homepage, false);
+    assert.ok(Object.values(d.state().homepage.schedules).flat().length > 0, '실패해도 이전 일정 유지');
+  });
+
+  await test('본문 없는 공지: 한 번 확인하면 다시 받지 않고, 엉뚱한 글이 오면 다음에 다시 시도', async () => {
+    const d = newDevice();
+    lms.portal = [['71', '포스터 공지'], ['72', '다른 글이 오는 공지'], ['73', '글자 공지']];
+    const real = app.LmsScraperService.getBoardItemDetail;
+    const asked = [];
+    const empty = { author: '', date: '', body: '', attachments: [], attachmentLinks: [] };
+    app.LmsScraperService.getBoardItemDetail = async (_c, _n, _b, no) => {
+      asked.push(no);
+      if (no === '71') return { ...empty, title: '포스터 공지' };
+      if (no === '72') return { ...empty, title: '오류 안내' };
+      return { ...empty, title: '글자 공지', body: '본문입니다' };
+    };
+    try {
+      await d.sync();
+      assert.deepStrictEqual(asked.sort(), ['71', '72', '73']);
+      asked.length = 0;
+      await d.sync();
+      assert.deepStrictEqual(asked, ['72']);
+      const rows = await db.query(await app.accountScopeFor(d.userId), 'SELECT raw_json FROM rc_course_notice', []);
+      assert.strictEqual(rows.filter(r => JSON.parse(r.raw_json).noTextBody).length, 1, '앱을 다시 켜도 기억');
+    } finally {
+      app.LmsScraperService.getBoardItemDetail = real;
     }
   });
 

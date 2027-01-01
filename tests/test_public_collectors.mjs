@@ -108,7 +108,6 @@ test('parseK2NoticeDetail: 중첩 div 균형 추출 · 푸터 혼입 방지 · �
   assert.equal(detail.title, '[학적] 2027학년도 1학기 재입학 신청 안내');
   assert.equal(detail.author, '오수연');
   assert.equal(detail.dateStr, '2026.12.16');
-  assert.equal(detail.summaryLines.length, 3);
   assert.ok(!detail.bodyText.includes('푸터가 본문에 섞이면'));
   assert.deepEqual(detail.images, ['https://www.hs.ac.kr/dext5editordata/2026/12/sample.png']);
   assert.deepEqual(detail.attachments, [

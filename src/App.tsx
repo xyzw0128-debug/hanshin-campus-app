@@ -2,17 +2,19 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspens
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { RotateCw } from 'lucide-react';
+import type { AcademicData, TermRef } from './types';
 import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice, StudentProfile, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
 import { displayEnd, findNewPrograms, schedulePrograms } from './utils/nonsubject';
-import { buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, nearestScheduleHint, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { todayIso, buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, nearestScheduleHint, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
 import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
 import { loadConfig, saveConfig, clearSecureStorage, removeLegacyAppState } from './services/storage';
 import { loadAppStateFromDb, mergeHomepage, migrateLegacyStateIfNeeded } from './services/appStateDb';
 import { LmsScraperService } from './services/lmsScraper';
 import { LmsAuthService, isCredentialsError } from './services/lmsAuth';
 import { NotificationService, onNotificationOpen } from './services/notifications';
-import { useLmsSync, refreshDeadlineReminders } from './hooks/useLmsSync';
+import { useLmsSync, refreshDeadlineReminders, type SyncOptions } from './hooks/useLmsSync';
+import { isSameNoticeTitle } from './utils/noticeMatch';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
 import { backgroundCheckSources, deptSourcesToEnable, followedSources } from './data/schoolSources';
 
@@ -62,7 +64,10 @@ import { initDebugLog, debugLog, clearDebugLogs, setReportLogEnabled } from './s
 import { applyReleasePolicy, isReleaseBuild } from './services/buildPolicy';
 import { clearLaunchLogs } from './utils/campusLauncher';
 import { canRelogin, isSyncPaused, onSyncPausedChange, resumeSync } from './services/sessionGuard';
-import { needsConfirm } from './utils/noticeReason';
+import { needsConfirm, noticeReason } from './utils/noticeReason';
+import { dueParts, homepageEvents, mergeAcademic, mergeAttendance, seasonalGradesTerm, seasonalQueryTerm, termKey, termStatus, timetableQueryTerm, type AutoSyncPart } from './utils/academicTerm';
+import type { AcademicPart } from './services/hsctisScraper';
+import { phonebookFetchedAt, refreshPhonebook } from './services/phonebookStore';
 import { initialSchoolReadFrom, isSchoolRead, pruneSchoolReads, schoolKey } from './utils/schoolRead';
 import { subjectColors } from './utils/subjectTheme';
 import { matchCourse } from './utils/courseMatch';
@@ -206,6 +211,8 @@ const DUE_SOON_MS = 24 * 60 * 60 * 1000;
 
 /** 앱으로 돌아왔을 때 마지막 동기화가 이보다 오래됐으면 세션이 살아 있어도 다시 동기화 */
 const RESUME_SYNC_AFTER_MS = 10 * 60 * 1000;
+/** '지금 동기화'에서 전화번호부는 받은 지 하루가 지났을 때만 (거의 바뀌지 않는데 가장 큼) */
+const FULL_SYNC_PHONEBOOK_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** 백그라운드 동기화는 알림 전용이므로 푸시 알림이 꺼져 있으면 함께 끈다 */
 /** 시험판(scripts/build-trial.sh)은 원래 앱과 같이 깔아 쓰므로 뒤에서 로그인하지 않게 꺼 둠 */
@@ -266,8 +273,11 @@ export const App: React.FC = () => {
     []
   );
   const [state, setState] = useState<AppStateData>(EMPTY_STATE);
+  /**
+   * 상태의 최신 값. setState를 부를 때마다 바로 앞에서 함께 바꾼다 (그릴 때 state로 되돌리지 않음:
+   * 여러 동기화가 동시에 끝나면 아직 그려지지 않은 앞의 결과가 사라짐). useLmsSync도 이 값을 함께 씀
+   */
   const stateRef = useRef(state);
-  stateRef.current = state;
 
   // ---------- 사용자 상태 DB (us_*, 3단계) ----------
   // 읽음·일정 알림은 DB가 기준이다 (일정 알림은 UserConfig에도 함께 남김).
@@ -390,6 +400,8 @@ export const App: React.FC = () => {
   const [courseLinks, setCourseLinks] = useState<Record<string, string>>({});
   const [todoDoneIds, setTodoDoneIds] = useState<Set<string>>(() => new Set());
   const [todoHiddenIds, setTodoHiddenIds] = useState<Set<string>>(() => new Set());
+  /** 직접 중요 표시(true)·해제(false)한 LMS 공지 */
+  const [noticeMarks, setNoticeMarks] = useState<ReadonlyMap<string, boolean>>(() => new Map());
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastUndo, setToastUndo] = useState<(() => void) | null>(null);
@@ -546,6 +558,7 @@ export const App: React.FC = () => {
     setSelectedSchedule(null);
     setTodoDoneIds(new Set());
     setTodoHiddenIds(new Set());
+    setNoticeMarks(new Map());
     setCourseLinks({});
     setSearchOpen(false);
     resetView();
@@ -567,7 +580,7 @@ export const App: React.FC = () => {
 
   const { isSyncing, performSync } = useLmsSync(
     config,
-    state,
+    stateRef,
     setState,
     setConfig,
     switchTab,
@@ -774,10 +787,11 @@ export const App: React.FC = () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const t = userStateTarget();
       const rev = userStateRevRef.current;
-      const [snap, scope, flags, links] = await Promise.all([
+      const [snap, scope, flags, noticeFlags, links] = await Promise.all([
         loadUserState(t, attempt === 0 ? opts : {}),
         t.scope,
         loadItemFlags(t, ITEM_FLAG_KINDS.todo),
+        loadItemFlags(t, ITEM_FLAG_KINDS.notice),
         loadCourseLinks(t, 'hsctis'),
       ]);
       if (!snap || !t.isCurrent()) return false;
@@ -787,6 +801,9 @@ export const App: React.FC = () => {
         if (flags) {
           setTodoDoneIds(new Set(flags.done));
           setTodoHiddenIds(new Set(flags.hidden));
+        }
+        if (noticeFlags) {
+          setNoticeMarks(new Map([...(noticeFlags.important || []).map(id => [id, true] as const), ...(noticeFlags.normal || []).map(id => [id, false] as const)]));
         }
         if (links) setCourseLinks(Object.fromEntries(links.map(l => [l.externalId, l.courseId])));
       }
@@ -824,12 +841,41 @@ export const App: React.FC = () => {
     });
   };
 
+  /** 화면에 넘기는 상태: 공지에 직접 표시한 값을 붙인 것 (저장하는 상태에는 섞지 않음) */
+  const viewState = useMemo<AppStateData>(
+    () => (noticeMarks.size ? { ...state, notices: state.notices.map(n => (noticeMarks.has(n.id) ? { ...n, mark: noticeMarks.get(n.id) } : n)) } : state),
+    [state, noticeMarks]
+  );
+  const markedNotice = (n: NoticeItem): NoticeItem => ({ ...n, mark: noticeMarks.get(n.id) });
+
+  /** 공지 중요 표시·해제. 제목으로 찾은 결과와 같아지면 저장한 표시를 지운다 */
+  const setNoticeImportant = (notice: NoticeItem, important: boolean) => {
+    const mark = important === !!noticeReason(notice) ? undefined : important;
+    const before = noticeMarks;
+    userStateRevRef.current += 1;
+    setNoticeMarks(prev => {
+      const next = new Map(prev);
+      if (mark === undefined) next.delete(notice.id);
+      else next.set(notice.id, mark);
+      return next;
+    });
+    const t = userStateTarget();
+    persistItemFlag(t, ITEM_FLAG_KINDS.notice, notice.id, 'important', mark === true)
+      .then(ok => ok && persistItemFlag(t, ITEM_FLAG_KINDS.notice, notice.id, 'normal', mark === false))
+      .then(ok => {
+        if (!t.isCurrent()) return;
+        if (!ok) setNoticeMarks(before);
+        showToast(ok ? (important ? '중요 공지로 표시했어요' : '중요 표시를 해제했어요') : '저장하지 못했어요. 다시 시도해 주세요.');
+      });
+  };
+
   // 먼저 볼 것은 열어 본 것만으로 읽음이 되지 않음: 창의 '확인했어요'나 목록의 '확인'을 눌러야 함
   const openNotice = (notice: NoticeItem) => {
     setSelectedAssignment(null);
     setSelectedLecture(null);
     setSelectedNotice(notice);
-    if (!needsConfirm(notice, readNoticeIdSet, Date.now())) setRead({ notices: [notice], school: [] }, true);
+    // 직접 중요 표시한 공지는 해제할 때까지 남으므로 열면 바로 읽음
+    if (notice.mark || !needsConfirm(notice, readNoticeIdSet, Date.now())) setRead({ notices: [notice], school: [] }, true);
   };
   const confirmNotice = (notice: NoticeItem) => setRead({ notices: [notice], school: [] }, true, '확인했어요. 아래 목록에 있어요');
   const openSchoolNotice = (n: HomepageNotice) => {
@@ -860,8 +906,7 @@ export const App: React.FC = () => {
       if ((!course && !portal) || isSyncPaused() || (await LmsAuthService.checkSession()) !== 'valid') return;
       const d = await LmsScraperService.getBoardItemDetail(portal ? 'PORTAL_LMS' : n.courseId, course?.class_no || '', n.boardNo!, n.boardItemNo!);
       // 다른 글이나 오류 화면이 왔으면 쓰지 않음
-      const key = (t: string) => t.replace(/\s+/g, '');
-      if (!d.body || !d.title || !(key(d.title).includes(key(n.title)) || key(n.title).includes(key(d.title)))) return;
+      if (!d.body || !isSameNoticeTitle(d.title, n.title)) return;
       if (!isSameAuth()) return;
       const add = {
         fullBody: d.body,
@@ -981,13 +1026,13 @@ export const App: React.FC = () => {
           }
           try {
             await LmsAuthService.login(cfg.userId, cfg.userPw, true);
-            performSync(cfg, st, { silent: true });
+            performSync(cfg, st, { silent: true }).then(() => runDueSyncRef.current());
           } catch (reauthErr) {
             if (isCredentialsError(reauthErr)) handleCredentialsRejected(cfg);
             else console.warn('Foreground silent re-auth skipped or failed', reauthErr);
           }
         } else {
-          performSync(cfg, st, { silent: true });
+          performSync(cfg, st, { silent: true }).then(() => runDueSyncRef.current());
         }
       }
     }
@@ -1011,20 +1056,23 @@ export const App: React.FC = () => {
       if (now - lastSyncAt < RESUME_SYNC_AFTER_MS) {
         const session = await LmsAuthService.checkSession();
         debugLog('app', '포그라운드 복귀 세션 확인', { session });
-        if (session !== 'invalid') return;
+        if (session !== 'invalid') {
+          if (session === 'valid') runDueSyncRef.current();
+          return;
+        }
       } else {
         debugLog('app', '포그라운드 복귀: 마지막 동기화가 오래됨 → 동기화', {
           minutesSinceSync: lastSyncAt ? Math.round((now - lastSyncAt) / 60000) : null,
         });
       }
-      performSync(config, undefined, { silent: true });
+      performSync(config, undefined, { silent: true }).then(() => runDueSyncRef.current());
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [config, performSync]);
 
   // ---------- 로그인 전 학교 소식 ----------
-  // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 하루 1번, 공지 2시간에 1번).
+  // force: 새로고침 버튼은 기한과 관계없이 다시 받음. 처음 열 때는 기한이 지난 것만 (학사일정 일주일에 1번, 공지 2시간에 1번).
   // 새 글 기준만 잡고 알림은 보내지 않음
   const loadGuestNews = async (force = false) => {
     if (logoutPromiseRef.current) await logoutPromiseRef.current;
@@ -1132,24 +1180,24 @@ export const App: React.FC = () => {
 
   /** 전자출결 과목별·주차별 출석 (9b-2). 이 계정 상태에 붙이므로 받는 사이 로그아웃·계정 전환이면 버림 */
   const classAttendanceBusyRef = useRef(false);
-  const refreshClassAttendance = (): Promise<void> => {
+  const refreshClassAttendance = (): Promise<boolean> => {
     const isSameAuth = captureAuth();
-    if (!isSameAuth() || classAttendanceBusyRef.current) return Promise.resolve();
+    if (!isSameAuth() || classAttendanceBusyRef.current) return Promise.resolve(true);
     classAttendanceBusyRef.current = true;
     return Promise.all([loadUcheck(), loadHsctis()])
-      .then(([m, h]) => (isSameAuth() ? m.fetchClassAttendance(h.HsctisAuthService.getStudentNo()) : null))
-      .then(courses => {
+      .then(([m, h]) => (isSameAuth() ? m.fetchClassAttendance(h.HsctisAuthService.getStudentNo(), todayIso(Date.now())) : null))
+      .then(got => {
         const cur = stateRef.current;
-        if (!courses || !cur.academicData || !isSameAuth()) return;
-        const prev = cur.academicData.classAttendance?.courses || [];
-        // 빈 목록은 덮어쓰지 않음(학기 전환·서버 이상), 주차별만 실패한 과목은 이전 주차 기록 유지
-        if (!courses.length && prev.length) return;
-        const merged = courses.map(c => (c.weeks ? c : { ...c, weeks: prev.find(p => p.lectureNo === c.lectureNo)?.weeks ?? null }));
-        const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, classAttendance: { fetchedAt: Date.now(), courses: merged } } };
+        if (!got || !cur.academicData || !isSameAuth()) return true;
+        const nextState: AppStateData = { ...cur, academicData: mergeAttendance(cur.academicData, got.courses, got.terms, Date.now()) };
         stateRef.current = nextState;
         setState(nextState);
+        return true;
       })
-      .catch(e => debugLog('ucheck', '전자출결 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
+      .catch(e => {
+        debugLog('ucheck', '전자출결 조회 실패 → 이전 값 유지', { error: String(e?.message || e) });
+        return false;
+      })
       .finally(() => {
         classAttendanceBusyRef.current = false;
       });
@@ -1161,14 +1209,15 @@ export const App: React.FC = () => {
    * - expectedOwner로 현재 계정 식별자를 넘겨 계정 전환 시 이전 계정 쿠키 혼입을 차단(H1).
    */
   const nonsubjectBusyRef = useRef(false);
-  const refreshNonsubject = (): Promise<void> => {
+  const refreshNonsubject = (): Promise<boolean> => {
     const isSameAuth = captureAuth();
     const owner = normalizeUserId(configRef.current?.userId || '');
-    if (!isSameAuth() || !owner || nonsubjectBusyRef.current) return Promise.resolve();
+    if (!isSameAuth() || !owner || nonsubjectBusyRef.current) return Promise.resolve(true);
+    let ok = true;
     nonsubjectBusyRef.current = true;
     return loadEroom()
       .then(async m => {
-        if (!isSameAuth()) return;
+        if (!isSameAuth()) return ok;
         try {
           const programs = await m.fetchOpenPrograms(Date.now(), owner);
           const cur = stateRef.current;
@@ -1201,10 +1250,11 @@ export const App: React.FC = () => {
             setState(nextState);
           }
         } catch (e: any) {
+          ok = false;
           debugLog('eroom', '이룸 비교과 조회 실패 → 이전 값 유지', { error: String(e?.message || e) });
         }
 
-        if (!isSameAuth()) return;
+        if (!isSameAuth()) return ok;
         try {
           const mileage = await m.fetchMileage(Date.now(), owner);
           const cur = stateRef.current;
@@ -1214,9 +1264,12 @@ export const App: React.FC = () => {
             setState(nextState);
           }
         } catch (e: any) {
+          ok = false;
           debugLog('eroom', '이룸 마일리지 조회 실패 → 이전 값 유지', { error: String(e?.message || e) });
         }
+        return ok;
       })
+      .catch(() => false)
       .finally(() => {
         nonsubjectBusyRef.current = false;
       });
@@ -1224,37 +1277,51 @@ export const App: React.FC = () => {
 
   /** 도서관 대출/반납 현황 (기존 SSO 쿠키 재사용, 비밀번호 재로그인 없음). 계정 소유자 일치 확인 후 조회 */
   const libraryLoansBusyRef = useRef(false);
-  const refreshLibraryLoans = (): Promise<void> => {
+  const refreshLibraryLoans = (): Promise<boolean> => {
     const isSameAuth = captureAuth();
     const owner = normalizeUserId(configRef.current?.userId || '');
-    if (!isSameAuth() || !owner || libraryLoansBusyRef.current) return Promise.resolve();
+    if (!isSameAuth() || !owner || libraryLoansBusyRef.current) return Promise.resolve(true);
     libraryLoansBusyRef.current = true;
     return loadLibrary()
       .then(m => (isSameAuth() ? m.fetchLibraryLoans(Date.now(), owner) : null))
       .then(libraryLoans => {
         const cur = stateRef.current;
-        if (!libraryLoans || !cur.academicData || !isSameAuth()) return;
+        if (!libraryLoans || !cur.academicData || !isSameAuth()) return true;
         const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, libraryLoans } };
         stateRef.current = nextState;
         setState(nextState);
+        return true;
       })
-      .catch(e => debugLog('library', '도서관 대출 조회 실패 → 이전 값 유지', { error: String(e?.message || e) }))
+      .catch(e => {
+        debugLog('library', '도서관 대출 조회 실패 → 이전 값 유지', { error: String(e?.message || e) });
+        return false;
+      })
       .finally(() => {
         libraryLoansBusyRef.current = false;
       });
   };
 
-  const handleSyncAcademic = async () => {
+  type AcademicExtra = 'attendance' | 'nonsubject' | 'library';
+  /**
+   * 종합정보(+전자출결·이룸·도서관) 조회. 받지 못한 항목 이름을 돌려줌 (모두 받으면 빈 목록).
+   * quiet: 문구를 띄우지 않음 (자동 조회, 전체 동기화). parts·extras: 받을 묶음 (없으면 모두)
+   */
+  const syncAcademicData = async ({
+    quiet = false,
+    parts,
+    extras = ['attendance', 'nonsubject', 'library'],
+  }: { quiet?: boolean; parts?: AcademicPart[]; extras?: AcademicExtra[] } = {}): Promise<string[]> => {
+    const config = configRef.current;
     if (!config?.userId || !config?.userPw) {
-      showToast('로그인을 위해 아이디와 비밀번호를 먼저 입력해주세요.');
-      return;
+      if (!quiet) showToast('로그인을 위해 아이디와 비밀번호를 먼저 입력해주세요.');
+      return [];
     }
     // 받는 사이 로그아웃·계정 전환·비밀번호 거부가 있으면 결과를 버림 (다른 계정 상태·계정 DB에 섞이지 않게)
     const isSameAuth = captureAuth();
     academicSyncCountRef.current += 1;
     setIsAcademicSyncing(true);
     try {
-      showToast('종합정보시스템에서 시간표·성적을 불러오는 중...');
+      if (!quiet) showToast('종합정보시스템에서 시간표·성적을 불러오는 중...');
       // 학번은 종합정보 로그인(/cs/init/user)이 직접 주고, LMS 학번은 보조값일 뿐이므로
       // LMS SSO 로그인(PC 세션을 끊음)은 하지 않고 세션이 살아 있을 때만 세션 확인으로 채운다
       if (!LmsAuthService.getUserNo()) {
@@ -1262,51 +1329,33 @@ export const App: React.FC = () => {
       }
       const { HsctisScraperService } = await loadHsctis();
       // 기다리는 사이 로그아웃·계정 전환이면 이전 계정 비밀번호로 SSO 로그인하지 않음 (새 계정 세션 쿠키·PC 세션 보호)
-      if (!isSameAuth()) return;
+      if (!isSameAuth()) return [];
+      const now = Date.now();
+      const events = homepageEvents(stateRef.current.homepage);
+      const term = timetableQueryTerm(events, stateRef.current.academicData?.classPeriods, now);
       // 앱이 켜져 있는 동안은 종합정보 세션을 재사용하고, 만료가 확인될 때만 SSO로 다시 로그인
-      const fetched = await HsctisScraperService.syncAcademic(config.userId, config.userPw);
+      const fetched = await HsctisScraperService.syncAcademic(config.userId, config.userPw, {
+        parts,
+        term,
+        seasonalTerm: seasonalQueryTerm(events, now),
+        seasonalGradesTerm: seasonalGradesTerm(stateRef.current.academicData, events, now),
+        nextTerm: termStatus(events, now).next,
+      });
       if (!isSameAuth()) {
         debugLog('academic', '학사 동기화 결과 버림 (로그아웃·계정 전환)');
-        return;
+        return [];
       }
-      // 학적 요약은 새로 로그인했을 때만 오므로, 세션을 재사용해 비어 있으면 이전 값을 유지
-      // 부가 정보(학적 변동·등록금 등)도 조회에 실패해 비어 있으면 이전 값을 유지
-      const prev = stateRef.current.academicData;
-      const academicData = {
-        ...fetched,
-        studentRecord: fetched.studentRecord ?? prev?.studentRecord ?? null,
-        // 성적·졸업 진단·채플 중 일부만 실패했으면 그 부분은 이전 값 (모두 실패면 위에서 오류)
-        gradeSummary: fetched.gradeSummary ?? prev?.gradeSummary ?? null,
-        graduation: fetched.graduation ?? prev?.graduation ?? null,
-        chapel: fetched.chapel ?? prev?.chapel ?? null,
-        // 등록금은 조회 기간이 아니면 빈 목록이 오므로 마지막으로 본 값을 남겨 둠 (설계 3.5)
-        tuition:
-          fetched.tuition && !fetched.tuition.available && !fetched.tuition.payments.length && prev?.tuition?.payments.length
-            ? { available: false, payments: prev.tuition.payments }
-            : fetched.tuition ?? prev?.tuition,
-        scholarships: fetched.scholarships ?? prev?.scholarships,
-        leaveRequests: fetched.leaveRequests ?? prev?.leaveRequests,
-        recordChanges: fetched.recordChanges ?? prev?.recordChanges,
-        majorRequests: fetched.majorRequests ?? prev?.majorRequests,
-        applicationPeriods: fetched.applicationPeriods ?? prev?.applicationPeriods,
-        // 1483은 공시 종료·학기 전환 시 빈 목록이 올 수 있어, 과목이 1개 이상일 때만 갱신하고 비면 이전 값 유지
-        currentTermGrades: fetched.currentTermGrades?.subjects.length ? fetched.currentTermGrades : prev?.currentTermGrades,
-        classAttendance: prev?.classAttendance,
-        nonsubject: prev?.nonsubject,
-        nonsubjectMileage: prev?.nonsubjectMileage,
-        libraryLoans: prev?.libraryLoans,
-      };
+      // 받지 못했거나 이번에 묻지 않은 항목은 이전 값을 유지
+      const academicData = mergeAcademic(stateRef.current.academicData, fetched, term, now);
       const nextState: AppStateData = {
         ...stateRef.current,
         academicData,
-        notifiedPeriodIds: notifyOpenedPeriods(academicData.applicationPeriods, stateRef.current.notifiedPeriodIds),
+        notifiedPeriodIds: notifyOpenedPeriods(fetched.applicationPeriods, stateRef.current.notifiedPeriodIds),
       };
       stateRef.current = nextState;
       setState(nextState);
       // 신청 기간이 바뀌었으면 아래 '학교 일정 DB' 효과가 rc_event에 쓴 뒤 마감 알림을 다시 예약함
       academicSyncFailedRef.current = false;
-      // 전자출결 → 이룸(비교과·마일리지) → 도서관(대출/반납) 순으로 SSO 세션을 순차 재사용 (동시 checkSession 충돌 방지)
-      refreshClassAttendance().finally(() => refreshNonsubject().finally(refreshLibraryLoans));
       debugLog('academic', '학사 동기화 완료', {
         semesters: academicData.gradeSummary?.semesters.length ?? 0,
         timetableSlots: academicData.timetable.length,
@@ -1314,22 +1363,152 @@ export const App: React.FC = () => {
           ? `${academicData.graduation.totalAcquiredCredits}/${academicData.graduation.totalRequiredCredits}`
           : null,
       });
-      showToast('학사 정보를 갱신했습니다.');
+      // 셋을 함께 받음. SSO로 세션을 여는 일만 한 번에 하나씩 (services/ssoQueue, 동시 checkSession 충돌 방지).
+      // 먼저 부른 순서로 열리므로 여는 시간이 짧은 이룸, 그 뒤 받을 것이 많은 전자출결, 한 번만 묻는 도서관 순
+      const failed = [...fetched.failedParts];
+      const [nonsubjectOk, attendanceOk, libraryOk] = await Promise.all([
+        !extras.includes('nonsubject') || refreshNonsubject(),
+        !extras.includes('attendance') || refreshClassAttendance(),
+        !extras.includes('library') || refreshLibraryLoans(),
+      ]);
+      if (!attendanceOk) failed.push('전자출결');
+      if (!nonsubjectOk) failed.push('이룸');
+      if (!libraryOk) failed.push('도서관');
+      if (!isSameAuth()) return [];
+      if (!quiet) showToast(failed.length ? `받지 못한 항목: ${failed.join(', ')}` : '학사 정보를 갱신했습니다.');
+      return failed;
     } catch (e: any) {
       console.warn('Academic sync error', e);
       // 이전 계정의 늦은 실패가 지금 계정을 로그아웃시키거나(비밀번호 거부 처리) 실패 기록을 남기지 않게
-      if (!isSameAuth()) return;
+      if (!isSameAuth()) return [];
       academicSyncFailedRef.current = true;
       if (isCredentialsError(e)) {
         handleCredentialsRejected();
-        return;
+        return [];
       }
-      showToast('종합정보 연결 실패: ' + (e.message || '인증 정보를 확인해주세요.'));
+      if (!quiet) showToast('종합정보 연결 실패: ' + (e.message || '인증 정보를 확인해주세요.'));
+      return ['종합정보시스템', ...(extras.length ? ['전자출결·이룸·도서관'] : [])];
     } finally {
       academicSyncCountRef.current = Math.max(0, academicSyncCountRef.current - 1);
       if (academicSyncCountRef.current === 0) setIsAcademicSyncing(false);
     }
   };
+
+  /** 지난 학기 시간표·전자출결 하나를 받아 저장 (수업 탭에서 학기를 눌렀을 때 한 번). 받았으면 true */
+  const loadPastTerm = async (kind: 'timetable' | 'attendance', term: TermRef): Promise<boolean> => {
+    const config = configRef.current;
+    if (!config?.userId || !config?.userPw) return false;
+    // 동기화와 SSO 세션을 함께 쓰므로 겹치지 않게 함
+    if (fullSyncBusyRef.current || academicSyncCountRef.current > 0 || classAttendanceBusyRef.current) {
+      showToast('동기화가 끝난 뒤 다시 눌러 주세요.');
+      return false;
+    }
+    const isSameAuth = captureAuth();
+    academicSyncCountRef.current += 1;
+    setIsAcademicSyncing(true);
+    try {
+      const { HsctisScraperService, HsctisAuthService } = await loadHsctis();
+      if (!isSameAuth()) return false;
+      let patch: (a: AcademicData) => Partial<AcademicData>;
+      if (kind === 'timetable') {
+        const items = await HsctisScraperService.syncTermTimetable(config.userId, config.userPw, term);
+        patch = a => ({ pastTimetables: { ...a.pastTimetables, [termKey(term)]: { fetchedAt: Date.now(), items } } });
+      } else {
+        await HsctisAuthService.login(config.userId, config.userPw);
+        const { fetchClassAttendance } = await loadUcheck();
+        if (!isSameAuth()) return false;
+        const { courses, terms } = await fetchClassAttendance(HsctisAuthService.getStudentNo(), todayIso(Date.now()), term);
+        patch = a => ({ attendanceTerms: terms || a.attendanceTerms, pastAttendance: { ...a.pastAttendance, [termKey(term)]: { fetchedAt: Date.now(), courses } } });
+      }
+      const cur = stateRef.current;
+      if (!isSameAuth() || !cur.academicData) return false;
+      const nextState: AppStateData = { ...cur, academicData: { ...cur.academicData, ...patch(cur.academicData) } };
+      stateRef.current = nextState;
+      setState(nextState);
+      return true;
+    } catch (e: any) {
+      debugLog('academic', '지난 학기 조회 실패', { kind, error: String(e?.message || e) });
+      if (isSameAuth() && isCredentialsError(e)) handleCredentialsRejected();
+      return false;
+    } finally {
+      academicSyncCountRef.current = Math.max(0, academicSyncCountRef.current - 1);
+      if (academicSyncCountRef.current === 0) setIsAcademicSyncing(false);
+    }
+  };
+
+  const handleSyncAcademic = async () => {
+    setSyncFailures(await syncAcademicData());
+  };
+
+  // ---------- 전체 동기화 (첫 로그인 · '지금 동기화') ----------
+  const [syncFailures, setSyncFailures] = useState<string[]>([]);
+  const [isFullSyncing, setIsFullSyncing] = useState(false);
+  const fullSyncBusyRef = useRef(false);
+  /**
+   * LMS를 받은 뒤(세션 확인·PC 보호 판단) 학교 소식·종합정보·전화번호부를 함께 받고, 못 받은 항목을 모음.
+   * startLms: 받은 설정을 그대로 넘겨 performSync를 부를 것
+   */
+  const syncEverything = async (startLms: (options: SyncOptions) => Promise<boolean>) => {
+    let homepage: Promise<boolean> = Promise.resolve(true);
+    const lms = startLms({ forceHomepage: true, quietDone: true, onHomepage: task => (homepage = task) });
+    if (fullSyncBusyRef.current) return;
+    fullSyncBusyRef.current = true;
+    setIsFullSyncing(true);
+    setSyncFailures([]);
+    const isSameAuth = captureAuth();
+    try {
+      const failed: string[] = [];
+      if (!(await lms)) failed.push('LMS');
+      // LMS가 다시 로그인하지 않고 멈췄으면(PC 보호) 종합정보도 로그인하지 않음. 비밀번호 거부·로그아웃도 여기서 끝
+      if (!isSameAuth()) return;
+      const academic = async () => {
+        if (isSyncPaused()) return ['종합정보시스템', '전자출결·이룸·도서관'];
+        // 어느 학기를 물을지 학사일정으로 정하므로, 저장된 일정이 없으면(첫 로그인) 일정부터
+        if (!homepageEvents(stateRef.current.homepage).length) await homepage;
+        return syncAcademicData({ quiet: true });
+      };
+      const [homepageOk, academicFailed, phonebookOk] = await Promise.all([
+        homepage,
+        academic(),
+        refreshPhonebook(FULL_SYNC_PHONEBOOK_AGE_MS).then(() => true, () => false),
+      ]);
+      if (!homepageOk) failed.push('학교 소식');
+      failed.push(...academicFailed);
+      if (!phonebookOk) failed.push('전화번호부');
+      if (!isSameAuth()) return;
+      setSyncFailures(failed);
+      showToast(failed.length ? `받지 못한 항목: ${failed.join(', ')}` : '모두 동기화했어요');
+    } finally {
+      fullSyncBusyRef.current = false;
+      setIsFullSyncing(false);
+    }
+  };
+
+  // ---------- 일정에 맞춘 자동 조회 (앱을 열었을 때만, 백그라운드에서는 하지 않음) ----------
+  const dueTriedRef = useRef(new Map<string, number>());
+  const runDueSync = async () => {
+    const isSameAuth = captureAuth();
+    if (!isSameAuth() || isSyncPaused() || fullSyncBusyRef.current || academicSyncCountRef.current > 0) return;
+    const now = Date.now();
+    const uid = normalizeUserId(configRef.current?.userId || '');
+    // 실패한 항목을 앱을 열 때마다 다시 묻지 않게 한 시간은 쉼
+    const due = dueParts({
+      events: homepageEvents(stateRef.current.homepage),
+      academic: stateRef.current.academicData,
+      phonebookAt: phonebookFetchedAt(),
+      nowMs: now,
+    }).filter(p => now - (dueTriedRef.current.get(`${uid}:${p}`) || 0) > 3_600_000);
+    if (!due.length) return;
+    due.forEach(p => dueTriedRef.current.set(`${uid}:${p}`, now));
+    debugLog('academic', '일정에 맞춘 자동 조회', { due });
+    if (due.includes('phonebook')) refreshPhonebook().catch(() => undefined);
+    const has = (p: AutoSyncPart) => due.includes(p);
+    const parts = (['timetable', 'seasonal', 'grades', 'tuition', 'periods'] as const).filter(has);
+    const extras = (['attendance', 'nonsubject', 'library'] as const).filter(has);
+    if (parts.length || extras.length) await syncAcademicData({ quiet: true, parts, extras });
+  };
+  const runDueSyncRef = useRef(runDueSync);
+  runDueSyncRef.current = runDueSync;
 
   // 수업·나 탭 전환 시 학사 데이터가 없으면 자동 동기화 시도 (실패 후 무한 재시도 방지)
   useEffect(() => {
@@ -1339,6 +1518,7 @@ export const App: React.FC = () => {
       config?.userPw &&
       !state.academicData &&
       !isAcademicSyncing &&
+      !isFullSyncing &&
       !academicSyncFailedRef.current
     ) {
       handleSyncAcademic();
@@ -1471,6 +1651,7 @@ export const App: React.FC = () => {
         setState(nextState);
         setTodoDoneIds(new Set());
         setTodoHiddenIds(new Set());
+        setNoticeMarks(new Map());
         setCourseLinks({});
       }
       await activateNativeAccount();
@@ -1531,6 +1712,7 @@ export const App: React.FC = () => {
     closeSheet();
     setTodoDoneIds(new Set());
     setTodoHiddenIds(new Set());
+    setNoticeMarks(new Map());
     setCourseLinks({});
     setSearchOpen(false);
     // 다음 로그인(다른 계정일 수 있음)이 이전 화면 상태·학사 동기화 실패 기록을 물려받지 않게
@@ -1722,9 +1904,13 @@ export const App: React.FC = () => {
   };
 
   // 과목 색: 시간표와 LMS 과목을 이름으로 이어 같은 색으로 (+ 과목별 개별 오버라이드 · 수동 연결 M5)
+  const allTimetable = useMemo(
+    () => [...(state.academicData?.timetable || []), ...(state.academicData?.seasonalTimetable?.items || [])],
+    [state.academicData?.timetable, state.academicData?.seasonalTimetable]
+  );
   const { byCourse: colors, bySubject } = useMemo(
-    () => subjectColors(state.courses, state.academicData?.timetable, config?.courseColorOverrides, courseLinks),
-    [state.courses, state.academicData?.timetable, config?.courseColorOverrides, courseLinks],
+    () => subjectColors(state.courses, allTimetable, config?.courseColorOverrides, courseLinks),
+    [state.courses, allTimetable, config?.courseColorOverrides, courseLinks],
   );
   const subjectTheme = config?.subjectTheme || 'gibon';
   useEffect(() => {
@@ -2119,9 +2305,12 @@ export const App: React.FC = () => {
             await configureBackgroundSync(isBackgroundSyncOn(updated), updated.syncIntervalMinutes ?? 30);
             await syncNotificationPrefs(updated);
 
-            performSync(updated, nextState)
-              .catch(e => (console.error('Initial sync error:', e), false))
-              .then(ok => setSetupSync(ok ? 'done' : 'fail'));
+            // 첫 로그인은 LMS·학교 소식·학사·전자출결·이룸·도서관·전화번호부를 모두 받음
+            syncEverything(options => {
+              const lms = performSync(updated, nextState, options).catch(e => (console.error('Initial sync error:', e), false));
+              lms.then(ok => setSetupSync(ok ? 'done' : 'fail'));
+              return lms;
+            });
           }}
           isLoading={isSyncing}
         />
@@ -2168,7 +2357,7 @@ export const App: React.FC = () => {
     onAlertsClick: () => setAlertsOpen(true),
   };
   const followedBoardCount = followedSources(config.schoolBoardAlerts, config.schoolBoardSubscribed).length;
-  const timetableSubjects = Array.from(new Set((state.academicData?.timetable || []).map(t => t.subjectNm).filter(Boolean))).sort((a, b) =>
+  const timetableSubjects = Array.from(new Set(allTimetable.map(t => t.subjectNm).filter(Boolean))).sort((a, b) =>
     a.localeCompare(b, 'ko')
   );
 
@@ -2256,7 +2445,7 @@ export const App: React.FC = () => {
         <div ref={pageRef}>
         {activeTab === 'home' && (
           <TodayView
-            state={state}
+            state={viewState}
             readIds={readNoticeIdSet}
             colors={colors}
             subjectColor={bySubject}
@@ -2310,7 +2499,7 @@ export const App: React.FC = () => {
         {activeTab === 'todo' && (
           <LearnView
             key={listResetKey}
-            state={state}
+            state={viewState}
             seg={learnSeg}
             onSegChange={setLearnSeg}
             readIds={readNoticeIdSet}
@@ -2363,6 +2552,7 @@ export const App: React.FC = () => {
             onThemeChange={t => updateConfig({ subjectTheme: t })}
             isLoading={isAcademicSyncing}
             onRefresh={handleSyncAcademic}
+            onLoadPastTerm={loadPastTerm}
             onOpenCourse={openCourse}
           />
         )}
@@ -2397,7 +2587,7 @@ export const App: React.FC = () => {
         {activeTab === 'classes' && courseId && (
           <CourseScreen
             key={courseId}
-            state={state}
+            state={viewState}
             courseId={courseId}
             readIds={readNoticeIdSet}
             colors={colors}
@@ -2419,7 +2609,7 @@ export const App: React.FC = () => {
         )}
         {alertsOpen && (
           <AlertsScreen
-            state={state}
+            state={viewState}
             readIds={readNoticeIdSet}
             onBack={() => setAlertsOpen(false)}
             onOpenNotice={openNotice}
@@ -2438,13 +2628,13 @@ export const App: React.FC = () => {
             syncPaused={syncPaused}
             backgroundMinutes={isBackgroundSyncOn(config) ? config.syncIntervalMinutes ?? 30 : null}
             nowMs={nowMs}
+            isFullSyncing={isFullSyncing}
+            phonebookAt={phonebookFetchedAt()}
+            failures={syncFailures}
             onSync={() => {
-              if (syncPaused) {
-                resumeSync();
-                performSync(undefined, undefined, { forceLogin: true });
-              } else performSync();
+              if (syncPaused) resumeSync();
+              syncEverything(options => performSync(undefined, undefined, { ...options, forceLogin: syncPaused }));
             }}
-            onRefreshAcademic={handleSyncAcademic}
           />
         )}
       </Suspense>
@@ -2496,7 +2686,8 @@ export const App: React.FC = () => {
       <DetailBottomSheet
         assignment={selectedAssignment}
         lecture={selectedLecture}
-        notice={selectedNotice}
+        notice={selectedNotice && markedNotice(selectedNotice)}
+        onSetNoticeImportant={setNoticeImportant}
         courseColorIndex={
           selectedAssignment
             ? colors.get(selectedAssignment.courseId)
@@ -2529,7 +2720,7 @@ export const App: React.FC = () => {
         onClose={closeSheet}
         bodyLoading={bodyLoading}
         onConfirmNotice={
-          selectedNotice && needsConfirm(selectedNotice, readNoticeIdSet, nowMs)
+          selectedNotice && !noticeMarks.get(selectedNotice.id) && needsConfirm(markedNotice(selectedNotice), readNoticeIdSet, nowMs)
             ? () => {
                 confirmNotice(selectedNotice);
                 closeSheet();

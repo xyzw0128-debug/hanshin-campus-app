@@ -5,7 +5,7 @@ import { formatSyncTime, parseNoticeDate } from '../utils/date';
 import { launchCampusApp } from '../utils/campusLauncher';
 import { openExternal } from '../services/appShell';
 import { LMS_BASE } from '../services/lmsAuth';
-import { needsConfirm, noticeReason } from '../utils/noticeReason';
+import { needsConfirm, noticeBoard, noticeTag } from '../utils/noticeReason';
 import { SOURCE_GROUPS } from '../data/schoolSources';
 import { isSchoolRead } from '../utils/schoolRead';
 import { courseColorVar } from '../utils/subjectTheme';
@@ -13,6 +13,8 @@ import { matchCourse } from '../utils/courseMatch';
 import type { ScheduleItem } from '../utils/schedule';
 import { buildJobs, dayGap, groupJobs } from './TodoAgenda';
 import { nextClass } from './TimetableBoard';
+import { activeRegistration, homepageEvents, registrationWindows, timetableView, upcomingRegistration } from '../utils/academicTerm';
+import { NextTermDates, RegistrationCard } from './v2/TermCards';
 import { HomeItemRing, PageHeader, SectionHeader, V2Icon, type PageHeaderProps, type V2IconName } from './v2';
 import { GROUP_TAG_TONE, HomeNewsRow } from './v2/HomeRows';
 import { newsWhen, useSchoolNews } from './v2/SchoolNewsPanel';
@@ -20,7 +22,7 @@ import { newsWhen, useSchoolNews } from './v2/SchoolNewsPanel';
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
 const QUICK_LAUNCH: ReadonlyArray<{
-  id: 'attendance' | 'library' | 'sugang' | 'lms' | 'portal';
+  id: 'attendance' | 'library' | 'homepage' | 'lms' | 'portal';
   label: string;
   name: string;
   kind: '앱' | '웹';
@@ -29,7 +31,7 @@ const QUICK_LAUNCH: ReadonlyArray<{
 }> = [
   { id: 'attendance', label: '전자출결', name: 'U-Check+', kind: '앱', icon: 'uchek' },
   { id: 'library', label: '도서관', name: '도서관 회원증', kind: '앱', icon: 'libcard' },
-  { id: 'sugang', label: '수강신청', name: '한신대 수강신청', kind: '앱', icon: 'enroll' },
+  { id: 'homepage', label: '홈페이지', name: '한신대 홈페이지', kind: '웹', icon: 'globe', url: 'https://www.hs.ac.kr/' },
   { id: 'lms', label: 'LMS', name: 'LMS', kind: '웹', icon: 'lms', url: LMS_BASE },
   { id: 'portal', label: '종합정보', name: '종합정보시스템', kind: '웹', icon: 'portal', url: 'https://hsctis.hs.ac.kr/' },
 ];
@@ -69,7 +71,7 @@ export const HomeHeader: React.FC<Omit<PageHeaderProps, 'left'> & { hint: string
 /**
  * 한신대 앱 v2.0 `오늘` 화면:
  * - 수업 4상태 히어로 (수업 중 · 첫 수업 전 · 오늘 수업 끝 · 주말/수업 없음) + 전자출결 열기 버튼
- * - 5구 빠른 이동 (전자출결 · 도서관 · 수강신청 · LMS · 종합정보) — 식단표 제외(D5)
+ * - 5구 빠른 이동 (전자출결 · 도서관 · 홈페이지 · LMS · 종합정보) — 식단표 제외(D5)
  * - 펼친 목록(open list) `마감 임박` (과제·퀴즈·강의 + 도서관 반납 조건부 통합 + 알림 켠 학교 일정)
  * - 펼친 목록 `새 소식 브리핑` (안 읽은 과목 공지 + 안 읽은 학교 공지)
  */
@@ -103,8 +105,13 @@ export const TodayView: React.FC<{
   const now = useNow();
   const nowMs = now.getTime();
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const timetable = state.academicData?.timetable || [];
-  const next = useMemo(() => nextClass(timetable, now), [state.academicData?.timetable, nowMs]);
+  const events = useMemo(() => homepageEvents(state.homepage), [state.homepage]);
+  const termView = useMemo(() => timetableView(state.academicData, events, nowMs), [state.academicData, events, nowMs]);
+  // 지금 듣는 학기(계절학기 포함)의 시간표만 오늘 수업·다음 수업에 씀
+  const timetable = useMemo(() => (termView.mode === 'now' ? termView.items : []), [termView]);
+  const regWindows = useMemo(() => registrationWindows(events, state.academicData?.classPeriods), [events, state.academicData?.classPeriods]);
+  const openRegistration = activeRegistration(regWindows, nowMs);
+  const next = useMemo(() => nextClass(timetable, now), [timetable, nowMs]);
 
   const todayClasses = useMemo(
     () =>
@@ -213,12 +220,13 @@ export const TodayView: React.FC<{
       });
     }
 
-    // 도서관 대출 도서 반납 (1권 이상일 때만 조건부 통합 · D5)
+    // 도서관 대출 도서 반납 (3일 이내·연체만 · D5)
     const loans: LibraryLoan[] = state.academicData?.libraryLoans?.loans || [];
     for (const loan of loans) {
       const ms = parseIsoEndMs(loan.dueDate);
       if (!Number.isFinite(ms)) continue;
       const dd = dayGap(ms, nowMs);
+      if (dd > 3) continue; // 다른 마감처럼 3일 전부터 (전체 목록은 나 > 도서관)
       const overdue = dd < 0;
       const urgent = dd <= 1;
       const soon = dd <= 3;
@@ -265,7 +273,7 @@ export const TodayView: React.FC<{
   const unreadCourseNotices = useMemo(
     () =>
       state.notices
-        .filter(n => !readIds.has(n.id))
+        .filter(n => !readIds.has(n.id) || n.mark)
         .sort(
           (a, b) =>
             Number(needsConfirm(b, readIds, nowMs)) - Number(needsConfirm(a, readIds, nowMs)) ||
@@ -282,7 +290,7 @@ export const TodayView: React.FC<{
 
   const handleQuick = (q: (typeof QUICK_LAUNCH)[number]) => {
     if (q.url) openExternal(q.url);
-    else launchCampusApp(q.id as 'attendance' | 'library' | 'sugang').catch(e => console.warn('Campus app launch failed', e));
+    else launchCampusApp(q.id as 'attendance' | 'library').catch(e => console.warn('Campus app launch failed', e));
   };
 
   const attSyncLabel = useMemo(() => {
@@ -293,6 +301,26 @@ export const TodayView: React.FC<{
 
   // 수업 4상태 히어로
   const renderHero = () => {
+    // 방학·수강하지 않는 계절학기: 다음 수업 대신 다음 학기 일정
+    if (state.academicData && (termView.mode === 'vacation' || termView.mode === 'upcoming')) {
+      return (
+        <div className="mx-4 mt-1.5 rounded-card bg-surface px-3.5 pt-3.5 pb-3">
+          <button type="button" onClick={p.onOpenClasses} className="block w-full text-left">
+            <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-accent-ink">
+              <V2Icon name="cal" size={14} />
+              방학이에요
+            </span>
+            <div className="text-[17px] leading-[23px] font-bold text-ink mt-1">
+              {termView.mode === 'upcoming' ? '다음 학기 시간표가 있어요' : '지금은 듣는 수업이 없어요'}
+            </div>
+          </button>
+          <div className="mt-1.5">
+            <NextTermDates registrations={upcomingRegistration(regWindows, nowMs)} nextStart={termView.status.nextStart} />
+          </div>
+        </div>
+      );
+    }
+
     if (timetable.length === 0) {
       return (
         <button
@@ -590,6 +618,7 @@ export const TodayView: React.FC<{
       <div>
       {/* 1. 수업 4상태 히어로 */}
       {renderHero()}
+      {openRegistration && <RegistrationCard window={openRegistration} />}
 
       {/* 2. 5구 빠른 이동 */}
       <div className="grid grid-cols-5 gap-0.5 px-2 pt-3 pb-1" role="group" aria-label="빠른 이동">
@@ -655,7 +684,7 @@ export const TodayView: React.FC<{
                     it.urgent
                       ? 'bg-urgent text-white dark:text-[#1A0710]'
                       : it.soon
-                        ? 'bg-soon-soft text-soon-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--soon)_32%,transparent)]'
+                        ? 'bg-soon-soft text-soon-ink ring-1 ring-inset ring-soon/30'
                         : 'bg-bg text-ink-2 ring-1 ring-inset ring-line-strong'
                   }`}
                 >
@@ -695,19 +724,18 @@ export const TodayView: React.FC<{
         {totalUnreadNews > 0 ? (
           <div>
             {unreadCourseNotices.slice(0, 4).map(n => {
-              const reason = noticeReason(n);
-              const urgent = reason === '긴급';
+              const reason = noticeTag(n);
               return (
                 <HomeNewsRow
                   key={n.id}
-                  tag={urgent ? '긴급' : reason ? '확인 필요' : '과목'}
-                  tone={urgent ? 'urgent' : reason ? 'soon' : 'accent'}
-                  title={urgent ? n.title.replace(/^\[긴급\]\s*/, '') : n.title}
+                  tag={reason || noticeBoard(n)}
+                  tone={reason ? 'soon' : noticeBoard(n) === '과목' ? 'accent' : 'info'}
+                  title={n.title}
                   meta={[n.courseNm, newsWhen(n.dateStr, nowMs) || n.dateStr, n.attachments?.length ? `첨부 ${n.attachments.length}` : '']
                     .filter(Boolean)
                     .join(' · ')}
                   dotColor={colorForCourse(n.courseId)}
-                  unread
+                  unread={!readIds.has(n.id)}
                   onClick={() => p.onOpenNotice(n)}
                 />
               );

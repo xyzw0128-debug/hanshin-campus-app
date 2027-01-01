@@ -37,12 +37,17 @@ export interface SyncSheetProps {
   subscribedCount: number;
   isSyncing: boolean;
   isAcademicLoading: boolean;
+  /** '지금 동기화'로 모두 받는 중 */
+  isFullSyncing: boolean;
+  /** 전화번호부를 마지막으로 받은 시각 */
+  phonebookAt?: number;
+  /** 마지막 동기화에서 받지 못한 항목 */
+  failures: string[];
   syncPaused: boolean;
   /** 자동 동기화 간격(분). 꺼져 있으면 null */
   backgroundMinutes: number | null;
   nowMs: number;
   onSync: () => void;
-  onRefreshAcademic: () => void;
 }
 
 /** 동기화 상태 바텀시트: 모든 탭 머리의 동기화 칩과 `나 > 동기화`가 같은 시트를 연다 */
@@ -53,22 +58,27 @@ export const SyncSheet: React.FC<SyncSheetProps> = ({
   subscribedCount,
   isSyncing,
   isAcademicLoading,
+  isFullSyncing,
+  phonebookAt,
+  failures,
   syncPaused,
   backgroundMinutes,
   nowMs,
   onSync,
-  onRefreshAcademic,
 }) => {
+  const syncing = isSyncing || isFullSyncing;
   const at = (ms?: number) => (ms ? formatSyncTime(ms, new Date(nowMs)) : null);
   const ac = state.academicData;
   // hsctisScraper의 시각 문자열. 한 번도 받지 않은 초기값('동기화 대기 중')은 없는 것으로 봄
   const acAt = ac?.lastUpdated && /\d/.test(ac.lastUpdated) ? ac.lastUpdated : null;
   const rows: Array<{ name: string; desc: string; at: string | null; busy: boolean }> = [
     { name: 'LMS', desc: '과제 · 퀴즈 · 강의 · 과목 공지', at: at(state.lastSyncAt) || state.lastSyncTime, busy: isSyncing },
-    { name: '종합정보시스템', desc: '시간표 · 성적 · 졸업 진단', at: acAt, busy: isAcademicLoading },
+    { name: '종합정보시스템', desc: '시간표 · 성적 · 등록 · 장학 · 신청 기간', at: acAt, busy: isAcademicLoading },
     { name: '전자출결', desc: '강의실 출석', at: at(ac?.classAttendance?.fetchedAt), busy: isAcademicLoading },
     { name: '이룸', desc: '비교과 · 마일리지', at: at(ac?.nonsubject?.fetchedAt || ac?.nonsubjectMileage?.fetchedAt), busy: isAcademicLoading },
+    { name: '도서관', desc: '대출 도서', at: at(ac?.libraryLoans?.fetchedAt), busy: isAcademicLoading },
     { name: '학교 소식', desc: `구독 ${subscribedCount}곳 · 학사일정`, at: at(state.homepage?.noticesFetchedAt), busy: isSyncing },
+    { name: '전화번호부', desc: '부서 · 교수 전화번호', at: at(phonebookAt), busy: isFullSyncing },
   ];
   const last = at(state.lastSyncAt) || state.lastSyncTime;
   const auto = backgroundMinutes
@@ -80,14 +90,14 @@ export const SyncSheet: React.FC<SyncSheetProps> = ({
       <SheetHead
         kicker={
           <>
-            <V2Icon name="sync" size={15} className={isSyncing ? 'animate-spin text-accent' : ''} />
+            <V2Icon name="sync" size={15} className={syncing ? 'animate-spin text-accent' : ''} />
             동기화
           </>
         }
         title={
-          syncPaused && !isSyncing
+          syncPaused && !syncing
             ? '자동 동기화를 멈췄어요'
-            : isSyncing
+            : syncing
               ? '새 정보를 가져오는 중이에요'
               : last
                 ? `마지막 동기화 ${last}`
@@ -112,28 +122,27 @@ export const SyncSheet: React.FC<SyncSheetProps> = ({
           </li>
         ))}
       </ul>
+      {!syncing && failures.length > 0 && (
+        <NoticeBanner icon="warn" tone="warn" className="!mx-5 mb-2">
+          <b className="text-ink font-semibold">받지 못한 항목</b> · {failures.join(', ')}. 이전에 받은 내용을 그대로 보여 드려요.
+        </NoticeBanner>
+      )}
       <NoticeBanner icon="shield" className="!mx-5">
         <b className="text-ink font-semibold">PC 세션 보호</b> · 한신대 SSO는 다시 로그인하면 PC 세션이 끊겨요. 그래서 PC 로그인(세션 만료)이 감지되면 재로그인과 자동 동기화를 멈춰 PC 세션을 보호해요.
       </NoticeBanner>
       <div className="px-5 pt-4 flex flex-col gap-2">
         <button
           type="button"
-          disabled={isSyncing}
+          disabled={syncing}
           onClick={onSync}
           className="h-12 rounded-surface bg-accent text-on-accent text-[15px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
-          <V2Icon name="sync" size={17} className={isSyncing ? 'animate-spin' : ''} />
-          {isSyncing ? '동기화 중…' : syncPaused ? '다시 연결하고 동기화' : '지금 동기화'}
+          <V2Icon name="sync" size={17} className={syncing ? 'animate-spin' : ''} />
+          {syncing ? '동기화 중…' : syncPaused ? '다시 연결하고 동기화' : '지금 동기화'}
         </button>
-        {/* 학사·전자출결·이룸은 종합정보시스템에 새로 로그인해야 하므로 따로 누를 때만 */}
-        <button
-          type="button"
-          disabled={isAcademicLoading}
-          onClick={onRefreshAcademic}
-          className="h-11 rounded-surface ring-1 ring-inset ring-line-strong text-ink text-[14px] font-semibold disabled:opacity-50"
-        >
-          {isAcademicLoading ? '학사 정보를 가져오는 중…' : '학사 · 출결 · 이룸 갱신'}
-        </button>
+        <p className="text-center text-[12px] leading-[17px] text-ink-3 break-keep">
+          성적·시간표는 성적 조회, 수강신청 같은 기간에 앱을 열면 하루 한 번 자동으로 확인해요.
+        </p>
       </div>
     </BottomSheet>
   );

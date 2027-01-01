@@ -7,11 +7,10 @@ import type { PhonebookData, PhonebookEntry } from '../types';
  * 교내 전화번호부 (www.hs.ac.kr/kor/4986, 4987). 로그인 불필요, 게스트 모드에서도 사용 가능.
  * - 4986(교내 전화번호): 4열 단일 표 (소속 | 업무명 | 전화번호 | 실번호)
  * - 4987(교수 전화번호): 5열 단일 표 (소속 | 세부소속 | 이름 | 전화번호 | 실번호)
- * 자주 바뀌지 않으므로 7일 캐시.
+ * 자주 바뀌지 않으므로 한 달 캐시 (phonebookStore.ts).
  */
 export const PHONEBOOK_ORG_URL = `${HOMEPAGE_BASE}/kor/4986/subview.do`;
 export const PHONEBOOK_PROF_URL = `${HOMEPAGE_BASE}/kor/4987/subview.do`;
-export const PHONEBOOK_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PHONEBOOK_HTML_CHARS = 2_000_000;
 
 const HEADERS = {

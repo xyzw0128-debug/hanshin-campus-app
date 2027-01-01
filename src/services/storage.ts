@@ -1,6 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 import { UserConfig, AppStateData } from '../types';
+import { migrateAlertCategories } from '../utils/schedule';
 
 const CONFIG_KEY = 'hs_lms_config';
 /** v1.x 화면 상태. 읽어서 옮긴 뒤 지우기만 한다 (readLegacyAppState) */
@@ -69,6 +70,12 @@ export async function loadConfig(): Promise<UserConfig> {
 
     // 2. 레거시 마이그레이션: 만약 SecureStorage에 없고 이전 Preferences에 남아있던 경우 이관
     let needReSave = hadLegacyGemini;
+    // 학교 일정 카테고리를 8개에서 5개로 합침 (v2.0.1): 켜 둔 알림을 합쳐진 카테고리로 옮김
+    const categories = migrateAlertCategories(raw.scheduleAlertCategories);
+    if (categories !== raw.scheduleAlertCategories) {
+      raw.scheduleAlertCategories = categories;
+      needReSave = true;
+    }
     if (!userPw && raw.userPw) {
       userPw = raw.userPw.startsWith('enc:') ? '' : raw.userPw;
       if (userPw) {

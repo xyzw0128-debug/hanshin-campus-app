@@ -100,6 +100,11 @@ export function filterStudentPeriods(periods: ApplicationPeriod[]): ApplicationP
   );
 }
 
+/** `[수업]` 기간 중 수강신청·변경·취소 일정 (대상 UL). 일정 목록에는 넣지 않고 수강신청 안내와 자동 조회 시기에만 씀 */
+export function filterRegistrationPeriods(periods: ApplicationPeriod[]): ApplicationPeriod[] {
+  return periods.filter(p => p.target === 'UL' && /수강\s*(신청|취소|변경|정정)|폐강/.test(p.name) && !EXCLUDED_GROUP_RE.test(p.group + p.name));
+}
+
 const dayMs = 24 * 60 * 60 * 1000;
 const parseLocal = (iso: string, h = 0, min = 0) => {
   const [y, m, d] = iso.split('-').map(Number);

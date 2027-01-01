@@ -16,6 +16,7 @@ import {
   MajorRequest,
   CurrentTermGrades,
   CurrentTermGradeSubject,
+  TermRef,
 } from '../types';
 import {
   NexacroClient,
@@ -26,7 +27,8 @@ import {
 } from './nexacroClient';
 import { HsctisAuthService } from './hsctisAuth';
 import { debugLog } from './debugLog';
-import { parseApplicationPeriods, filterStudentPeriods } from '../utils/applicationPeriods';
+import { createLimiter } from '../utils/limiter';
+import { parseApplicationPeriods, filterRegistrationPeriods, filterStudentPeriods } from '../utils/applicationPeriods';
 import { parseLeaveRequests, parseRecordChanges, parseMajorRequests } from '../utils/studentRecord';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
 
@@ -104,6 +106,25 @@ function resolveCurrentTerm(year?: string, semester?: string): { year: string; s
   const defaultSemester = month >= 2 && month <= 7 ? '1' : '2';
   return { year: year || String(defaultYear), semester: semester || defaultSemester };
 }
+
+/** 종합정보에서 한 번에 받을 묶음 */
+export type AcademicPart = 'timetable' | 'seasonal' | 'grades' | 'tuition' | 'periods';
+
+export interface AcademicFetchOptions {
+  /** 받을 묶음. 없으면 모두 */
+  parts?: AcademicPart[];
+  /** 시간표·채플을 조회할 학기 */
+  term?: TermRef;
+  /** 계절학기 기간이면 그 학기 (seasonal 묶음) */
+  seasonalTerm?: TermRef;
+  /** 공시 성적을 함께 물을 계절학기 (grades 묶음) */
+  seasonalGradesTerm?: TermRef;
+  /** 방학이면 다음 정규학기: 복학 신청은 학기별로 물어야 해서 함께 조회 (휴학은 전체 이력이 옴) */
+  nextTerm?: TermRef;
+}
+
+/** 이번에 받지 못한 항목 이름 (화면 안내용) */
+export type FetchedAcademicData = AcademicData & { failedParts: string[] };
 
 /**
  * 시간표 과목별 색상을 서로 겹치지 않게 배정
@@ -210,6 +231,9 @@ export function resolveTimeFields(
   };
 }
 
+/** 종합정보에 한 번에 보내는 조회 수 */
+const ACADEMIC_CONCURRENCY = 8;
+
 export class HsctisScraperService {
   /**
    * 실제 학번(USER_ID)을 HsctisAuthService 또는 입력값에서 안전하게 추출
@@ -280,15 +304,27 @@ export class HsctisScraperService {
    * 학사 동기화: 앱이 켜져 있는 동안은 기존 종합정보 세션을 재사용하고(SSO 재로그인 없음),
    * 세션 만료가 확인될 때만 SSO로 다시 로그인해 한 번 재시도한다.
    */
-  public static async syncAcademic(userId: string, userPw: string): Promise<AcademicData> {
+  public static async syncAcademic(userId: string, userPw: string, opts: AcademicFetchOptions = {}): Promise<FetchedAcademicData> {
     await HsctisAuthService.login(userId, userPw);
     try {
-      return await this.getAllAcademicData(userId);
+      return await this.getAllAcademicData(userId, opts);
     } catch (e) {
       if (!this.isSessionError(e)) throw e;
       debugLog('academic', '종합정보 세션 만료 → SSO 다시 로그인 후 재시도');
       await HsctisAuthService.login(userId, userPw, true);
-      return this.getAllAcademicData(userId);
+      return this.getAllAcademicData(userId, opts);
+    }
+  }
+
+  /** 지난 학기 시간표 하나 (수업 > 지난 시간표). 세션을 다시 쓰고, 만료됐을 때만 다시 로그인 */
+  public static async syncTermTimetable(userId: string, userPw: string, term: TermRef): Promise<TimetableItem[]> {
+    await HsctisAuthService.login(userId, userPw);
+    try {
+      return await this.getTimetable(userId, term.year, term.semester);
+    } catch (e) {
+      if (!this.isSessionError(e)) throw e;
+      await HsctisAuthService.login(userId, userPw, true);
+      return this.getTimetable(userId, term.year, term.semester);
     }
   }
 
@@ -532,6 +568,16 @@ export class HsctisScraperService {
     return parseLeaveRequests(result, 'return');
   }
 
+  /** 이번 학기와 (방학이면) 다음 학기의 복학 신청. 하나라도 실패하면 실패로 두어 이전 기록을 지우지 않음 */
+  private static async getReturnRequestsWith(next?: TermRef): Promise<LeaveRequest[]> {
+    const cur = resolveCurrentTerm();
+    const list = await this.getReturnRequests(cur.year, cur.semester);
+    if (!next || (next.year === cur.year && next.semester === cur.semester)) return list;
+    const more = await this.getReturnRequests(next.year, next.semester);
+    const key = (r: LeaveRequest) => [r.year, r.semester, r.requestDate, r.type].join('|');
+    return [...new Map([...more, ...list].map(r => [key(r), r])).values()];
+  }
+
   /**
    * 학적변동 이력·다전공 (1508 학적조회). 화면은 기본 정보(select: 주민번호·주소 포함)도 함께 받지만
    * 여기서는 변동(selectChg)과 전공(selectMajr)만 요청한다.
@@ -645,57 +691,81 @@ export class HsctisScraperService {
   }
 
   /**
-   * 종합정보 전체 학사 데이터 조회 및 통합 (/cs/init 없이 병렬 호출)
+   * 종합정보 학사 데이터 조회 및 통합 (/cs/init 없이 병렬 호출). opts.parts를 주면 그 묶음만 받고 나머지는 undefined
    */
-  public static async getAllAcademicData(userId?: string): Promise<AcademicData> {
+  public static async getAllAcademicData(userId?: string, opts: AcademicFetchOptions = {}): Promise<FetchedAcademicData> {
     const activeUser = userId || HsctisAuthService.getLoggedInUser();
+    const wants = (part: AcademicPart) => !opts.parts || opts.parts.includes(part);
+    const limit = createLimiter(ACADEMIC_CONCURRENCY);
+    // 세션이 끊긴 걸 알면 아직 보내지 않은 조회는 보내지 않음 (다시 로그인한 뒤 모두 다시 물음)
+    let expired: unknown;
+    const when = <T,>(part: AcademicPart, run: () => Promise<T>, lonely = false): Promise<T | undefined> => {
+      if (!wants(part)) return Promise.resolve(undefined);
+      return limit(async () => {
+        if (expired) throw expired;
+        try {
+          return await run();
+        } catch (e) {
+          // lonely: 세션과 관계없이 혼자 세션 오류를 주기도 하는 조회 (1483 공시 성적)
+          if (!lonely && this.isSessionError(e)) expired = e;
+          throw e;
+        }
+      });
+    };
+    const { term, seasonalTerm, seasonalGradesTerm, nextTerm } = opts;
 
     // 채플은 부가 정보라 실패해도 나머지 갱신은 진행 (세션 만료만 위로 올림)
-    const [gradesResult, timetableResult, graduationResult, chapelResult] = await Promise.allSettled([
-      this.getGrades(activeUser),
-      this.getTimetable(activeUser),
-      this.getGraduationDiagnosis(activeUser),
-      this.getChapelSeat(),
+    const coreTask = Promise.allSettled([
+      when('grades', () => this.getGrades(activeUser)),
+      when('timetable', () => this.getTimetable(activeUser, term?.year, term?.semester)),
+      when('grades', () => this.getGraduationDiagnosis(activeUser)),
+      when('timetable', () => this.getChapelSeat(term?.year, term?.semester)),
     ]);
-    // 세션이 끊겼으면 부가 조회를 보내지 않고 바로 호출한 쪽(syncAcademic)이 다시 로그인하게 한다
+    // 학사 하위 화면(학적·휴복학·다전공·등록금·장학·신청 기간)용. 부가 정보라 하나가 실패해도 나머지는 진행하고,
+    // 실패한 항목은 undefined로 돌려 저장할 때 이전 값을 유지한다 (App의 handleSyncAcademic)
+    const extrasTask = Promise.allSettled([
+      when('tuition', () => this.getTuitionPayments(activeUser)),
+      when('tuition', () => this.getScholarships()),
+      when('tuition', () => this.getLeaveRequests()),
+      when('tuition', () => this.getReturnRequestsWith(nextTerm)),
+      when('tuition', () => this.getRecordChanges()),
+      when('periods', () => this.getApplicationPeriods()),
+      when('grades', () => this.getCurrentTermGrades(activeUser), true),
+      when('seasonal', async () => (seasonalTerm ? this.getTimetable(activeUser, seasonalTerm.year, seasonalTerm.semester) : undefined)),
+      when('grades', async () => (seasonalGradesTerm ? this.getCurrentTermGrades(activeUser, seasonalGradesTerm.year, seasonalGradesTerm.semester) : undefined), true),
+    ]);
+
+    // 둘 다 끝난 뒤에 판단: 세션이 끊겨 다시 로그인하는 동안 이전 세션의 요청이 남아 있지 않게
+    const [[gradesResult, timetableResult, graduationResult, chapelResult], extras] = await Promise.all([coreTask, extrasTask]);
     for (const r of [gradesResult, timetableResult, graduationResult, chapelResult]) {
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
-    // 학사 하위 화면(학적·휴복학·다전공·등록금·장학·신청 기간)용. 부가 정보라 하나가 실패해도 나머지는 진행하고,
-    // 실패한 항목은 undefined로 돌려 저장할 때 이전 값을 유지한다 (App의 handleSyncAcademic)
-    const extras = await Promise.allSettled([
-      this.getTuitionPayments(activeUser),
-      this.getScholarships(),
-      this.getLeaveRequests(),
-      this.getReturnRequests(),
-      this.getRecordChanges(),
-      this.getApplicationPeriods(),
-      this.getCurrentTermGrades(activeUser),
-    ]);
-
     // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다.
-    // 단, 1483 당해학기 성적(인덱스 6)은 기간/권한에 따라 단독 -7을 줄 수 있어 핵심·다른 부가가 살아 있으면 재로그인을 유발하지 않는다.
+    // 단, 1483 공시 성적(인덱스 6 정규·8 계절)은 기간/권한에 따라 단독 -7을 줄 수 있어 핵심·다른 부가가 살아 있으면 재로그인을 유발하지 않는다.
     for (let i = 0; i < extras.length; i++) {
-      if (i === 6) continue;
+      if (i === 6 || i === 8) continue;
       const r = extras[i];
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
-    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods', 'currentTermGrades'];
+    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods', 'currentTermGrades', 'seasonalTimetable', 'seasonalGrades'];
     extras.forEach((r, i) => {
       if (r.status === 'rejected') debugLog('academic', `학사 부가 정보 조회 실패: ${extraNames[i]}`, { error: String(r.reason?.message || r.reason) });
     });
     const ok = <T,>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
-    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR, currentGradesR] = extras;
+    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR, currentGradesR, seasonalR, seasonalGradesR] = extras;
     const leave = ok(leaveR as PromiseSettledResult<LeaveRequest[]>);
     const ret = ok(returnR as PromiseSettledResult<LeaveRequest[]>);
     const record = ok(recordR as PromiseSettledResult<{ changes: RecordChange[]; majors: MajorRequest[] }>);
     const periods = ok(periodsR as PromiseSettledResult<ApplicationPeriod[]>);
 
+    const seasonalItems = ok(seasonalR as PromiseSettledResult<TimetableItem[] | undefined>);
+
     const gradeSummary = gradesResult.status === 'fulfilled' ? gradesResult.value : null;
-    const timetable = timetableResult.status === 'fulfilled' ? timetableResult.value : [];
+    // 실패하면 undefined → 저장할 때 이전 시간표를 유지
+    const timetable = ok(timetableResult);
     // 졸업 기준(서버) + 이수구분별 취득학점(성적 데이터) 합산
     const graduation =
-      graduationResult.status === 'fulfilled'
+      graduationResult.status === 'fulfilled' && graduationResult.value
         ? this.applyGradesToGraduation(graduationResult.value, gradeSummary)
         : null;
 
@@ -706,7 +776,7 @@ export class HsctisScraperService {
     const chapel = chapelResult.status === 'fulfilled' ? chapelResult.value : null;
 
     // 전부 실패한 경우 에러를 throw하여 기존 데이터 보존
-    if (!gradeSummary && timetable.length === 0 && !graduation) {
+    if (!opts.parts && !gradeSummary && !timetable?.length && !graduation) {
       throw new Error('종합정보시스템 데이터를 조회할 수 없습니다. 네트워크 또는 인증 상태를 확인해주세요.');
     }
 
@@ -718,10 +788,31 @@ export class HsctisScraperService {
       '0'
     )}`;
 
+    const failedParts = [
+      [gradesResult, '성적'],
+      [timetableResult, '시간표'],
+      [graduationResult, '졸업 진단'],
+      [chapelResult, '채플'],
+      [tuitionR, '등록금'],
+      [scholarshipR, '장학'],
+      [leaveR, '휴학'],
+      [returnR, '복학'],
+      [recordR, '학적'],
+      [periodsR, '신청 기간'],
+      [seasonalR, '계절학기 시간표'],
+    ]
+      .filter(([r]) => (r as PromiseSettledResult<unknown>).status === 'rejected')
+      .map(([, name]) => name as string);
+    if (opts.parts && failedParts.length && !gradeSummary && !timetable && !periods && !seasonalItems && !ok(tuitionR) && !ok(scholarshipR)) {
+      throw new Error('종합정보시스템 데이터를 조회할 수 없습니다.');
+    }
+
     return {
-      lastUpdated: timeStr,
+      failedParts,
+      lastUpdated: opts.parts ? undefined : timeStr,
       gradeSummary: gradeSummary || undefined,
-      timetable: timetable || [],
+      timetable,
+      seasonalTimetable: seasonalTerm && seasonalItems ? { ...seasonalTerm, items: seasonalItems } : undefined,
       graduation: graduation || undefined,
       chapel,
       // 로그인 응답에서 받은 학적 요약 (추가 요청 없음). 세션을 재사용했으면 null → 저장할 때 이전 값 유지
@@ -733,7 +824,9 @@ export class HsctisScraperService {
       recordChanges: record?.changes,
       majorRequests: record?.majors,
       applicationPeriods: periods ? filterStudentPeriods(periods) : undefined,
+      classPeriods: periods ? filterRegistrationPeriods(periods) : undefined,
       currentTermGrades: ok(currentGradesR as PromiseSettledResult<CurrentTermGrades>),
+      seasonalGrades: ok(seasonalGradesR as PromiseSettledResult<CurrentTermGrades | undefined>),
     };
   }
 
@@ -990,7 +1083,8 @@ export class HsctisScraperService {
       let totalGpaCredits = 0;
       for (const sem of semesters) {
         for (const sub of sem.subjects) {
-          if (sub.credits > 0 && this.isGpaBearingGrade(sub.grade)) {
+          // 재수강·포기로 대체된 예전 기록은 전체 평점에 넣지 않음 (서버 합계와 같은 기준)
+          if (!sub.retake && sub.credits > 0 && this.isGpaBearingGrade(sub.grade)) {
             totalGpaCredits += sub.credits;
             totalGpaPoints += (sub.gpaPoint || 0) * sub.credits;
           }

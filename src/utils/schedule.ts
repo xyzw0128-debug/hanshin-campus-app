@@ -139,36 +139,41 @@ export function groupSchedule(items: ScheduleItem[], nowMs: number) {
 
 // ---------- 카테고리와 알림 판단 ----------
 
-export type ScheduleCategory = 'class' | 'scholarship' | 'tuition' | 'major' | 'record' | 'dorm' | 'nonsubject' | 'other';
+/** 'holiday'(공휴일)는 고르는 카테고리가 아니라 달력에 빨간 날짜와 이름으로만 보임 */
+export type ScheduleCategory = 'class' | 'record' | 'tuition' | 'nonsubject' | 'other' | 'holiday';
 
 export const SCHEDULE_CATEGORIES: Array<{ id: ScheduleCategory; label: string; example: string }> = [
-  { id: 'class', label: '수업·성적', example: '수강신청·성적 이의신청·강의평가' },
-  { id: 'scholarship', label: '장학·근로', example: '장학금 신청·근로장학' },
-  { id: 'tuition', label: '등록금', example: '등록금 납부·분납' },
-  { id: 'major', label: '전공', example: '복수전공·부전공·전과' },
-  { id: 'record', label: '학적', example: '휴학·복학·졸업' },
-  { id: 'dorm', label: '생활관', example: '생활관 입사 신청' },
+  { id: 'class', label: '수업·성적', example: '수강신청·시험·성적 이의신청·강의평가' },
+  { id: 'record', label: '학적·전공', example: '휴학·복학·졸업·복수전공·전과' },
+  { id: 'tuition', label: '등록·장학', example: '등록금 납부·장학금 신청·근로장학' },
   { id: 'nonsubject', label: '비교과', example: '이룸 교내비교과 신청 마감 (내가 신청할 수 있는 것)' },
-  { id: 'other', label: '기타', example: '그 밖의 일정' },
+  { id: 'other', label: '기타', example: '생활관·성빈학사·입학식 등 그 밖의 일정' },
 ];
+
+/** 8개였던 예전 카테고리(~v2.0.0) → 지금 카테고리 */
+const LEGACY_CATEGORY: Record<string, ScheduleCategory> = { scholarship: 'tuition', major: 'record', dorm: 'other' };
+
+/** 저장된 알림 카테고리를 지금 목록으로 옮김: 합쳐진 것 중 하나라도 켜져 있었으면 켬. 바뀐 것이 없으면 받은 배열 그대로 */
+export function migrateAlertCategories(ids: string[] | undefined): string[] | undefined {
+  if (!ids?.some(id => LEGACY_CATEGORY[id])) return ids;
+  return [...new Set(ids.map(id => LEGACY_CATEGORY[id] ?? id))];
+}
 
 /** 달력 막대·목록 세로선·카테고리 칩에 쓰는 색 (index.css 토큰만 사용해 라이트·다크 모두 맞음) */
 export const SCHEDULE_CATEGORY_COLOR: Record<ScheduleCategory, string> = {
   class: 'var(--accent)',
-  scholarship: 'var(--info)',
+  record: 'var(--info)',
   tuition: 'var(--soon)',
-  major: 'var(--ok)',
-  record: 'var(--urgent)',
-  dorm: 'color-mix(in srgb, var(--info) 50%, var(--ok))',
-  nonsubject: 'color-mix(in srgb, var(--accent) 50%, var(--urgent))',
+  nonsubject: 'var(--ok)',
   other: 'var(--ink-3)',
+  holiday: 'var(--urgent)',
 };
 
 export const scheduleCategoryOf = (item: Pick<ScheduleItem, 'title' | 'category'>): ScheduleCategory =>
-  item.category ?? categorizeSchedule(item.title);
+  (item.category && (LEGACY_CATEGORY[item.category] ?? item.category)) || categorizeSchedule(item.title);
 
 export const scheduleCategoryLabel = (id: ScheduleCategory): string =>
-  SCHEDULE_CATEGORIES.find(c => c.id === id)?.label || '기타';
+  id === 'holiday' ? '공휴일' : SCHEDULE_CATEGORIES.find(c => c.id === id)?.label || '기타';
 
 /**
  * 오늘 헤더의 한 줄: 가장 가까운 학사일정까지 남은 날 (예: '기말고사 D-19', 진행 중이면 '수강철회 진행 중').
@@ -177,7 +182,7 @@ export const scheduleCategoryLabel = (id: ScheduleCategory): string =>
 export function nearestScheduleHint(items: ScheduleItem[], nowMs: number): string | null {
   const today = todayIso(nowMs);
   const days = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
-  const list = items.filter(i => i.source !== 'eroom' && !i.long && i.deadlineMs > nowMs);
+  const list = items.filter(i => i.source !== 'eroom' && !i.long && i.deadlineMs > nowMs && scheduleCategoryOf(i) !== 'holiday');
   // 시험 일정이 있으면 먼저 (학생이 가장 많이 보는 날짜), 없으면 가장 가까운 것
   const byStart = (a: ScheduleItem, b: ScheduleItem) => a.startDate.localeCompare(b.startDate) || a.deadlineMs - b.deadlineMs;
   const upcoming = list.filter(i => i.startDate > today).sort(byStart);
@@ -190,18 +195,43 @@ export function nearestScheduleHint(items: ScheduleItem[], nowMs: number): strin
   return d > 0 ? `${pick.title} D-${d}` : `${pick.title} 진행 중`;
 }
 
+const HOLIDAY_RE = /신정|설날|설\s*연휴|3\.1절|삼일절|어린이날|석가탄신일|부처님\s*오신\s*날|현충일|광복절|추석|개천절|한글날|성탄절|크리스마스|제헌절|근로자의\s*날|노동절|(대체|임시)?\s*(공휴일|휴일)|지방선거|총선|대선|대통령\s*선거|국회의원\s*선거/;
+/** 공휴일 이름에 학교 일정이 붙은 제목("3.1절, 1학기 개강일", "추석 연휴 보강")은 공휴일로만 보지 않음 */
+const NOT_ONLY_HOLIDAY_RE = /개강|종강|수업|보강|휴강|신청|기간|등록|납부/;
+
+const cleanHolidayName = (t: string) => t.replace(/\([^)]*\)/g, '').trim();
+
 /**
- * 제목으로 분류. 순서가 중요: "전공결과조회"가 '공결'(수업)에 걸리지 않게 전공을 수업보다 먼저,
- * "장학금 납부"는 장학, "생활관비 납부"는 생활관으로 보도록 생활관·장학을 등록금보다 먼저 본다
+ * 달력에 빨갛게 칠할 공휴일 (날짜 범위와 이름). "3.1절, 1학기 개강일"처럼 학교 일정과 묶인 제목은 시작일 하루만 공휴일로 봄
+ */
+export function holidaysOf(items: ScheduleItem[]): Array<{ name: string; startDate: string; endDate: string }> {
+  const out: Array<{ name: string; startDate: string; endDate: string }> = [];
+  for (const i of items) {
+    if (i.source !== 'homepage') continue;
+    if (scheduleCategoryOf(i) === 'holiday') {
+      out.push({ name: cleanHolidayName(i.title), startDate: i.startDate, endDate: i.endDate });
+      continue;
+    }
+    const part = i.title.split(',').find(p => categorizeSchedule(p) === 'holiday');
+    if (part) out.push({ name: cleanHolidayName(part), startDate: i.startDate, endDate: i.startDate });
+  }
+  return out;
+}
+
+/**
+ * 제목으로 분류. 순서가 중요: "특화전공결과조회"가 '공결'(수업)에 걸리지 않게 전공을 수업보다 먼저,
+ * "수강신청기간(재학,복학)"은 학적이 아니라 수업, "성빈학사 입사비납부"는 등록금이 아니라 기타
  */
 export function categorizeSchedule(title: string): ScheduleCategory {
   const t = title || '';
-  if (/생활관|기숙사/.test(t)) return 'dorm';
-  if (/장학|근로/.test(t)) return 'scholarship';
-  if (/복수전공|부전공|융합전공|연계전공|다전공|전과|전공\s*(배정|신청|결과|선택|변경)|특화전공|마이크로/.test(t)) return 'major';
-  if (/등록금|납부|분납|환불|(^|[^수])등록/.test(t)) return 'tuition';
-  if (/휴학|복학|자퇴|재입학|졸업|학적|수료/.test(t)) return 'record';
-  if (/수강|성적|강의|시험|고사|이의|평가|출석|공결|보강|휴강|계절|학점|교과/.test(t)) return 'class';
+  if (HOLIDAY_RE.test(t) && !NOT_ONLY_HOLIDAY_RE.test(t)) return 'holiday';
+  if (/생활관|기숙사|학사\s*입사|입사비|성빈/.test(t)) return 'other';
+  if (/장학|근로/.test(t)) return 'tuition';
+  if (/수강\s*(신청|취소|변경|정정|철회)|이수구분/.test(t)) return 'class';
+  if (/복수전공|부전공|융합전공|연계전공|다전공|전과|전공\s*(배정|신청|결과|선택|변경)|특화전공|마이크로/.test(t)) return 'record';
+  if (/등록금|납부|납입|분납|환불|(^|[^수])등록/.test(t)) return 'tuition';
+  if (/휴학|복학|자퇴|재입학|졸업|학적|수료|학위/.test(t)) return 'record';
+  if (/수강|성적|강의|시험|고사|이의|평가|출석|공결|보강|휴강|계절|학점|교과|개강|종강|수업/.test(t)) return 'class';
   return 'other';
 }
 
@@ -217,7 +247,7 @@ export interface ScheduleAlertPrefs {
 export function isScheduleAlertOn(item: { id: string; title: string; category?: ScheduleCategory }, prefs: ScheduleAlertPrefs, candidate = true): boolean {
   const o = prefs.scheduleAlertOverrides?.[item.id];
   if (o !== undefined) return o;
-  return candidate && (prefs.scheduleAlertCategories || []).includes(item.category ?? categorizeSchedule(item.title));
+  return candidate && (prefs.scheduleAlertCategories || []).includes(scheduleCategoryOf(item));
 }
 
 /** 신청 기간 열림 알림에 쓸 화면 항목 id (홈페이지 학사일정과 겹치면 그쪽 id) */

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   SCHEDULE_CATEGORIES,
   SCHEDULE_CATEGORY_COLOR,
+  holidaysOf,
   scheduleCategoryLabel,
   scheduleCategoryOf,
   type ScheduleCategory,
@@ -72,9 +73,10 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
   const [hidden, setHidden] = useState<ReadonlySet<ScheduleCategory>>(() => new Set());
 
   const rows = useMemo(
-    () => items.map(item => ({ item, cat: scheduleCategoryOf(item), from: isoMs(item.startDate), to: isoMs(item.endDate) })),
+    () => items.filter(i => scheduleCategoryOf(i) !== 'holiday').map(item => ({ item, cat: scheduleCategoryOf(item), from: isoMs(item.startDate), to: isoMs(item.endDate) })),
     [items]
   );
+  const holidays = useMemo(() => holidaysOf(items).map(h => ({ name: h.name, from: isoMs(h.startDate), to: isoMs(h.endDate) })), [items]);
   const usedCategories = useMemo(() => {
     const used = new Set(rows.map(r => r.cat));
     return SCHEDULE_CATEGORIES.filter(c => used.has(c.id));
@@ -122,6 +124,8 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
   const list = events
     .filter(r => (picked === null ? r.from <= monthTo && r.to >= monthFrom : r.from <= picked && picked <= r.to))
     .sort((a, b) => a.from - b.from || a.to - b.to);
+
+  const monthHolidays = holidays.filter(h => h.from <= monthTo && h.to >= monthFrom).sort((a, b) => a.from - b.from);
 
   const pickMonth = (offset: number) => {
     setMonthOffset(offset);
@@ -233,15 +237,16 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
           const isToday = ms === today;
           const isPicked = ms === picked;
           const es = events.filter(r => r.from <= ms && ms <= r.to);
+          const holiday = holidays.find(h => h.from <= ms && ms <= h.to);
           return (
             <button
               key={ms}
               type="button"
               aria-pressed={isPicked}
-              aria-label={`${date.getMonth() + 1}월 ${i + 1}일${isToday ? ' 오늘' : ''}, 일정 ${es.length}개`}
+              aria-label={`${date.getMonth() + 1}월 ${i + 1}일${isToday ? ' 오늘' : ''}${holiday ? ` ${holiday.name}` : ''}, 일정 ${es.length}개`}
               onClick={() => setPicked(isPicked ? null : ms)}
               className={`relative h-[38px] pt-1 flex flex-col items-center text-[13px] ${
-                date.getDay() === 0 ? 'text-urgent' : 'text-ink'
+                date.getDay() === 0 || holiday ? 'text-urgent' : 'text-ink'
               }`}
             >
               <span
@@ -275,6 +280,12 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
           );
         })}
       </div>
+
+      {monthHolidays.length > 0 && (
+        <p className="px-4 pt-2 text-[12px] leading-[17px] text-urgent break-keep">
+          {monthHolidays.map(h => `${h.from === h.to ? md(h.from) : `${md(h.from)}–${md(h.to)}`} ${h.name}`).join(' · ')}
+        </p>
+      )}
 
       {/* 카테고리 보이기/숨기기 */}
       <div role="group" aria-label="카테고리 표시" className="flex gap-1.5 px-4 pt-3 pb-2 overflow-x-auto no-scrollbar v2-chips-fade">

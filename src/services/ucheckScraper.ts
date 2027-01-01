@@ -1,8 +1,9 @@
 import { HttpResponse } from '@capacitor/core';
 import { HttpClient } from './httpClient';
 import { debugLog } from './debugLog';
+import { createLimiter } from '../utils/limiter';
 import { UCHECK_BASE, UcheckAccount, UcheckAuthService } from './ucheckAuth';
-import type { ClassAttendance, ClassAttendanceWeek, ClassAttendStatus } from '../types';
+import type { AttendanceTerm, ClassAttendance, ClassAttendanceWeek, ClassAttendStatus, TermRef } from '../types';
 
 /**
  * 전자출결 과목별 횟수와 주차별 기록 (9b-2).
@@ -44,7 +45,7 @@ function assertMine(rows: any[], studentNo: string): void {
   }
 }
 
-/** 과목별 응답 → 내 이번 학기 과목만, 필요한 값만 */
+/** 과목별 응답 → 내 그 학기 과목만, 필요한 값만 */
 export function parseLectureRows(data: any, acc: UcheckAccount): ClassAttendance[] {
   const rows: any[] = Array.isArray(data?.data) ? data.data : [];
   assertMine(rows, acc.studentNo);
@@ -139,20 +140,51 @@ async function postJson(path: string, data: object): Promise<any> {
   return parsed;
 }
 
-/** 이번 학기 과목별 횟수 + 주차별 기록. 주차별이 실패한 과목은 weeks = null. expectedStudentNo는 종합정보 로그인의 학번 */
-export async function fetchClassAttendance(expectedStudentNo: string): Promise<ClassAttendance[]> {
-  const acc = await UcheckAuthService.ensureSession(expectedStudentNo);
+/**
+ * 지금 볼 학기. 서버가 알려 주는 기준 학기는 계절학기 중에도 지난 정규학기라,
+ * 오늘이 수업 기간인 학기가 있으면 그 학기(겹치면 나중에 시작한 쪽 = 계절학기)를 쓴다
+ */
+export function attendanceTermNow(acc: UcheckAccount, today: string): { year: number; term: number } {
+  const cur = (acc.terms || []).filter(t => t.start <= today && today <= t.end).sort((a, b) => b.start.localeCompare(a.start))[0];
+  return cur ? { year: Number(cur.year), term: Number(cur.semester) } : { year: acc.year, term: acc.term };
+}
+
+/** 주차별 기록을 한 번에 묻는 과목 수 */
+const WEEK_CONCURRENCY = 4;
+
+export interface ClassAttendanceResult {
+  courses: ClassAttendance[];
+  /** 기록이 있는 학기 (서버가 주지 않으면 없음) */
+  terms?: AttendanceTerm[];
+}
+
+/** 한 학기 과목별 횟수 + 주차별 기록 (term이 없으면 지금 학기). 주차별이 실패한 과목은 weeks = null. expectedStudentNo는 종합정보 로그인의 학번 */
+export async function fetchClassAttendance(expectedStudentNo: string, today: string, term?: TermRef): Promise<ClassAttendanceResult> {
+  const account = await UcheckAuthService.ensureSession(expectedStudentNo);
+  const acc: UcheckAccount = {
+    ...account,
+    ...(term ? { year: Number(term.year), term: Number(term.semester) } : attendanceTermNow(account, today)),
+  };
   const courses = parseLectureRows(await postJson('/lecture/lecture/student/page/select.json', lectureQuery(acc)), acc);
   let weekFailures = 0;
-  for (const c of courses) {
+  let unfiltered = false;
+  const loadWeeks = async (c: ClassAttendance) => {
+    if (unfiltered) return;
     try {
       c.weeks = parseWeekRows(await postJson('/attend/attend/lecture/student/page/select.json', weekQuery(acc.studentNo, c.lectureNo)), acc.studentNo, c.lectureNo);
     } catch (e) {
-      // 걸러지지 않은 응답이면 같은 요청을 다른 과목에 반복하지 않고 전체를 실패로
-      if (e instanceof UcheckUnfilteredError) throw e;
+      if (e instanceof UcheckUnfilteredError) {
+        unfiltered = true;
+        throw e;
+      }
       weekFailures++;
     }
-  }
+  };
+  // 걸러지지 않은 응답이면 같은 요청을 다른 과목에 반복하지 않고 전체를 실패로: 첫 과목으로 확인한 뒤 나머지를 묶어서
+  const [head, ...rest] = courses;
+  if (head) await loadWeeks(head);
+  const limit = createLimiter(WEEK_CONCURRENCY);
+  await Promise.all(rest.map(c => limit(() => loadWeeks(c))));
   debugLog('ucheck', `전자출결 ${courses.length}과목 받음`, weekFailures ? { weekFailures } : undefined);
-  return courses;
+  return { courses, terms: account.terms };
 }

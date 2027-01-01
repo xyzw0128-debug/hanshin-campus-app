@@ -221,14 +221,18 @@ export async function getCourseLinks(db: LocalDbClient, account: AccountScope, s
 
 export const ITEM_FLAG_KINDS = {
   todo: 'todo',
+  /** LMS 공지: 직접 중요 표시(important)·해제(normal) */
+  notice: 'lms_notice',
 } as const;
 export type ItemFlagKind = (typeof ITEM_FLAG_KINDS)[keyof typeof ITEM_FLAG_KINDS] | string;
 
-export type ItemFlagValue = 'done' | 'hidden';
+export type ItemFlagValue = 'done' | 'hidden' | 'important' | 'normal';
 
 export interface ItemFlags {
   done: string[];
   hidden: string[];
+  important?: string[];
+  normal?: string[];
 }
 
 export function itemFlagStatements(
@@ -269,11 +273,15 @@ export async function getItemFlags(db: LocalDbClient, account: AccountScope, kin
   );
   const done: string[] = [];
   const hidden: string[] = [];
+  const important: string[] = [];
+  const normal: string[] = [];
   for (const r of rows) {
     if (r.flag === 'done') done.push(String(r.item_key));
     else if (r.flag === 'hidden') hidden.push(String(r.item_key));
+    else if (r.flag === 'important') important.push(String(r.item_key));
+    else if (r.flag === 'normal') normal.push(String(r.item_key));
   }
-  return { done, hidden };
+  return { done, hidden, ...(important.length || normal.length ? { important, normal } : {}) };
 }
 
 // ---------- 스냅샷 · 레거시 import · 공개 상태 옮기기 ----------
