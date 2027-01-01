@@ -27,5 +27,6 @@
 
 | 문서 | 설명 |
 | --- | --- |
+| [`docs/v1.4.1-plan.md`](v1.4.1-plan.md) | **`v1.4.1` 최적화 업데이트 계획** — 화면 구성은 유지하고 알림 버그·불필요한 요청만 수정 (2027-01-01 배포) |
 | [`docs/legacy-v1-lms/capstone-presentation.md`](legacy-v1-lms/capstone-presentation.md) | `v1.3.2` 시절 "한신대 LMS 알리미" 캡스톤 디자인 발표 초안 |
 | [`docs/legacy-v1-lms/progress-v1-to-v2-ui.md`](legacy-v1-lms/progress-v1-to-v2-ui.md) | 구 루트 `PROGRESS.md` — 9단계 UI 개편(학교 새 글·전자출결·이룸 도입) 완료 기록 |
