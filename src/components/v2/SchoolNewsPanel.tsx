@@ -3,6 +3,7 @@ import { SOURCE_GROUPS, type SourceGroup } from '../../data/schoolSources';
 import { useNow } from '../../hooks/useNow';
 import type { HomepageData, HomepageNotice, UserConfig } from '../../types';
 import { parseNoticeDate } from '../../utils/date';
+import { schoolDate } from '../../utils/schoolRead';
 import { mergeSchoolNotices } from '../NewsViews';
 import { dayGap } from '../TodoAgenda';
 import { V2Icon, type V2IconName } from './Icons';
@@ -31,7 +32,7 @@ export function useSchoolNews(
         out.push({ ...n, sourceName: src.name, group: src.group, isAuto: autoDept.has(src.id) });
       }
     }
-    return out.sort((a, b) => parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
+    return out.sort((a, b) => parseNoticeDate(schoolDate(b)) - parseNoticeDate(schoolDate(a)));
   }, [followed, autoDept, homepage]);
 }
 
@@ -141,7 +142,7 @@ export const SchoolNewsPanel: React.FC<{
                   {n.title}
                 </span>
               </span>
-              <span className="text-[12px] text-ink-3 shrink-0 pt-px">{newsWhen(n.dateStr, nowMs)}</span>
+              <span className="text-[12px] text-ink-3 shrink-0 pt-px">{newsWhen(schoolDate(n), nowMs)}</span>
             </button>
           );
         })

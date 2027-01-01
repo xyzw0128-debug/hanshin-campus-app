@@ -16,6 +16,8 @@ const startOfDay = (ms: number) => {
 };
 /** 달력 날짜 차이 (오늘 0, 내일 1) */
 export const dayGap = (ms: number, nowMs: number) => (Number.isFinite(ms) ? Math.round((startOfDay(ms) - startOfDay(nowMs)) / DAY) : Infinity);
+/** 마감까지 남은 날. 자정(00:00) 마감은 전날까지로 셈 (표시도 '…20일 24:00', utils/nonsubject.ts displayEnd) */
+export const dueDayGap = (ms: number, nowMs: number) => dayGap(ms - 1, nowMs);
 const md = (ms: number) => `${new Date(ms).getMonth() + 1}월 ${new Date(ms).getDate()}일`;
 const hm = (ms: number) => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
 

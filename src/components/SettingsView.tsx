@@ -13,6 +13,7 @@ import { NavRow, RowLead, RowText, ThemePicker, ToggleRow, sectionClass } from '
 
 interface SettingsViewProps {
   config: UserConfig;
+  isDark: boolean;
   /** 토글·선택 항목은 바뀌는 즉시 저장 */
   onUpdate: (patch: Partial<UserConfig>) => Promise<void>;
   /** 아이디·비밀번호 변경은 LMS 로그인 확인 후 저장 (성공 여부 반환) */
@@ -63,6 +64,7 @@ const SecretInput: React.FC<{ value: string; onChange: (v: string) => void; plac
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   config,
+  isDark,
   onUpdate,
   onChangeAccount,
   syncText,
@@ -93,8 +95,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const autoLoginOn = config.autoLogin !== false;
   const themeMode = config.themeMode || 'system';
   const palId = normalizeSubjectTheme(config.subjectTheme);
-  const isDark =
-    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
   const accountChanged = userId.trim() !== config.userId || userPw !== config.userPw;
 
   const handleTestWebhook = async () => {

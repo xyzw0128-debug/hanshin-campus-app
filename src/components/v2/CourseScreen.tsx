@@ -4,6 +4,7 @@ import { matchClassAttendance, sumClassAttendance } from '../../utils/classAtten
 import { matchCourse } from '../../utils/courseMatch';
 import { parseNoticeDate } from '../../utils/date';
 import { lectureAttendance } from '../../utils/lectureAttendance';
+import { compareDue } from '../../utils/lmsItems';
 import { needsConfirm, noticeTag } from '../../utils/noticeReason';
 import { courseColorVar } from '../../utils/subjectTheme';
 import { mergeDayTimetable } from '../../utils/timetable';
@@ -109,7 +110,7 @@ export const CourseScreen: React.FC<{
   const allLectures = useMemo(() => state.lectures.filter(l => l.courseId === courseId), [state.lectures, courseId]);
   const online = useMemo(() => lectureAttendance(allLectures, nowMs), [allLectures, nowMs]);
 
-  // 과제·퀴즈와 온라인 강의를 한 목록으로: 안 끝난 것 먼저, 마감 빠른 순 (숨긴 항목은 학습 탭에서 되돌림)
+  // 과제·퀴즈와 온라인 강의를 한 목록으로: 마감 전 → 마감 지남 → 끝낸 것 (숨긴 항목은 학습 탭에서 되돌림)
   const tasks = useMemo(() => {
     const rows: Array<{ id: string; done: boolean; ms: number; a?: AssignmentItem; l?: LectureItem }> = [
       ...state.assignments
@@ -124,9 +125,8 @@ export const CourseScreen: React.FC<{
         .filter(l => !todoHiddenIds?.has(l.id))
         .map(l => ({ id: l.id, done: l.isAttended || !!todoDoneIds?.has(l.id), ms: parseLectureDeadline(l.periodStr), l })),
     ];
-    const by = (x: number, y: number) => (x === y ? 0 : x < y ? -1 : 1);
-    return rows.sort((x, y) => Number(x.done) - Number(y.done) || (x.done ? by(y.ms, x.ms) : by(x.ms, y.ms)));
-  }, [state.assignments, allLectures, courseId, todoDoneIds, todoHiddenIds]);
+    return rows.sort((x, y) => compareDue(x, y, nowMs));
+  }, [state.assignments, allLectures, courseId, todoDoneIds, todoHiddenIds, nowMs]);
 
   if (!course) {
     return (

@@ -94,7 +94,7 @@ export const AssignmentRow: React.FC<{
           )}
           {quiz ? '퀴즈' : '과제'}
           <Sep />
-          {done ? a.statusInfo || '완료' : dueLabel(dueMs, nowMs)}
+          {a.isSubmitted ? a.statusInfo || '완료' : dueLabel(dueMs, nowMs)}
         </span>
       </span>
       <StatusPill tone={done ? 'ok' : !active ? 'urgent' : minsLeft < 1440 ? 'solid' : 'line'}>{label}</StatusPill>

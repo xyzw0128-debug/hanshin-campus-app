@@ -5,7 +5,7 @@ import { sourceName as boardName } from '../data/schoolSources';
 import { stripLectureProgress } from '../services/lmsScraper';
 import { matchesQuery } from './LmsView';
 import { mergeSchoolNotices, formatRange } from './NewsViews';
-import type { ScheduleItem } from '../utils/schedule';
+import { scheduleCategoryLabel, scheduleCategoryOf, type ScheduleItem } from '../utils/schedule';
 import { useBackHandler } from '../services/backNav';
 import {
   Badge,
@@ -136,7 +136,7 @@ export const SearchOverlay: React.FC<{
         title: '일정',
         icon: 'cal',
         rows: schedule
-          .filter(s => matchesQuery({ title: s.title, courseNm: s.category || '' }, q))
+          .filter(s => matchesQuery({ title: s.title, courseNm: scheduleCategoryLabel(scheduleCategoryOf(s)) }, q))
           .sort((a, b) => b.endDate.localeCompare(a.endDate))
           .slice(0, LIMIT + 1)
           .map(s => ({ key: s.id, sub: formatRange(s), title: s.title, onClick: () => onOpenSchedule(s) })),

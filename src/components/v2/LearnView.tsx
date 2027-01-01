@@ -7,7 +7,7 @@ import type {
   NoticeItem,
 } from '../../types';
 import { parseNoticeDate } from '../../utils/date';
-import { isActiveLecture } from '../../utils/lmsItems';
+import { compareDue, isActiveAssignment, isActiveLecture } from '../../utils/lmsItems';
 import { homepageEvents, timetableView } from '../../utils/academicTerm';
 import { needsConfirm, noticeBoard, noticeTag, type NoticeBoard } from '../../utils/noticeReason';
 import { courseColorVar } from '../../utils/subjectTheme';
@@ -94,17 +94,14 @@ export const LearnView: React.FC<LearnViewProps> = ({
     () => filteredAssignments.filter(a => !todoHiddenIds?.has(a.id)),
     [filteredAssignments, todoHiddenIds],
   );
-  const openAssignments = useMemo(
-    () =>
-      visibleAssignments
-        .filter(a => !a.isSubmitted && !todoDoneIds?.has(a.id))
-        .sort((a, b) => {
-          const am = a.deadlineDate ? new Date(a.deadlineDate).getTime() : Infinity;
-          const bm = b.deadlineDate ? new Date(b.deadlineDate).getTime() : Infinity;
-          return am - bm;
-        }),
-    [visibleAssignments, todoDoneIds],
-  );
+  const pendingAssignments = useMemo(() => {
+    const due = (a: AssignmentItem) => ({ done: false, ms: a.deadlineDate ? new Date(a.deadlineDate).getTime() : Infinity });
+    return visibleAssignments
+      .filter(a => !a.isSubmitted && !todoDoneIds?.has(a.id))
+      .sort((a, b) => compareDue(due(a), due(b), nowMs));
+  }, [visibleAssignments, todoDoneIds, nowMs]);
+  const openAssignments = pendingAssignments.filter(a => isActiveAssignment(a, nowMs));
+  const overdueAssignments = pendingAssignments.filter(a => !isActiveAssignment(a, nowMs));
   const doneAssignments = useMemo(
     () =>
       visibleAssignments
@@ -123,20 +120,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
     () => filteredLectures.filter(l => todoHiddenIds?.has(l.id)),
     [filteredLectures, todoHiddenIds],
   );
-  const visibleLectures = useMemo(
-    () =>
-      filteredLectures
-        .filter(l => !todoHiddenIds?.has(l.id))
-        .sort((a, b) => {
-          const aDone = a.isAttended || todoDoneIds?.has(a.id) ? 1 : 0;
-          const bDone = b.isAttended || todoDoneIds?.has(b.id) ? 1 : 0;
-          if (aDone !== bDone) return aDone - bDone;
-          const am = parseLectureDeadline(a.periodStr);
-          const bm = parseLectureDeadline(b.periodStr);
-          return (Number.isFinite(am) ? am : Infinity) - (Number.isFinite(bm) ? bm : Infinity);
-        }),
-    [filteredLectures, todoHiddenIds, todoDoneIds],
-  );
+  const visibleLectures = useMemo(() => {
+    const due = (l: LectureItem) => ({ done: l.isAttended || !!todoDoneIds?.has(l.id), ms: parseLectureDeadline(l.periodStr) });
+    return filteredLectures.filter(l => !todoHiddenIds?.has(l.id)).sort((a, b) => compareDue(due(a), due(b), nowMs));
+  }, [filteredLectures, todoHiddenIds, todoDoneIds, nowMs]);
 
   const soonLectures = useMemo(
     () =>
@@ -149,22 +136,25 @@ export const LearnView: React.FC<LearnViewProps> = ({
   );
 
   // 공지 분류
-  const filteredNotices = useMemo(() => {
-    let list = filterByCourse(state.notices)
-      .slice()
-      // 직접 중요 표시한 공지가 맨 위
-      .sort((a, b) => Number(!!b.mark) - Number(!!a.mark) || parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr));
-    if (boardFilter !== 'all') list = list.filter(n => noticeBoard(n) === boardFilter);
-    if (unreadOnly) list = list.filter(n => !readIds.has(n.id));
-    return list;
-  }, [state.notices, courseFilter, boardFilter, unreadOnly, readIds]);
   const noticeBoards = useMemo(() => {
     const have = new Set(state.notices.map(noticeBoard));
     return (['과목', 'LMS 안내', '학습지원'] as const).filter(b => have.has(b));
   }, [state.notices]);
-
-  const filteredTotal = filterByCourse(state.notices).length;
-  const filteredUnread = filterByCourse(state.notices).filter(n => !readIds.has(n.id)).length;
+  // 종류 칩이 보일 때만 종류로 거름 (과목을 고르면 칩이 사라져 되돌릴 수 없음)
+  const showBoards = noticeBoards.length > 1 && courseFilter === 'all';
+  const board = showBoards && noticeBoards.some(b => b === boardFilter) ? boardFilter : 'all';
+  const scopedNotices = useMemo(
+    () =>
+      filterByCourse(state.notices)
+        .filter(n => board === 'all' || noticeBoard(n) === board)
+        // 직접 중요 표시한 공지가 맨 위
+        .sort((a, b) => Number(!!b.mark) - Number(!!a.mark) || parseNoticeDate(b.dateStr) - parseNoticeDate(a.dateStr)),
+    [state.notices, courseFilter, board],
+  );
+  const unreadNotices = scopedNotices.filter(n => !readIds.has(n.id));
+  const filteredNotices = unreadOnly ? unreadNotices : scopedNotices;
+  const filteredTotal = scopedNotices.length;
+  const filteredUnread = unreadNotices.length;
 
   // 자료실 그룹
   const materialGroups = useMemo(() => {
@@ -264,6 +254,11 @@ export const LearnView: React.FC<LearnViewProps> = ({
               <RowGroup>{soonLectures.map(lectureRow)}</RowGroup>
             </Section>
           )}
+          {overdueAssignments.length > 0 && (
+            <Section title="마감 지남" count={overdueAssignments.length}>
+              <RowGroup indent>{overdueAssignments.map(assignmentRow)}</RowGroup>
+            </Section>
+          )}
           <Section title="제출 완료" count={doneAssignments.length}>
             {doneAssignments.length > 0 ? (
               <RowGroup indent>{doneAssignments.map(assignmentRow)}</RowGroup>
@@ -309,10 +304,10 @@ export const LearnView: React.FC<LearnViewProps> = ({
       )}
 
       {/* ---------------- 3) 공지 ---------------- */}
-      {seg === 'notices' && noticeBoards.length > 1 && courseFilter === 'all' && (
+      {seg === 'notices' && showBoards && (
         <FilterChips
           ariaLabel="공지 종류"
-          value={boardFilter}
+          value={board}
           onChange={v => setBoardFilter(v as NoticeBoard | 'all')}
           options={[{ id: 'all' as const, label: '전체 공지' }, ...noticeBoards.map(b => ({ id: b, label: b }))]}
         />

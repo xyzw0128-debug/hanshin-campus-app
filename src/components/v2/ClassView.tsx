@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { launchCampusApp } from '../../utils/campusLauncher';
-import { CLASS_STATUS_LABEL, matchClassAttendance } from '../../utils/classAttendance';
+import { CLASS_STATUS_LABEL, matchClassAttendance, sumClassAttendance } from '../../utils/classAttendance';
 import {
   activeRegistration,
   attendanceOf,
@@ -262,39 +262,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
   const showNowLine = isCurrent && nowMin >= startHour * 60 && nowMin <= endHour * 60;
 
   // 출결 집계
-  // L14: 전체·과목별 출석률 계산 공식 통일 (공결 포함 진행 차시 기준)
-  const calcCourseAttendance = (c: ClassAttendance) => {
-    let excused = 0;
-    for (const w of c.weeks || []) {
-      if (w.status === 'excused') excused++;
-    }
-    const attend = c.attend || 0;
-    const late = c.late || 0;
-    const early = c.early || 0;
-    const absent = c.absent || 0;
-    const held = attend + late + early + absent + excused;
-    const rate = held > 0 ? ((held - absent) / held) * 100 : 100;
-    return { attend, late, early, absent, excused, held, rate };
-  };
-
-  const attTotals = useMemo(() => {
-    let attend = 0;
-    let late = 0;
-    let early = 0;
-    let absent = 0;
-    let excused = 0;
-    for (const c of attCourses) {
-      const s = calcCourseAttendance(c);
-      attend += s.attend;
-      late += s.late;
-      early += s.early;
-      absent += s.absent;
-      excused += s.excused;
-    }
-    const held = attend + late + early + absent + excused;
-    const rate = held > 0 ? ((held - absent) / held) * 100 : 100;
-    return { attend, late, early, absent, excused, held, rate };
-  }, [attCourses]);
+  const attTotals = useMemo(() => sumClassAttendance(attCourses), [attCourses]);
 
   const buildMatrixProps = (c: ClassAttendance) => {
     const weeksList = c.weeks || [];
@@ -644,8 +612,8 @@ export const ClassView: React.FC<ClassViewProps> = ({
               <div className="grid grid-cols-3 mx-4 mt-2 border-y border-line divide-x divide-line">
                 <div className="py-3 pl-3">
                   <b className="block text-[20px] leading-6 font-semibold text-ink">
-                    {attTotals.rate.toFixed(1)}
-                    <small className="text-[13px] text-ink-3 font-medium">%</small>
+                    {attTotals.rate === null ? '-' : attTotals.rate.toFixed(1)}
+                    {attTotals.rate !== null && <small className="text-[13px] text-ink-3 font-medium">%</small>}
                   </b>
                   <span className="text-[11px] text-ink-2">전체 출석 인정률</span>
                 </div>
@@ -667,7 +635,7 @@ export const ClassView: React.FC<ClassViewProps> = ({
 
               <div className="mt-1.5 divide-y divide-line">
                 {attCourses.map(c => {
-                  const { rate } = calcCourseAttendance(c);
+                  const { rate } = sumClassAttendance([c]);
                   const cc = colorVarOf(c.name);
                   const mat = buildMatrixProps(c);
                   return (
@@ -688,11 +656,11 @@ export const ClassView: React.FC<ClassViewProps> = ({
                         </span>
                         <span
                           className={`text-[15px] font-bold ${
-                            c.absent > 0 ? 'text-urgent' : rate < 95 ? 'text-soon-ink' : 'text-ink'
+                            c.absent > 0 ? 'text-urgent' : rate !== null && rate < 95 ? 'text-soon-ink' : 'text-ink'
                           }`}
                         >
-                          {rate.toFixed(1)}
-                          <small className="text-[11px] text-ink-3 font-medium">%</small>
+                          {rate === null ? '-' : rate.toFixed(1)}
+                          {rate !== null && <small className="text-[11px] text-ink-3 font-medium">%</small>}
                         </span>
                         <V2Icon name="chev" size={16} className="text-ink-3" />
                       </div>
