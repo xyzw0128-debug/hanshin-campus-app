@@ -644,7 +644,7 @@ export class LmsScraperService {
 
   /** 포털 공지. 못 받았으면 빈 목록이 아니라 오류를 던짐 (공지가 없는 것과 구분해 이전 목록을 지킴) */
   public static async getPortalNotices(): Promise<NoticeItem[]> {
-    let html = LmsAuthService.getCachedMainViewHtml();
+    let html = LmsAuthService.takeMainViewHtml();
     let notices: NoticeItem[] = [];
     if (html) {
       notices = this.parsePortalNotices(html);

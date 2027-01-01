@@ -188,9 +188,11 @@ export async function syncHomepage(
         let ok = false;
         results.forEach((r, i) => {
           if (r.status === 'fulfilled') {
-            // 다음 해는 일부만 등록돼 비어 있을 수 있음 → 빈 결과도 저장
-            base.schedules[String(years[i])] = r.value;
             ok = true;
+            // 받아 둔 일정이 있는데 빈 화면이 오면 지우지 않음. 다음 해는 아직 비어 있을 수 있어 처음이면 빈 결과도 저장
+            const year = String(years[i]);
+            if (!r.value.length && base.schedules[year]?.length) return;
+            base.schedules[year] = r.value;
           } else {
             debugLog('homepage', '학사일정 실패', { year: years[i], error: String(r.reason?.message || r.reason) });
           }

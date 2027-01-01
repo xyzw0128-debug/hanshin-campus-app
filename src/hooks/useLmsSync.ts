@@ -338,6 +338,11 @@ export function useLmsSync(
         for (const n of activeState.notices || []) {
           if (!noticeMap.has(n.id)) noticeMap.set(n.id, n);
         }
+      } else if (portal.failed) {
+        // 포털 공지만 못 받음: 이전 공지를 남겨 읽음 표시도 지워지지 않게
+        for (const n of activeState.notices || []) {
+          if (n.courseId === 'PORTAL_LMS' && !noticeMap.has(n.id)) noticeMap.set(n.id, n);
+        }
       }
 
       const allAssignments = Array.from(assignmentMap.values());
