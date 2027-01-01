@@ -1,7 +1,7 @@
 # 한신대 앱 (구 한신대 LMS 알리미 · lms-notifier-app)
 
 한신대학교 LMS(`lms.hs.ac.kr`), 종합정보시스템 HSCTIS(`hsctis.hs.ac.kr`), 학교 공지·학사일정·전자출결·이룸 등을 통합해 보여주고 알림을 보내는 Android 앱.
-`v1.x`는 LMS 전용 알리미로 배포되었고, **`v2.0.0`부터 한신대 종합 앱**으로 전환한다(단일 GitHub 저장소 유지, `v1.x`는 `legacy/v1-lms` 브랜치/태그로 동결 보존).
+`v1.x`는 LMS 전용 알리미로 배포되었고, **`v2.0.0`부터 한신대 종합 앱**으로 전환했다. 저장소는 하나로 유지하고, `v1.x`는 `release/v1.4.1` 브랜치에서 `v1.4.1`까지 유지보수하며 `main`에 병합하지 않는다(`HANDOFF.md` D4).
 Vite + React 18 + TypeScript + Tailwind 웹앱을 Capacitor 6으로 감싼 구조. UI 문구와 코드 주석은 한국어.
 
 ## 명령어
@@ -23,7 +23,6 @@ npm run pack:zip       # 상위 폴더에 소스 zip 생성
   - `lmsScraper.ts` — LMS HTML(`*.dunet`) 정규식 파싱
   - `hsctisScraper.ts`, `nexacroClient.ts` — HSCTIS 넥사크로 SSV 프로토콜 통신
   - `httpClient.ts` — 네이티브에선 `CapacitorHttp`, 웹(dev)에선 `/api/proxy` 경유
-  - `gemini.ts` — 공지 요약 (사용자가 입력한 Gemini API 키 사용, 실패 시 `localFallbackSummary`)
   - `storage.ts` — 비밀번호 등은 `@aparajita/capacitor-secure-storage`, 나머지는 Preferences
   - `backgroundSync.ts` — Java `BackgroundSync` 플러그인 브리지 (활성 계정 해시 `setActiveAccount`, 마감 알림 다시 예약 `refreshReminders` 포함. 목록은 넘기지 않고 Java가 계정 DB를 읽음)
   - `appShell.ts` — Java `AppShell` 플러그인 브리지: 뒤로가기 상태, 알림·위젯으로 연 화면, 배터리·알림 권한 설정, 캘린더 추가, 창 배경색(`setWindowTheme`)
