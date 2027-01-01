@@ -62,7 +62,6 @@
     android:paddingBottom="3dp">
 
     <TextView
-        android:id="@+id/widget_tt_row_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -73,7 +72,6 @@
         android:text="@string/widget_preview_tt_time_0" />
 
     <ImageView
-        android:id="@+id/widget_tt_row_color"
         android:layout_width="10dp"
         android:layout_height="10dp"
         android:layout_marginStart="9dp"
@@ -81,7 +79,6 @@
         android:src="@drawable/widget_subj_5" />
 
     <TextView
-        android:id="@+id/widget_tt_row_name"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -94,7 +91,6 @@
         android:layout_weight="1" />
 
     <TextView
-        android:id="@+id/widget_tt_row_room"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -116,7 +112,6 @@
     android:paddingBottom="3dp">
 
     <TextView
-        android:id="@+id/widget_tt_row_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -126,7 +121,6 @@
         android:text="@string/widget_preview_tt_time_1" />
 
     <ImageView
-        android:id="@+id/widget_tt_row_color"
         android:layout_width="10dp"
         android:layout_height="10dp"
         android:layout_marginStart="9dp"
@@ -134,7 +128,6 @@
         android:src="@drawable/widget_subj_3" />
 
     <TextView
-        android:id="@+id/widget_tt_row_name"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -147,7 +140,6 @@
         android:layout_weight="1" />
 
     <TextView
-        android:id="@+id/widget_tt_row_room"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -169,7 +161,6 @@
     android:paddingBottom="3dp">
 
     <TextView
-        android:id="@+id/widget_tt_row_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -179,7 +170,6 @@
         android:text="@string/widget_preview_tt_time_2" />
 
     <ImageView
-        android:id="@+id/widget_tt_row_color"
         android:layout_width="10dp"
         android:layout_height="10dp"
         android:layout_marginStart="9dp"
@@ -187,7 +177,6 @@
         android:src="@drawable/widget_subj_4" />
 
     <TextView
-        android:id="@+id/widget_tt_row_name"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:ellipsize="end"
@@ -200,7 +189,6 @@
         android:layout_weight="1" />
 
     <TextView
-        android:id="@+id/widget_tt_row_room"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:ellipsize="end"
