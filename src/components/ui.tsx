@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import { useBackHandler } from '../services/backNav';
 
-/** 새 화면들이 함께 쓰는 모양: 회색 바탕 위 흰 카드, 제목은 카드 밖 (docs/design-tokens.md 맨 위 상자) */
+/** 새 화면들이 함께 쓰는 모양: 회색 바탕 위 흰 카드, 제목은 카드 밖 (docs/archive/v2-ui/design-tokens.md 맨 위 상자) */
 
 export const Card: React.FC<{ children: React.ReactNode; /** 구분선을 카드 끝까지 */ full?: boolean }> = ({ children, full }) => (
   <div className={`bg-surface-container border border-outline-variant rounded-card overflow-hidden ${full ? 'divide-y divide-outline-variant' : 'inset-lines'}`}>

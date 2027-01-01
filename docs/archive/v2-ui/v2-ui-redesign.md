@@ -2,7 +2,7 @@
 
 > **브랜치**: `feature/v2-ui-redesign` (기준 커밋: `main` `74c5992`, 1단계 데이터 수집기 보강 완료 상태)
 > **기준 시안**: 조합 시안 수정판 (`오늘·학습·수업·캠퍼스·나` 5탭 + 게스트 + ID/PW 로그인·온보딩 3단계)
-> **분업 전략**: [`.agents/rules/agent-workflow.md`](../.agents/rules/agent-workflow.md) 대형 작업 규칙 적용 — **Neon 설계·명세 → Opus 구현 → Neon 1차 리뷰 → (U5 마감) Carbon 독립 교차 리뷰**
+> **분업 전략**: [`.agents/rules/agent-workflow.md`](../../../.agents/rules/agent-workflow.md) 대형 작업 규칙 적용 — **Neon 설계·명세 → Opus 구현 → Neon 1차 리뷰 → (U5 마감) Carbon 독립 교차 리뷰**
 
 ---
 

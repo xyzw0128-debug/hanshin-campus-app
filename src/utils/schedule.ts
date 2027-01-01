@@ -6,7 +6,7 @@ import { buildPeriodReminderItems, duplicatesHomepageEvent, filterStudentPeriods
 
 /**
  * 학교 일정(홈페이지 학사일정 + 종합정보 신청 기간 + 이룸 교내비교과 신청 기간)을 한 목록으로 다루고, 알림을 켤지 판단한다.
- * 알림은 학생이 고른 카테고리만, 기본 모두 꺼짐 (2026-11-28 결정, docs/ia-redesign.md 결정 3을 대체).
+ * 알림은 학생이 고른 카테고리만, 기본 모두 꺼짐 (2026-11-28 결정, docs/archive/v2-ui/ia-redesign.md 결정 3을 대체).
  * 일정 상세에서 하나씩 켜고 끈 값(overrides)이 카테고리보다 우선.
  */
 

@@ -1,4 +1,4 @@
-/** 하단 탭 (docs/ia-redesign.md 2.1) */
+/** 하단 탭 (docs/archive/v2-ui/ia-redesign.md 2.1) */
 export type MainTab = 'home' | 'todo' | 'news' | 'classes' | 'academics';
 /** 할 일 탭의 하위 화면 (전체 = 과제·퀴즈·강의를 마감순으로 섞은 목록, 기본) */
 export type TodoSub = 'all' | 'assignments' | 'lectures';
@@ -100,7 +100,7 @@ export interface ResolvedOpenTarget {
 /**
  * 알림·위젯의 화면 지정 문자열("탭:하위")을 앱 화면으로 바꿈. 모르는 값이면 null.
  * 업데이트 전에 이미 떠 있던 알림·예약된 마감 알림을 위해 옛 이름(lms:*, academics:schedule)도 받는다
- * (docs/ia-redesign.md 4.1 변환표, 최소 두 버전 유지).
+ * (docs/archive/v2-ui/ia-redesign.md 4.1 변환표, 최소 두 버전 유지).
  */
 export function resolveOpenTarget(target: string, itemId?: string | null): ResolvedOpenTarget | null {
   let [tab, sub] = (target || '').split(':');
