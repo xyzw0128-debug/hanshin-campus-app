@@ -1,6 +1,6 @@
 import React from 'react';
 import { openExternal, openNotificationSettings } from '../../services/appShell';
-import type { UpdateInfo } from '../../services/updateCheck';
+import { CURRENT_VERSION, type UpdateInfo } from '../../services/updateCheck';
 import { V2Icon } from './Icons';
 
 export interface OperationalBannersProps {
@@ -30,7 +30,7 @@ export const OperationalBanners: React.FC<OperationalBannersProps> = ({
   onResumePcSync,
   onDismissPcPause,
   updateInfo,
-  currentVersion = '2.0.0',
+  currentVersion = CURRENT_VERSION,
   onDismissUpdate,
   notifyOff = false,
   className = '',
