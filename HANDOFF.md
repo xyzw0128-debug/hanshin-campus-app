@@ -22,6 +22,11 @@
    - 작은 것: `App.updateConfig`가 `configRef.current`가 아니라 렌더 때의 `config`를 씀
 7. **앱 안 업데이트** (`feat/in-app-update`, PR 병합 대기): 다음 버전에 들어감. `v2.0.1` 이하는 이 기능이 없어 다음 버전 한 번은 직접 설치해야 하고, 그다음 버전부터 앱 안에서 업데이트됨. 릴리스 규칙은 [`android.md`](.claude/rules/android.md)
 8. **Android 개발자 인증** (사용자가 직접): Google이 2027년에 스토어 밖 앱까지 전 세계로 넓힐 예정(한국 날짜 미정). 시행 지역에서 등록하지 않은 앱은 일반 설정으로 새 설치와 업데이트가 안 됨. 전체 배포 계정은 등록비 25달러와 신원 확인, 기존 서명 키로 패키지 이름 등록이 필요함 (<https://developer.android.com/developer-verification>)
+9. **전체 검사(2027-01-01, Neon)에서 확인된 화면 문제 18건** (수정은 사용자 확인 대기, PR #27·#28과 별도 PR)
+   - 목록·숫자: 학습 > 할 일·강의와 과목 화면의 "마감 전"에 마감 지난 항목이 맨 위(`LearnView`·`CourseScreen`), 공지 종류를 고른 뒤 과목을 고르면 0건으로 갇힘과 안 읽음 수 불일치(`LearnView`), 날짜 없는 게시판 새 글이 맨 아래(`SchoolNewsPanel`이 `schoolDate` 미사용), 오늘 수업 개수를 교시 수로 셈(`TodayView`), 자정 마감 비교과 D-day가 하루 늦음(`CampusView`·`TodayView`)
+   - 이동: 강의 마감 알림·위젯을 눌러도 상세가 안 열림(`v2Nav`), 로그인 전 검색에서 연 창이 뒤로가기로 안 닫힘(`GuestView`), 지난 학기를 받는 중 다른 학기를 고르면 빈 화면(`PastTerms`), 세그먼트를 바꿔도 스크롤이 그대로(`App.tsx`), 검색에서 학교 공지를 열면 검색창이 남음, 로그인 전 검색이 전화번호부를 받지 않음
+   - 표시: 비교과 일정 배지에 `nonsubject`(`NewsViews`), 로그인 전 일정이 정렬되지 않고 끝난 일정이 "진행 중"(`GuestView`), 진행 차시 0이면 출석률 100%(`ClassView`), 직접 완료한 과제에 "미제출"(`LmsRows`), 테마를 바꿔도 과목 색 미리보기가 늦게 바뀜(`SettingsView`), 공강 카드 오른쪽 칸이 늘 빔
+   - 판정·정리: 전 과목 F이고 서버 경고 값이 없으면 학사경고 누락(`gradeChecks`), 로그아웃 때 자동 추적 학과 공지와 읽음 기록이 게스트 DB로 옮겨짐(`App.tsx`)
 
 ## 3. 확정 결정
 
