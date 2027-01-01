@@ -1,7 +1,7 @@
 {
   "name": "lms-notifier-app",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "type": "module",
   "scripts": {
     "build:release": "bash scripts/build-release.sh",
