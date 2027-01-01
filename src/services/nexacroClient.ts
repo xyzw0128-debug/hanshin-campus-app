@@ -325,11 +325,11 @@ export class HsctisSessionError extends Error {
 /**
  * 세션 없이 조회하면 서버는 /html/main/sso_login.html 로 이동시키고 ErrorCode 없는 HTML을 준다 (2026-11-26 확인).
  * 파서는 이를 정상(ErrorCode 0, 빈 데이터)으로 읽으므로 따로 판별한다.
- * 서버 오류(HTTP 5xx)의 HTML은 점검·장애 화면이라 만료로 보지 않는다 (다시 로그인하면 PC 세션만 끊김).
+ * HTTP 4xx·5xx의 HTML은 차단·점검·장애 화면이라 만료로 보지 않는다 (다시 로그인하면 PC 세션만 끊김). 401만 예외.
  */
 export function isSessionExpiredResponse(raw: string, finalUrl?: string, status = 200): boolean {
   if (finalUrl && /sso_login/i.test(finalUrl)) return true;
-  if (status >= 500) return false;
+  if (status >= 400 && status !== 401) return false;
   const t = typeof raw === 'string' ? raw.trim() : '';
   if (!t || t.startsWith('SSV:') || /<Dataset|ErrorCode/.test(t)) return false;
   return /<html|<!doctype|sso_login/i.test(t);

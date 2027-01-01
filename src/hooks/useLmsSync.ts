@@ -205,7 +205,7 @@ export function useLmsSync(
       let courses: Course[];
       let portalNotices: NoticeItem[];
       let todoData: TodoListResult | null;
-      // 포털 공지 조회 실패 여부 (화면 동작은 그대로 빈 목록, DB 그림자 쓰기는 이전 행을 지우지 않으려고 구분)
+      // 포털 공지 조회 실패 여부 (실패하면 화면과 DB 모두 이전 공지를 남기려고 구분)
       // 첫 시도와 재시도의 플래그를 분리해, 첫 시도의 늦은 실패가 재시도 성공을 덮어쓰지 않게 한다.
       let portalFailed = false;
       const fetchPortal = (label: string) => {

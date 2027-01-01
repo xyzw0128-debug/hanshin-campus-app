@@ -438,7 +438,8 @@ export function mergeAcademic(prev: AcademicData | undefined, fetched: FetchedAc
     target[k] = v;
   }
   // 받아 둔 성적이 있는데 한 학기도 없는 응답이 오면 서버 이상으로 보고 남김 (지난 성적은 없어지지 않음)
-  if (!f.gradeSummary?.semesters.length && prev?.gradeSummary?.semesters.length) next.gradeSummary = prev.gradeSummary;
+  const keptGrades = !f.gradeSummary?.semesters.length && !!prev?.gradeSummary?.semesters.length;
+  if (keptGrades) next.gradeSummary = prev!.gradeSummary;
   // 졸업 기준만 받고 성적을 못 받으면 취득학점이 모두 0이라, 이미 계산해 둔 진단을 남김
   if (f.graduation && !f.graduation.creditsComputed && prev?.graduation?.creditsComputed) next.graduation = prev.graduation;
   // 학기가 바뀌어 덮어쓰게 될 시간표는 지난 시간표로 옮겨 둠
@@ -464,7 +465,7 @@ export function mergeAcademic(prev: AcademicData | undefined, fetched: FetchedAc
   const times = { ...prev?.fetchedTimes };
   if (f.timetable) times.timetable = nowMs;
   if (f.seasonalTimetable) times.seasonal = nowMs;
-  if (f.gradeSummary) times.grades = nowMs;
+  if (f.gradeSummary && !keptGrades) times.grades = nowMs;
   if (f.tuition || f.scholarships) times.tuition = nowMs;
   if (f.applicationPeriods) times.periods = nowMs;
   next.fetchedTimes = times;

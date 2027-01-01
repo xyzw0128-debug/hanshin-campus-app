@@ -305,7 +305,7 @@ await test('종합정보가 오류 코드·빈 응답·점검 화면을 주면 �
   HttpClient.post = async o => ({ status: 200, headers: {}, url: o.url, ...reply(o) });
   const sync = parts => HsctisScraperService.syncAcademic('202400001', 'pw', { term, parts });
   try {
-    for (const bad of [{ data: ssv('-9') }, { status: 502, data: '' }, { data: '' }, { status: 503, data: '<html><body>점검 중</body></html>' }]) {
+    for (const bad of [{ data: ssv('-9') }, { status: 502, data: '' }, { data: '' }, { status: 503, data: '<html><body>점검 중</body></html>' }, { status: 403, data: '<html><body>Forbidden</body></html>' }, { status: 429, data: '<!DOCTYPE html><html></html>' }]) {
       reply = () => bad;
       for (const parts of [undefined, ['timetable', 'grades']]) await assert.rejects(sync(parts), /조회할 수 없습니다/);
     }
@@ -319,7 +319,10 @@ await test('종합정보가 오류 코드·빈 응답·점검 화면을 주면 �
 
     // 정상 코드인데 학기가 하나도 없는 성적도 저장된 성적을 지우지 않음
     reply = () => ({ data: ssv('0') });
-    assert.strictEqual(at.mergeAcademic(saved, await sync(['grades']), term, 5).gradeSummary, saved.gradeSummary);
+    const kept = at.mergeAcademic(saved, await sync(['grades']), term, 5);
+    assert.strictEqual(kept.gradeSummary, saved.gradeSummary);
+    assert.strictEqual(kept.fetchedTimes.grades, undefined, '못 받은 것으로 보고 나중에 다시 조회');
+    assert.strictEqual(at.mergeAcademic(base, await sync(['grades']), term, 5).fetchedTimes.grades, 5, '성적이 원래 없으면 받은 것');
 
     // 로그인 화면(정상 HTTP의 HTML)은 지금처럼 만료로 보고 한 번만 다시 로그인
     reply = () => ({ data: '<html><script>location.href="/html/main/sso_login.html"</script></html>' });
