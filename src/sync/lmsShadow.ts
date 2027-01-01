@@ -27,6 +27,8 @@ export interface LmsShadowInput {
   todoNotices: NoticeItem[];
   materials: MaterialItem[];
   todoOk: boolean;
+  /** 완료 목록까지 받아 제출 여부가 확실함: 미제출로도 고침. 아니면 이미 확인한 제출 완료를 보존 */
+  submittedKnown?: boolean;
   /** doTodoList 요청을 보낸 시각(ms). 워커 부분 갱신과 fetched_at 비교 기준을 맞추기 위해 사용 */
   todoFetchedAt?: number;
 }
@@ -145,7 +147,7 @@ export async function shadowWriteLmsSync(userId: string | null | undefined, inpu
         LMS_SOURCES.todo,
         input.todoOk,
         tx => {
-          writeLmsTodo(tx, input.assignments, input.lectures);
+          writeLmsTodo(tx, input.assignments, input.lectures, input.submittedKnown);
           writeCourseNotices(tx, input.todoNotices, LMS_SCOPES.todo);
           writeMaterials(tx, input.materials);
         },
@@ -171,7 +173,7 @@ export interface LmsSeedState {
   fetchedAt?: number;
 }
 
-const isPortalNotice = (n: NoticeItem) => n?.courseId === 'PORTAL_LMS' || String(n?.id || '').startsWith('PORTAL_LMS_');
+export const isPortalNotice = (n: NoticeItem) => n?.courseId === 'PORTAL_LMS' || String(n?.id || '').startsWith('PORTAL_LMS_');
 
 /**
  * DB가 없던 버전에서 업데이트한 계정의 LMS 캐시를 DB에 넣는다 (services/appStateDb migrateLegacyStateIfNeeded가 부름).

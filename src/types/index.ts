@@ -70,6 +70,7 @@ export interface TodoListResult {
   quizzes: AssignmentItem[];
   notices: NoticeItem[];
   materials?: MaterialItem[]; // 자료실 (doTodoList tab4)
+  completeChecked?: boolean; // 완료 목록까지 받아 isSubmitted가 서버 값 그대로임
 }
 
 export type HomeCardId =

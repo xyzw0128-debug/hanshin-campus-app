@@ -207,18 +207,13 @@ export class LmsScraperService {
   }
 
   /**
-   * 완료된 학습(complete) HTML로부터 완료된 콘텐츠 ID 목록 추출
+   * 완료된 학습(complete) HTML에서 완료한 과제·퀴즈의 항목 ID(`과목_종류_번호`, parseTodoListHtml이 만드는 것과 같음)를 꺼냄.
+   * 이 목록에는 과목 공지·강의도 섞여 있고 글 번호는 종류마다 따로 매겨지므로 번호만으로 비교하지 말 것
+   * (다른 공지와 번호가 같은 과제가 제출 완료로 보임). Java 워커도 ID 전체로 비교한다.
    */
   public static parseCompletedItemIds(html: string): Set<string> {
-    const ids = new Set<string>();
-    if (!html) return ids;
-    const regex = /fnGoContent\s*\(([^)]+)\)/g;
-    let m: RegExpExecArray | null;
-    while ((m = regex.exec(html)) !== null) {
-      const args = m[1].split(',').map(s => s.trim().replace(/^['"]|['"]$/g, ''));
-      if (args[3]) ids.add(args[3]);
-    }
-    return ids;
+    const done = this.parseTodoListHtml(html);
+    return new Set([...done.assignments, ...done.quizzes].map(i => i.id));
   }
 
   /**
@@ -298,9 +293,9 @@ export class LmsScraperService {
           if (!title) return;
 
           if (tabClass === 'tab5') {
-            const isSubmitted = completedIds.has(contentId);
-            const ddayInfo = this.calculateDDay(dateStr, isSubmitted);
             const id = `${courseId}_assignment_${contentId || title}`;
+            const isSubmitted = completedIds.has(id);
+            const ddayInfo = this.calculateDDay(dateStr, isSubmitted);
             if (!assignments.some(item => item.id === id)) {
               assignments.push({
                 id,
@@ -337,13 +332,13 @@ export class LmsScraperService {
               });
             }
           } else if (tabClass === 'tab7' || tabClass === 'tab8') {
-            const isSubmitted = completedIds.has(contentId);
+            const id = `${courseId}_quiz_${contentId || title}`;
+            const isSubmitted = completedIds.has(id);
             const isExam = tabClass === 'tab8';
             const quizTitle = title.startsWith('[퀴즈]') || title.startsWith('[시험]')
               ? title
               : (isExam ? `[시험] ${title}` : `[퀴즈] ${title}`);
             const ddayInfo = this.calculateDDay(dateStr, isSubmitted);
-            const id = `${courseId}_quiz_${contentId || title}`;
             if (!quizzes.some(item => item.id === id)) {
               quizzes.push({
                 id,
@@ -432,9 +427,9 @@ export class LmsScraperService {
         if (!title) continue;
 
         if (tabClass === 'tab5') {
-          const isSubmitted = completedIds.has(contentId);
-          const ddayInfo = this.calculateDDay(dateStr, isSubmitted);
           const id = `${courseId}_assignment_${contentId || title}`;
+          const isSubmitted = completedIds.has(id);
+          const ddayInfo = this.calculateDDay(dateStr, isSubmitted);
           if (!assignments.some(item => item.id === id)) {
             assignments.push({
               id,
@@ -471,13 +466,13 @@ export class LmsScraperService {
             });
           }
         } else if (tabClass === 'tab7' || tabClass === 'tab8') {
-          const isSubmitted = completedIds.has(contentId);
+          const id = `${courseId}_quiz_${contentId || title}`;
+          const isSubmitted = completedIds.has(id);
           const isExam = tabClass === 'tab8';
           const quizTitle = title.startsWith('[퀴즈]') || title.startsWith('[시험]')
             ? title
             : (isExam ? `[시험] ${title}` : `[퀴즈] ${title}`);
           const ddayInfo = this.calculateDDay(dateStr, isSubmitted);
-          const id = `${courseId}_quiz_${contentId || title}`;
           if (!quizzes.some(item => item.id === id)) {
             quizzes.push({
               id,
@@ -541,16 +536,10 @@ export class LmsScraperService {
       shouldCheckComplete ? this.getTodoListHtml('complete').catch(() => '') : Promise.resolve(''),
     ]);
 
-    let completedIds: Set<string>;
-    if (isCompleteType) {
-      completedIds = this.parseCompletedItemIds(allHtml);
-    } else if (shouldCheckComplete && completeHtml) {
-      completedIds = this.parseCompletedItemIds(completeHtml);
-    } else {
-      completedIds = new Set<string>();
-    }
-
-    return this.parseTodoListHtml(allHtml, courses, completedIds);
+    const doneHtml = isCompleteType ? allHtml : completeHtml;
+    const result = this.parseTodoListHtml(allHtml, courses, this.parseCompletedItemIds(doneHtml));
+    // 완료 목록을 실제로 받았으면(빈 목록은 서버 이상일 수 있어 제외) 거기 없는 과제는 미제출이 맞음
+    return { ...result, completeChecked: /\bfnGoContent\s*\(/.test(doneHtml) };
   }
 
   public static async getClassroomHtml(courseId: string, classNo: string): Promise<string> {
@@ -592,6 +581,13 @@ export class LmsScraperService {
       }
       html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
       notices = this.parsePortalNotices(html);
+      // 메인 화면에는 지난 공지가 늘 남아 있음. 하나도 없으면 다른 화면(로그인·오류)이거나 구조가 바뀐 것이라
+      // 빈 목록으로 돌려주지 않음 (저장된 공지를 모두 지우게 됨)
+      if (notices.length === 0) {
+        // 메인 화면 글자에는 이름이 있을 수 있어 logPageFailure를 쓰지 않음
+        debugLog('scraper', '포털 공지(MainView) 읽기 실패', { status: resp?.status, len: html.length });
+        throw new Error('포털 공지를 읽지 못했습니다.');
+      }
     }
     return notices;
   }

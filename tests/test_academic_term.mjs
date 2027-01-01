@@ -5,6 +5,7 @@ import { HttpClient } from '../src/services/httpClient.ts';
 import { LibraryAuthService } from '../src/services/libraryAuth.ts';
 import { filterRegistrationPeriods, filterStudentPeriods } from '../src/utils/applicationPeriods.ts';
 import { HsctisScraperService } from '../src/services/hsctisScraper.ts';
+import { HsctisAuthService } from '../src/services/hsctisAuth.ts';
 
 let n = 0;
 const test = async (name, fn) => {
@@ -289,6 +290,46 @@ await test('출결: 계절학기·방학·새 학기와 지난 학기', () => {
   const e = at.mergeAttendance(a, [], undefined, 9);
   assert.deepStrictEqual([e.classAttendance.courses.length, e.classAttendance.fetchedAt, e.attendanceTerms.length], [1, 9, 2]);
   assert.deepStrictEqual(at.mergeAttendance(a, [c(2, 2026, null)], undefined, 9).classAttendance.courses[0].weeks, [], '주차별만 실패하면 이전 기록');
+});
+await test('종합정보가 오류 코드·빈 응답·점검 화면을 주면 저장된 성적·시간표를 남기고, 점검 화면에는 다시 로그인하지 않음', async () => {
+  const { post } = HttpClient;
+  const { login } = HsctisAuthService;
+  const warn = console.warn;
+  console.warn = () => {};
+  const term = T('2026', '2');
+  const saved = { ...base, timetable: [slot('A')], timetableTerm: term, gradeSummary: { semesters: [{ year: '2026', semesterCode: '1', subjects: [{}] }] } };
+  const ssv = code => `SSV:utf-8\x1eErrorCode=${code}\x1eErrorMsg=\x1e`;
+  const forced = [];
+  let reply;
+  HsctisAuthService.login = async (_id, _pw, force = false) => { if (force) forced.push(1); return true; };
+  HttpClient.post = async o => ({ status: 200, headers: {}, url: o.url, ...reply(o) });
+  const sync = parts => HsctisScraperService.syncAcademic('202400001', 'pw', { term, parts });
+  try {
+    for (const bad of [{ data: ssv('-9') }, { status: 502, data: '' }, { data: '' }, { status: 503, data: '<html><body>점검 중</body></html>' }]) {
+      reply = () => bad;
+      for (const parts of [undefined, ['timetable', 'grades']]) await assert.rejects(sync(parts), /조회할 수 없습니다/);
+    }
+    assert.strictEqual(forced.length, 0, '다시 로그인하면 PC 세션이 끊김');
+
+    // 성적 하나만 실패: 나머지는 갱신하고 실패한 항목으로 알림
+    reply = o => ({ data: ssv(o.url.includes('um72_0272005') ? '-9' : '0') });
+    const fetched = await sync(['timetable', 'grades']);
+    assert.ok(fetched.failedParts.includes('성적') && !fetched.failedParts.includes('시간표'));
+    assert.strictEqual(at.mergeAcademic(saved, fetched, term, 5).gradeSummary, saved.gradeSummary);
+
+    // 정상 코드인데 학기가 하나도 없는 성적도 저장된 성적을 지우지 않음
+    reply = () => ({ data: ssv('0') });
+    assert.strictEqual(at.mergeAcademic(saved, await sync(['grades']), term, 5).gradeSummary, saved.gradeSummary);
+
+    // 로그인 화면(정상 HTTP의 HTML)은 지금처럼 만료로 보고 한 번만 다시 로그인
+    reply = () => ({ data: '<html><script>location.href="/html/main/sso_login.html"</script></html>' });
+    await assert.rejects(sync(['grades']), e => HsctisScraperService.isSessionError(e));
+    assert.strictEqual(forced.length, 1);
+  } finally {
+    HttpClient.post = post;
+    HsctisAuthService.login = login;
+    console.warn = warn;
+  }
 });
 
 await test('캘린더: 날짜만 있는 일정은 시작일~마지막 날 종일', async () => {

@@ -19,7 +19,7 @@ import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { debugLog } from '../services/debugLog';
 import { canRelogin, SyncPausedError } from '../services/sessionGuard';
-import { shadowWriteLmsSync, shadowWriteNoticeDetails } from '../sync/lmsShadow';
+import { isPortalNotice, shadowWriteLmsSync, shadowWriteNoticeDetails } from '../sync/lmsShadow';
 import { accountScopeFor, normalizeUserId } from '../db/types';
 
 /** 저장해 두는 "이미 본 항목" ID 상한. 현재 목록에 있는 항목은 항상 남기고 오래된 것부터 정리 */
@@ -305,8 +305,8 @@ export function useLmsSync(
       for (const item of [...todo.assignments, ...todo.quizzes]) {
         if (!assignmentMap.has(item.id)) {
           const cached = cachedAssignmentMap.get(item.id);
-          // 이전 상태에서 이미 제출완료로 확인된 경우 제출 상태 보존
-          if (cached?.isSubmitted) {
+          // 완료 목록을 받지 못했을 때만 이전에 확인한 제출 완료를 보존 (받았으면 서버 값이 맞음)
+          if (cached?.isSubmitted && !todo.completeChecked) {
             assignmentMap.set(item.id, {
               ...item,
               isSubmitted: true,
@@ -377,6 +377,11 @@ export function useLmsSync(
         }
         for (const n of activeState.notices || []) {
           if (!noticeMap.has(n.id)) noticeMap.set(n.id, n);
+        }
+      } else if (portalFailed) {
+        // 포털 공지만 못 받음: 이전 포털 공지를 화면에 남김 (DB도 지우지 않음)
+        for (const n of activeState.notices || []) {
+          if (isPortalNotice(n) && !noticeMap.has(n.id)) noticeMap.set(n.id, n);
         }
       }
 
@@ -551,6 +556,7 @@ export function useLmsSync(
           todoNotices: todo.notices.filter(n => !portalIdSet.has(n.id)).map(n => noticeMap.get(n.id) || n),
           materials: allMaterials,
           todoOk: !todoFailed,
+          submittedKnown: !!todo.completeChecked,
           todoFetchedAt,
         },
         { isCurrent: isCurrentAccount }
