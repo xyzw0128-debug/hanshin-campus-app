@@ -197,8 +197,9 @@ export function writeCourses(tx: CacheTx, courses: Course[]): void {
 /**
  * rc_todo 행 upsert: 더 최신 시각(워커 갱신 등)의 행을 오래된 응답으로 덮어쓰지 않고(fetched_at <= tx.now),
  * 이미 확인된 제출 완료(submitted = 1)는 complete 조회 부분 실패로 0으로 되돌아가지 않게 보존한다.
+ * submittedKnown(완료 목록까지 받음)이면 받은 값 그대로 쓴다.
  */
-function upsertTodoRow(tx: CacheTx, row: Record<string, SqlValue>): void {
+function upsertTodoRow(tx: CacheTx, row: Record<string, SqlValue>, submittedKnown = false): void {
   const cols = Object.keys(row);
   tx.exec(
     `INSERT OR IGNORE INTO rc_todo (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
@@ -206,7 +207,7 @@ function upsertTodoRow(tx: CacheTx, row: Record<string, SqlValue>): void {
   );
   tx.exec(
     'UPDATE rc_todo SET course_id = ?, course_name = ?, kind = ?, title = ?, due_at = ?, ' +
-      'submitted = CASE WHEN submitted = 1 THEN 1 ELSE ? END, progress = ?, gone_at = NULL, ' +
+      `submitted = ${submittedKnown ? '?' : 'CASE WHEN submitted = 1 THEN 1 ELSE ? END'}, progress = ?, gone_at = NULL, ` +
       'raw_json = ?, scope = ?, sync_gen = ?, fetched_at = ? WHERE item_id = ? AND fetched_at <= ?',
     [
       row.course_id,
@@ -228,10 +229,10 @@ function upsertTodoRow(tx: CacheTx, row: Record<string, SqlValue>): void {
 
 /**
  * 과제·퀴즈·강의. 다시 보인 항목은 gone_at을 지우고(복구), 이번 목록에 없는 항목은 gone_at을 남긴다.
- * 오래된 표시(TODO_TOMBSTONE_TTL_MS)는 지운다.
+ * 오래된 표시(TODO_TOMBSTONE_TTL_MS)는 지운다. submittedKnown은 과제·퀴즈에만 (강의 출석은 진도율로 정해 따로 보존).
  */
-export function writeLmsTodo(tx: CacheTx, assignments: AssignmentItem[], lectures: LectureItem[]): void {
-  for (const a of assignments) if (a?.id) upsertTodoRow(tx, assignmentTodoRow(a, tx));
+export function writeLmsTodo(tx: CacheTx, assignments: AssignmentItem[], lectures: LectureItem[], submittedKnown = false): void {
+  for (const a of assignments) if (a?.id) upsertTodoRow(tx, assignmentTodoRow(a, tx), submittedKnown);
   for (const l of lectures) if (l?.id) upsertTodoRow(tx, lectureTodoRow(l, tx));
   tx.markGoneOutsideScope('rc_todo', LMS_SCOPES.todo);
   tx.exec('DELETE FROM rc_todo WHERE scope = ? AND gone_at IS NOT NULL AND gone_at < ?', [LMS_SCOPES.todo, tx.now - TODO_TOMBSTONE_TTL_MS]);

@@ -264,14 +264,13 @@ export class HsctisScraperService {
   /**
    * 메뉴 서비스 호출. /cs/init 없이 바로 조회하고, 실패 코드가 오면 그때만 메뉴를 초기화해 한 번 다시 보낸다.
    * (2026-11-26 확인: 열지 않은 메뉴도 /cs/init 없이 ErrorCode 0으로 응답. 화면당 요청 3회 → 1회)
+   * 재시도 뒤에도 실패 코드면 오류를 던진다: 빈 응답을 돌려주면 저장된 성적·시간표가 빈 값으로 덮인다.
    */
   private static async callMenuService(
     serviceId: string,
     menuCd: string,
     transInfo: object[],
-    extraVars: Record<string, string>,
-    /** 재시도 뒤에도 실패 코드면 빈 응답 대신 오류로 (학사 하위 화면용 조회: 실패를 빈 목록으로 저장하지 않게) */
-    throwOnFail = false
+    extraVars: Record<string, string>
   ): Promise<NexacroResult> {
     const send = () =>
       NexacroClient.postService(serviceId, {
@@ -297,7 +296,7 @@ export class HsctisScraperService {
     const retry = await send();
     const retryCode = retry.errorCode || '0';
     if (isSessionErrorCode(retryCode)) throw new HsctisSessionError();
-    if (throwOnFail && !isOk(retryCode)) throw new Error(`${serviceId} 조회 실패 [${retryCode}]`);
+    if (!isOk(retryCode)) throw new Error(`${serviceId} 조회 실패 [${retryCode}]`);
     return retry;
   }
 
@@ -459,8 +458,7 @@ export class HsctisScraperService {
       'ur61_0261002',
       MENU_TUITION,
       [{ id: 'select_dt', recvDataset: 'ds_dtYn', sqlId: 'kr.co.codefarm.svcm.ur.ur61_0261002.select_dt', fileOptions: null }],
-      {},
-      true
+      {}
     );
     const dtRow = Object.values(dt.datasets || {}).find(r => r.length > 0 && 'DT_YN' in r[0]);
     if (!dtRow || String(dtRow[0].DT_YN) !== '1') return { available: false, payments: [] };
@@ -475,8 +473,7 @@ export class HsctisScraperService {
         crypto_ORGN_GBCD: safeBtoa(orgnGbcd),
         crypto_SYSTEM_ID: safeBtoa(loginUser),
         crypto_AUTH_APPL_YN: safeBtoa('0'),
-      },
-      true
+      }
     );
     return { available: true, payments: this.parseTuitionData(result) };
   }
@@ -514,8 +511,7 @@ export class HsctisScraperService {
       'ue61_0261006',
       MENU_SCHOLARSHIP,
       [{ id: 'select', recvDataset: 'ds_eflnPaym', sqlId: 'kr.co.codefarm.svcm.ue.ue61_0261006.select', fileOptions: null }],
-      {},
-      true
+      {}
     );
     return this.parseScholarshipData(result);
   }
@@ -554,8 +550,7 @@ export class HsctisScraperService {
       'us99_0299006',
       MENU_LEAVE_RESULT,
       [{ id: 'select', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299006.select', fileOptions: null }],
-      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) },
-      true
+      { crypto_SRCH_GBCD: safeBtoa('02'), crypto_STND_YEAR: safeBtoa(`${t.year}${t.semester}`) }
     );
     return parseLeaveRequests(result, 'leave');
   }
@@ -567,8 +562,7 @@ export class HsctisScraperService {
       'us99_0299008',
       MENU_RETURN_RESULT,
       [{ id: 'selectSrchRqst', recvDataset: 'ds_srchRqst', sqlId: 'kr.co.codefarm.svcm.us.us99_0299008.selectSrchRqst', fileOptions: null }],
-      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') },
-      true
+      { crypto_RQST_YEAR: safeBtoa(t.year), crypto_RQST_SMST_GBCD: safeBtoa(t.semester), crypto_SRCH_GBCD: safeBtoa('03') }
     );
     return parseLeaveRequests(result, 'return');
   }
@@ -595,8 +589,7 @@ export class HsctisScraperService {
         { id: 'selectMajr', recvDataset: 'ds_stdMajr', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectMajr', fileOptions: null },
         { id: 'selectChg', recvDataset: 'ds_scrgChg', sqlId: 'kr.co.codefarm.svcm.us.us99_0299001.selectChg', fileOptions: null },
       ],
-      {},
-      true
+      {}
     );
     return { changes: parseRecordChanges(result), majors: parseMajorRequests(result) };
   }
@@ -607,8 +600,7 @@ export class HsctisScraperService {
       'us99_0299023',
       MENU_TRANSFER_CREDITS,
       [{ id: 'select', recvDataset: 'ds_incrprAdmit', sqlId: 'kr.co.codefarm.svcm.us.us99_0299023.select', fileOptions: null }],
-      {},
-      true
+      {}
     );
     return parseTransferCredits(result);
   }
@@ -701,8 +693,7 @@ export class HsctisScraperService {
         crypto_SHYR: safeBtoa(t.year),
         crypto_SMST_GBCD: safeBtoa(t.semester),
         crypto_STD_NO: safeBtoa(activeUser),
-      },
-      true
+      }
     );
     return this.parseCurrentTermGrades(result, t.year, t.semester);
   }

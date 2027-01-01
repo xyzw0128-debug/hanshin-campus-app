@@ -1038,11 +1038,12 @@ console.log('\nTest 23: parseCompletedItemIds and submission state integration..
     const allHtml = entryAll.response.content.text;
 
     const completedIds = LmsScraperService.parseCompletedItemIds(completeHtml);
-    assert(completedIds.has('55435'), 'Assignment 55435 must be completed');
-    assert(completedIds.has('55800'), 'Assignment 55800 must be completed');
-    assert(completedIds.has('55565'), 'Assignment 55565 must be completed');
-    assert(completedIds.has('55420'), 'Assignment 55420 must be completed');
-    assert(!completedIds.has('56040'), 'Assignment 56040 must NOT be in completed list');
+    const completed = no => [...completedIds].some(id => id.endsWith(`_assignment_${no}`));
+    assert(completed('55435'), 'Assignment 55435 must be completed');
+    assert(completed('55800'), 'Assignment 55800 must be completed');
+    assert(completed('55565'), 'Assignment 55565 must be completed');
+    assert(completed('55420'), 'Assignment 55420 must be completed');
+    assert(!completed('56040'), 'Assignment 56040 must NOT be in completed list');
 
     const result = LmsScraperService.parseTodoListHtml(allHtml, [], completedIds);
     const submittedItems = result.assignments.filter(a => a.isSubmitted);
@@ -1250,7 +1251,7 @@ console.log('\nTest 26: Phase 3 Edge Cases (2-digit years, hyphens/no-time DDay,
       </a>
     </li>
   `;
-  const parsedMulti = LmsScraperService.parseTodoListHtml(multiClassHtml, [], new Set(['56040']));
+  const parsedMulti = LmsScraperService.parseTodoListHtml(multiClassHtml, [], new Set(['202620HS00AS012A_assignment_56040']));
   assert.strictEqual(parsedMulti.assignments.length, 1);
   assert.strictEqual(parsedMulti.assignments[0].courseId, '202620HS00AS012A');
   assert.strictEqual(parsedMulti.assignments[0].courseNm, '데이터베이스(A반)');

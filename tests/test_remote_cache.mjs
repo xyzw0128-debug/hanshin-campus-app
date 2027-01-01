@@ -645,9 +645,54 @@ try {
 
       HttpClient.get = async () => ({ status: 500, data: 'err', headers: {}, url: '' });
       await assert.rejects(LmsScraperService.getPortalNotices(), /HTTP 500/);
+
+      // 공지가 하나도 없는 200 응답(로그인 화면 등)을 빈 목록으로 돌려주면 저장된 공지를 모두 지우게 됨
+      HttpClient.get = async () => ({ status: 200, data: '<html><body>로그인이 필요합니다</body></html>', headers: {}, url: '' });
+      await assert.rejects(LmsScraperService.getPortalNotices(), /포털 공지를 읽지 못/);
     } finally {
       HttpClient.get = origGet;
     }
+  });
+
+  await test('제출 완료: 완료 목록은 과목·종류·번호가 모두 같을 때만, 완료 목록을 받았으면 미제출로도 고침', async () => {
+    const li = (tab, courseId, no, title) =>
+      `<li class="tab tab${tab}"><a href="javascript:fnGoContent('x','${courseId}','01','${no}');"><span class="subject">${title}</span><span class="lec_name">과목</span><div class="date"><span>2099.04.20 23:59</span></div></a></li>`;
+    const page = (...items) => `<div class="todolist_pop"><ul>${items.join('')}</ul></div>`;
+    const all = page(li(5, 'C1', '501', '과제 가'), li(5, 'C1', '502', '과제 나'), li(7, 'C2', '501', '퀴즈'));
+    const origPost = HttpClient.post;
+    let complete;
+    HttpClient.post = async o => {
+      const data = String(o.data).includes('complete') ? complete : all;
+      if (data === null) throw new Error('timeout');
+      return { status: 200, data, headers: {}, url: '' };
+    };
+    const load = async () => {
+      const r = await LmsScraperService.getTodoList('all', [], { checkComplete: true });
+      return { checked: r.completeChecked, done: [...r.assignments, ...r.quizzes].filter(a => a.isSubmitted).map(a => a.id) };
+    };
+    try {
+      // 번호 501이 같은 다른 과목 공지·강의·과제
+      complete = page(li(9, 'C2', '501', '공지'), li(2, 'C1', '501', '강의 (100%)'), li(5, 'C3', '501', '다른 과목 과제'), li(5, 'C1', '502', '과제 나'));
+      assert.deepStrictEqual(await load(), { checked: true, done: ['C1_assignment_502'] });
+      complete = page(li(8, 'C2', '501', '퀴즈'));
+      assert.deepStrictEqual(await load(), { checked: true, done: ['C2_quiz_501'] });
+      complete = null;
+      assert.deepStrictEqual(await load(), { checked: false, done: [] }, '완료 목록을 못 받음');
+      complete = page();
+      assert.deepStrictEqual(await load(), { checked: false, done: [] }, '빈 목록으로는 단정하지 않음');
+    } finally {
+      HttpClient.post = origPost;
+    }
+
+    const db = freshDb();
+    const write = (submitted, submittedKnown) =>
+      shadowWriteLmsSync(USER, input({ assignments: [assignment('C1_assignment_A', '과제 A', '2099-04-20T14:59:00.000Z', submitted)], submittedKnown }), { db, now: () => (clock += 1000) });
+    const submitted = async () => (await readLmsSnapshot(db, ACC)).assignments[0].isSubmitted;
+    await write(true, true);
+    await write(false, false);
+    assert.strictEqual(await submitted(), true, '완료 목록을 못 받았으면 보존');
+    await write(false, true);
+    assert.strictEqual(await submitted(), false, '완료 목록을 받았으면 서버 값');
   });
 
   console.log(`  -> remote cache PASSED (${passed} tests)`);
