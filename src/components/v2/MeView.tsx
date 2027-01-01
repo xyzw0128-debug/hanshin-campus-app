@@ -982,7 +982,7 @@ export const MeView: React.FC<MeViewProps> = ({
 
               {grad.generalMaxCredits > 0 && (
                 <NoticeBanner tone="info" icon="info" className="mt-4">
-                  교양은 {grad.generalRequiredCredits}학점이 기준이며 최대{' '}
+                  교양은 {grad.generalRequiredCredits > 0 ? `${grad.generalRequiredCredits}학점이 기준이며 ` : ''}최대{' '}
                   <b className="text-ink font-semibold">{grad.generalMaxCredits}학점</b>까지 졸업 학점으로 인정돼요. 최대를 넘긴 교양은 졸업 학점에 들어가지 않아요.
                 </NoticeBanner>
               )}
