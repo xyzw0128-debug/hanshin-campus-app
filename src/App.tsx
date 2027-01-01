@@ -6,7 +6,7 @@ import type { AcademicData, TermRef } from './types';
 import { UserConfig, AppStateData, AssignmentItem, LectureItem, NoticeItem, HomepageNotice, StudentProfile, ApplicationPeriod } from './types';
 import { findNewlyOpenedPeriods } from './utils/applicationPeriods';
 import { displayEnd, findNewPrograms, schedulePrograms } from './utils/nonsubject';
-import { todayIso, buildScheduleAlertReminders, categorizeSchedule, isScheduleAlertOn, nearestScheduleHint, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
+import { todayIso, buildScheduleAlertReminders, categorizeSchedule, holidaysOf, isScheduleAlertOn, nearestScheduleHint, periodItemId, scheduleAlertCandidateIds, SCHEDULE_CATEGORIES } from './utils/schedule';
 import { isOpenAlertName, matchingHomepageEvent } from './utils/applicationPeriods';
 import { loadConfig, saveConfig, clearSecureStorage, removeLegacyAppState } from './services/storage';
 import { loadAppStateFromDb, mergeHomepage, migrateLegacyStateIfNeeded } from './services/appStateDb';
@@ -32,9 +32,13 @@ import {
   syncNotificationPrefs,
   syncSchoolAlerts,
 } from './services/backgroundSync';
-import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors, setWindowTheme } from './services/appShell';
+import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors, setWidgetTimetable, setWindowTheme, wasAppUpdated } from './services/appShell';
 import { setRootBack, useBackHandler } from './services/backNav';
-import { checkForUpdate, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
+import { buildWidgetDays } from './utils/widgetTimetable';
+import { markSeen, seenVersion, unseenNotes } from './utils/whatsNew';
+import type { ReleaseNote } from './data/whatsNew';
+import { WhatsNewSheet } from './components/WhatsNewSheet';
+import { checkForUpdate, CURRENT_VERSION, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
 import { isUpdateWaiting, resetUpdate, resumeUpdate } from './services/appUpdate';
 import { usePullToRefresh, PULL_TRIGGER_PX } from './hooks/usePullToRefresh';
 import { useSwipeTabs } from './hooks/useSwipeTabs';
@@ -1913,6 +1917,28 @@ export const App: React.FC = () => {
     }
     setWidgetColors(map);
   }, [colors, subjectTheme, state.assignments, state.lectures, state.courses, config?.userId, config?.userPw]);
+  // 홈 화면 시간표 위젯: 앞으로 28일치를 계산해 넘김. 학사 자료를 아직 못 읽었으면 넘겨 둔 것을 그대로 둠
+  const todayKey = new Date(nowMs).toDateString();
+  const widgetDays = useMemo(() => {
+    const plain = subjectTheme === 'one' || subjectTheme === 'gray';
+    return buildWidgetDays(
+      state.academicData,
+      homepageEvents(state.homepage),
+      holidaysOf(scheduleItems),
+      name => (plain ? undefined : bySubject.get(name)),
+      nowMs
+    );
+    // nowMs는 날짜가 바뀔 때만 의미가 있음
+  }, [state.academicData, state.homepage, scheduleItems, bySubject, subjectTheme, todayKey]);
+  const widgetDaysJson = JSON.stringify(widgetDays);
+  const hasAcademic = !!state.academicData;
+  useEffect(() => {
+    if (!hasAcademic || !config?.userId || !config?.userPw) return;
+    const t = userStateTarget();
+    t.scope.then(scope => {
+      if (t.isCurrent() && scope !== GUEST_SCOPE) setWidgetTimetable(scope, JSON.parse(widgetDaysJson));
+    });
+  }, [widgetDaysJson, hasAcademic, config?.userId, config?.userPw, userStateTarget]);
   // 홈 마감 임박에 섞을 학교 일정: 알림을 켠 것만 (결정 1). id는 화면 항목과 같음
   // 알림이 켜진 일정 id: DB면 v_agenda(카테고리 기본값 + 일정별 설정 us_alert_override), 아니면 메모리 계산
   const scheduleAlertOnIds = useMemo(() => {
@@ -2036,9 +2062,12 @@ export const App: React.FC = () => {
       pendingOpenItemRef.current = null;
     }
   };
+  /** 알림·위젯을 눌러 특정 화면으로 들어왔는지 (이번 실행에는 바뀐 점으로 가리지 않음) */
+  const openedByTargetRef = useRef(false);
   const openTargetRef = useRef<(t: OpenTarget) => void>(() => undefined);
   openTargetRef.current = (t: OpenTarget) => {
     if (!t.target || !loggedIn) return;
+    if (t.target !== 'home') openedByTargetRef.current = true;
     debugLog('app', '알림으로 열기', { target: t.target, hasItem: !!t.itemId });
     // v1·v2 알림/위젯 딥링크를 모두 v2 5탭 + 세그먼트/하위 화면으로 변환 (utils/v2Nav.ts)
     const r = resolveV2OpenTarget(t.target, t.itemId);
@@ -2122,6 +2151,28 @@ export const App: React.FC = () => {
     }
     wasSyncingRef.current = isSyncing;
   }, [isSyncing]);
+
+  // ---------- 업데이트 뒤 바뀐 점 (한 번만) ----------
+  const [whatsNew, setWhatsNew] = useState<ReleaseNote[] | null>(null);
+  const overlayOpen =
+    searchOpen || syncOpen || alertsOpen || sourcesOpen || courseLinkOpen || subpages.length > 0 || !!(selectedAssignment || selectedLecture || selectedNotice || selectedSchool || selectedSchedule);
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = overlayOpen;
+  useEffect(() => {
+    if (!loggedIn) return;
+    let gone = false;
+    // 알림·위젯으로 연 화면이 먼저 정해지게 잠깐 기다림. 못 보여 주면 기록하지 않아 다음 실행 때 다시 봄
+    const timer = setTimeout(async () => {
+      const notes = unseenNotes(seenVersion(), await wasAppUpdated(), CURRENT_VERSION);
+      if (gone) return;
+      if (!notes.length) markSeen(CURRENT_VERSION);
+      else if (!openedByTargetRef.current && !overlayOpenRef.current) setWhatsNew(notes);
+    }, 1200);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [loggedIn]);
 
   // ---------- 새 버전 안내 (GitHub Releases) ----------
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -2685,12 +2736,20 @@ export const App: React.FC = () => {
               deptNames={[state.academicData?.studentRecord?.dept, state.academicData?.studentRecord?.major, state.profile?.dept, ...confirmedMultiMajorDepts(state.academicData?.majorRequests)]}
             />
           )}
-          {topSubpage === 'widget' && <WidgetView state={state} colors={colors} />}
+          {topSubpage === 'widget' && <WidgetView state={state} colors={colors} days={widgetDays} />}
           {topSubpage === 'appInfo' && <AppInfoView onOpenLicenses={() => openSubpage('licenses')} />}
           {topSubpage === 'licenses' && <LicensesView />}
           </Suspense>
         </SubpageLayout>
       )}
+
+      <WhatsNewSheet
+        notes={whatsNew}
+        onClose={() => {
+          markSeen(CURRENT_VERSION);
+          setWhatsNew(null);
+        }}
+      />
 
       {/* 상세 바텀시트 */}
       <DetailBottomSheet

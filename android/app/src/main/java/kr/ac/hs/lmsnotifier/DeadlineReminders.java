@@ -210,6 +210,7 @@ public final class DeadlineReminders {
     /** 로그인·계정 전환·로그아웃(null). 이전 계정의 확인 시각·과목 색은 지우고 알람·위젯을 새 계정 것으로 */
     static synchronized void switchAccount(Context context, String account) {
         if (LedgerDb.setActiveAccount(context, account)) prefs(context).edit().remove(KEY_CHECKED_AT).remove(KEY_COLORS).apply();
+        TimetableWidget.onAccountChanged(context, account);
         reschedule(context);
     }
 
@@ -307,6 +308,7 @@ public final class DeadlineReminders {
                 + (nextAt == Long.MAX_VALUE ? "" : ", next "
                 + new SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(new Date(nextAt)) + " " + nextWhat));
         DeadlineWidgetProvider.refreshAll(context);
+        TimetableWidget.refreshAll(context); // 재부팅·시간 변경·계정 전환도 여기로 옴
         return scheduled.size();
     }
 

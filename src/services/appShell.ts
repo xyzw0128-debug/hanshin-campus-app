@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import type { WidgetDay } from '../utils/widgetTimetable';
 
 /** 알림·위젯으로 열린 화면. target 예: "todo:assignments", "news:notices", "home" (utils/navHistory.ts의 resolveOpenTarget) */
 export interface OpenTarget {
@@ -16,6 +17,9 @@ export interface SystemStatus {
   manufacturer: string;
 }
 
+/** 홈 화면 위젯 종류: 마감 · 시간표 작은 것 · 시간표 큰 것 */
+export type WidgetKind = 'deadlines' | 'timetableSmall' | 'timetableLarge';
+
 interface AppShellPluginInterface {
   setBackState(options: { canGoBack: boolean }): Promise<void>;
   setWindowTheme(options: { dark: boolean }): Promise<void>;
@@ -24,7 +28,9 @@ interface AppShellPluginInterface {
   getSystemStatus(): Promise<SystemStatus>;
   openBatterySettings(): Promise<void>;
   setCourseColors(options: { colors: Record<string, number> }): Promise<void>;
-  pinWidget(): Promise<{ supported: boolean }>;
+  setWidgetTimetable(options: { account: string; days: WidgetDay[] }): Promise<void>;
+  pinWidget(options: { kind: WidgetKind }): Promise<{ supported: boolean }>;
+  wasUpdated(): Promise<{ updated: boolean }>;
   openExactAlarmSettings(): Promise<void>;
   openNotificationSettings(): Promise<void>;
   addCalendarEvent(options: { title: string; description: string; beginMs: number; endMs: number; allDay?: boolean }): Promise<void>;
@@ -45,8 +51,12 @@ const AppShell = registerPlugin<AppShellPluginInterface>('AppShell', {
     },
     async openBatterySettings() {},
     async setCourseColors() {},
+    async setWidgetTimetable() {},
     async pinWidget() {
       return { supported: false };
+    },
+    async wasUpdated() {
+      return { updated: false };
     },
     async openExactAlarmSettings() {},
     async openNotificationSettings() {},
@@ -97,9 +107,19 @@ export const openBatterySettings = () => AppShell.openBatterySettings().catch(()
 export const setWidgetColors = (colors: Record<string, number>) => AppShell.setCourseColors({ colors }).catch(() => undefined);
 
 /** 위젯 추가 확인 창. 런처가 지원하지 않으면 false */
-export const pinWidget = () =>
-  AppShell.pinWidget()
+export const pinWidget = (kind: WidgetKind) =>
+  AppShell.pinWidget({ kind })
     .then(r => r.supported)
+    .catch(() => false);
+
+/** 시간표 위젯에 보일 날짜별 수업. account(계정 DB 해시)가 지금 로그인한 계정과 다르면 위젯이 쓰지 않음 */
+export const setWidgetTimetable = (account: string, days: WidgetDay[]) =>
+  AppShell.setWidgetTimetable({ account, days }).catch(() => undefined);
+
+/** 새로 설치한 것이 아니라 전 버전 위에 업데이트한 앱인지 */
+export const wasAppUpdated = () =>
+  AppShell.wasUpdated()
+    .then(r => r.updated)
     .catch(() => false);
 
 export const openExactAlarmSettings = () => AppShell.openExactAlarmSettings().catch(() => undefined);

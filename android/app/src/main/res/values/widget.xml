@@ -4,6 +4,7 @@
     <color name="widget_bg">#F7F4FA</color>
     <color name="widget_text">#1C1920</color>
     <color name="widget_subtext">#5F5868</color>
+    <color name="widget_now">#E6DFEE</color>
     <color name="widget_urgent">#B3261E</color>
     <color name="widget_subj_0">#FF9D8C</color>
     <color name="widget_subj_1">#FFC55C</color>
@@ -28,4 +29,21 @@
     <string name="widget_preview_title_2">중간 퀴즈</string>
     <string name="widget_preview_sub_2">데이터베이스 퀴즈</string>
     <string name="widget_preview_time_2">목 18:00</string>
+    <string name="widget_timetable_title">오늘 시간표</string>
+    <string name="widget_timetable_small_label">지금·다음 수업</string>
+    <string name="widget_timetable_large_label">오늘 시간표</string>
+    <string name="widget_timetable_small_description">지금 수업이나 다음 수업 하나</string>
+    <string name="widget_timetable_large_description">오늘 수업과 강의실</string>
+    <string name="widget_preview_tt_label">다음 수업</string>
+    <string name="widget_preview_tt_meta">3/2 화</string>
+    <string name="widget_preview_tt_range_0">09:30~10:45</string>
+    <string name="widget_preview_tt_time_0">09:30</string>
+    <string name="widget_preview_tt_name_0">자료구조</string>
+    <string name="widget_preview_tt_room_0">18404</string>
+    <string name="widget_preview_tt_time_1">11:00</string>
+    <string name="widget_preview_tt_name_1">운영체제</string>
+    <string name="widget_preview_tt_room_1">18310</string>
+    <string name="widget_preview_tt_time_2">14:00</string>
+    <string name="widget_preview_tt_name_2">데이터베이스</string>
+    <string name="widget_preview_tt_room_2">18205</string>
 </resources>
