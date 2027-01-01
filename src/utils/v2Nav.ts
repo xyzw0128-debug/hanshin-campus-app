@@ -41,6 +41,7 @@ export type V2SubRoute =
   | { kind: 'me'; screen: MeScreen }
   | { kind: 'alerts' }
   | { kind: 'sources' }
+  | { kind: 'update' }
   | { kind: 'login' }
   | { kind: 'onboarding'; step: 1 | 2 | 3 };
 
@@ -143,6 +144,11 @@ export function resolveV2OpenTarget(
   // 1) 오늘 (구 home)
   if (tab === 'home' || tab === 'today') {
     return { view: { tab: 'today' } };
+  }
+
+  // 새 버전 알림 (Java AppUpdater): 오늘 화면의 업데이트 안내
+  if (tab === 'update') {
+    return { view: { tab: 'today' }, sub: { kind: 'update' } };
   }
 
   // 2) 알림함 / 구독 관리 단축 키

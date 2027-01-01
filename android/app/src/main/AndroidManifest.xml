@@ -55,6 +55,11 @@
             android:name=".DeadlineReminderReceiver"
             android:exported="false" />
 
+        <!-- 앱 안 업데이트의 설치 결과 (AppUpdater) -->
+        <receiver
+            android:name=".UpdateInstallReceiver"
+            android:exported="false" />
+
         <!-- 재부팅·앱 업데이트·시간 변경 뒤 마감 알림 다시 예약 -->
         <receiver
             android:name=".BootReceiver"
@@ -122,4 +127,7 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- 설정의 "배터리 최적화 제외" 버튼: 백그라운드 확인이 절전 기능에 멈추지 않게 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 앱 안 업데이트 (AppUpdater): 이 앱의 새 버전만 설치. 둘째 권한은 Android 12부터 확인 창 생략에 필요 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 </manifest>

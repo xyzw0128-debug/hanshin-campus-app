@@ -1,6 +1,8 @@
 import React from 'react';
 import { openExternal, openNotificationSettings } from '../../services/appShell';
+import { canUpdateInApp, runUpdateAction, useUpdateState } from '../../services/appUpdate';
 import { CURRENT_VERSION, type UpdateInfo } from '../../services/updateCheck';
+import { updateView } from '../../utils/updateView';
 import { V2Icon } from './Icons';
 
 export interface OperationalBannersProps {
@@ -21,7 +23,7 @@ export interface OperationalBannersProps {
 /**
  * 홈(오늘) 상단 운영 배너 3종:
  * 1) PC 세션 보호 경고 (재개 · 무시)
- * 2) 새 버전 업데이트 안내 (릴리스 보기 · 닫기)
+ * 2) 새 버전 업데이트 안내 (업데이트 · 바뀐 점 · 닫기)
  * 3) 기기 알림 꺼짐 안내 (켜기)
  */
 export const OperationalBanners: React.FC<OperationalBannersProps> = ({
@@ -35,7 +37,9 @@ export const OperationalBanners: React.FC<OperationalBannersProps> = ({
   notifyOff = false,
   className = '',
 }) => {
+  const updateState = useUpdateState();
   if (!syncPaused && !updateInfo && !notifyOff) return null;
+  const update = updateInfo && updateView(updateInfo.version, currentVersion, updateState, canUpdateInApp(updateInfo));
 
   return (
     <div className={`grid gap-1.5 mx-4 mt-1 mb-2 ${className}`}>
@@ -79,7 +83,7 @@ export const OperationalBanners: React.FC<OperationalBannersProps> = ({
         </div>
       )}
 
-      {updateInfo && (
+      {updateInfo && update && (
         <div
           role="status"
           className="flex items-center gap-2.5 pl-3 pr-2.5 py-2.5 rounded-surface bg-accent-soft text-ink"
@@ -89,21 +93,32 @@ export const OperationalBanners: React.FC<OperationalBannersProps> = ({
           </span>
           <div className="flex-1 min-w-0 flex flex-col gap-0.5">
             <b className="text-[13.5px] font-bold leading-[1.35]">
-              새 버전 {updateInfo.version}이 나왔어요
+              {update.title}
             </b>
             <span className="text-[12px] text-ink-2 leading-[1.4]">
-              지금 쓰는 버전은 v{currentVersion}이에요. 덮어 설치하면 데이터는 유지돼요.
+              {update.body}
             </span>
+            {update.pageLink && (
+              <button
+                type="button"
+                onClick={() => openExternal(updateInfo.url)}
+                className="self-start min-h-7 text-[12px] font-semibold text-accent-ink"
+              >
+                {update.pageLink}
+              </button>
+            )}
           </div>
           <div className="flex flex-col gap-1 shrink-0 items-stretch">
-            <button
-              type="button"
-              onClick={() => openExternal(updateInfo.url)}
-              className="min-h-8 px-2.5 rounded-[8px] bg-bg text-accent-ink text-[12.5px] font-bold whitespace-nowrap"
-            >
-              릴리스 보기
-            </button>
-            {onDismissUpdate && (
+            {update.action && (
+              <button
+                type="button"
+                onClick={() => runUpdateAction(update.action!.kind, updateInfo)}
+                className="min-h-8 px-2.5 rounded-[8px] bg-bg text-accent-ink text-[12.5px] font-bold whitespace-nowrap"
+              >
+                {update.action.label}
+              </button>
+            )}
+            {onDismissUpdate && !update.busy && (
               <button
                 type="button"
                 onClick={onDismissUpdate}

@@ -33,7 +33,8 @@ import os from 'os';
 import path from 'path';
 import { sanitizeExternalUrl } from '../src/services/appShell.ts';
 import { isAllowedSchoolHost, noticeViewUrl } from '../src/services/homepageScraper.ts';
-import { isSafeReleaseUrl } from '../src/services/updateCheck.ts';
+import { isSafeReleaseUrl, parseRelease, RELEASES_PAGE } from '../src/services/updateCheck.ts';
+import { updateView } from '../src/utils/updateView.ts';
 import { redactSensitive } from '../src/services/debugLog.ts';
 import { buildIntentUri, isValidCampusPackage } from '../src/utils/campusLauncher.ts';
 
@@ -300,4 +301,62 @@ console.log('V2 Foundation 8: Security hardening regression (M-1, M-3, M-4, L-3)
   assert.throws(() => buildIntentUri('com.evil.app'));
 
   console.log('  -> Security hardening regression PASSED');
+}
+
+// 앱 안 업데이트: 릴리스 응답 읽기, 상태별 문구·버튼, 새 버전 알림으로 열기
+{
+  const base = 'https://github.com/xyzw0128-debug/hanshin-campus-app/releases';
+  const sha = 'a'.repeat(64);
+  const apk = {
+    name: 'lms-notifier-v2.1.0.apk',
+    state: 'uploaded',
+    size: 2767703,
+    digest: `sha256:${sha}`,
+    browser_download_url: `${base}/download/v2.1.0/lms-notifier-v2.1.0.apk`,
+  };
+  const release = (assets, extra = {}) => ({ tag_name: 'v2.1.0', html_url: `${base}/tag/v2.1.0`, draft: false, prerelease: false, assets, ...extra });
+
+  assert.deepStrictEqual(parseRelease(release([{ name: 'notes.txt' }, apk])), {
+    version: '2.1.0',
+    url: `${base}/tag/v2.1.0`,
+    apk: { url: apk.browser_download_url, size: apk.size, sha256: sha },
+  });
+  // 확인할 수 없는 파일은 앱 안에서 받지 않고 릴리스 페이지로 보냄
+  for (const bad of [
+    { ...apk, digest: null },
+    { ...apk, digest: 'sha256:1234' },
+    { ...apk, state: 'starter' },
+    { ...apk, size: 0 },
+    { ...apk, name: 'app-release.aab' },
+    { ...apk, browser_download_url: 'https://example.com/a.apk' },
+  ]) {
+    const info = parseRelease(release([bad]));
+    assert.strictEqual(info.version, '2.1.0');
+    assert.strictEqual(info.apk, undefined);
+  }
+  assert.strictEqual(parseRelease(release(undefined)).apk, undefined);
+  assert.strictEqual(parseRelease(release([apk], { html_url: 'https://example.com' })).url, RELEASES_PAGE);
+  assert.strictEqual(parseRelease(release([apk], { draft: true })), null);
+  assert.strictEqual(parseRelease(release([apk], { prerelease: true })), null);
+  assert.strictEqual(parseRelease({ message: 'rate limited' }), null);
+
+  const view = (phase, { percent = 0, manufacturer = '', inApp = true } = {}) => updateView('2.1.0', '2.0.1', { phase, percent, manufacturer }, inApp);
+  assert.strictEqual(view('idle').action.kind, 'start');
+  assert.strictEqual(view('idle', { inApp: false }).action.kind, 'page');
+  assert(view('idle').title.includes('v2.1.0') && view('idle').body.includes('v2.0.1'));
+  assert.strictEqual(view('permission').action.kind, 'permission');
+  assert(view('download', { percent: 42 }).title.includes('42%'));
+  // 받거나 설치하는 중에는 버튼도 닫기도 없음. 확인 창을 놓쳤으면 다시 열 수 있어야 함
+  for (const p of ['download', 'install']) assert(view(p).busy && view(p).action === null, p);
+  assert(!view('confirm').busy && view('confirm').action.kind === 'start');
+  for (const p of ['cancelled', 'blocked', 'storage', 'network', 'failed']) assert.strictEqual(view(p).action.kind, 'start', p);
+  assert.strictEqual(view('conflict').action.kind, 'page');
+  // 릴리스 페이지 링크는 처음과 실패했을 때만 (권한·확인 창 단계에서는 할 일 하나만)
+  for (const p of ['idle', 'cancelled', 'blocked', 'storage', 'network', 'failed']) assert(view(p).pageLink, p);
+  for (const p of ['permission', 'download', 'install', 'confirm', 'conflict']) assert.strictEqual(view(p).pageLink, null, p);
+  assert(view('blocked', { manufacturer: 'samsung' }).body.includes('보안 위험 자동 차단'));
+  assert(!view('blocked', { manufacturer: 'Google' }).body.includes('자동 차단'));
+
+  assert.deepStrictEqual(resolveV2OpenTarget('update'), { view: { tab: 'today' }, sub: { kind: 'update' } });
+  console.log('  -> In-app update PASSED');
 }
