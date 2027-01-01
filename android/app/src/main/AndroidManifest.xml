@@ -85,6 +85,32 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_deadlines_info" />
         </receiver>
+
+        <!-- 홈 화면 위젯 "오늘 시간표" (작은 것). 클래스 이름을 바꾸면 이미 놓은 위젯이 사라짐 -->
+        <receiver
+            android:name=".TimetableSmallWidget"
+            android:exported="false"
+            android:label="@string/widget_timetable_small_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_timetable_small_info" />
+        </receiver>
+
+        <!-- 홈 화면 위젯 "오늘 시간표" (큰 것). 클래스 이름을 바꾸면 이미 놓은 위젯이 사라짐 -->
+        <receiver
+            android:name=".TimetableLargeWidget"
+            android:exported="false"
+            android:label="@string/widget_timetable_large_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_timetable_large_info" />
+        </receiver>
     </application>
 
     <!-- Android 11+ (API 30+) 패키지 가시성(Package Visibility) 허용 선언 -->

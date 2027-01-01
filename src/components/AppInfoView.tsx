@@ -15,6 +15,9 @@ import { checkForUpdate, CURRENT_VERSION, ISSUES_PAGE, UpdateInfo } from '../ser
 import { canUpdateInApp, runUpdateAction, useUpdateState } from '../services/appUpdate';
 import { updateView } from '../utils/updateView';
 import { openExternal } from '../services/appShell';
+import { WHATS_NEW } from '../data/whatsNew';
+import { unseenNotes } from '../utils/whatsNew';
+import { WhatsNewSheet } from './WhatsNewSheet';
 
 /** 배포 앱에서 버전을 이만큼 연속으로 누르면 숨김 메뉴(문제 신고용 로그)가 열림 */
 const REVEAL_TAPS = 7;
@@ -142,6 +145,8 @@ export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLi
   // 배포 앱: 로그를 켜 둔 상태면 바로 보이고, 아니면 버전을 7번 눌러야 보임
   const [revealed, setRevealed] = useState(isDebugLogEnabled());
   const [taps, setTaps] = useState(0);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const notes = unseenNotes('0', true, CURRENT_VERSION, WHATS_NEW);
 
   const onVersionTap = () => {
     if (debugBuild || revealed) return;
@@ -153,9 +158,11 @@ export const AppInfoView: React.FC<{ onOpenLicenses: () => void }> = ({ onOpenLi
   return (
     <div className="pt-1.5">
       <AppVersionGroup onVersionTap={onVersionTap}>
+        {notes.length > 0 && <NavRow title="바뀐 점" onClick={() => setNotesOpen(true)} />}
         <NavRow title="문의와 오류 제보" external onClick={() => openExternal(ISSUES_PAGE)} />
         <NavRow title="오픈소스 라이선스" onClick={onOpenLicenses} />
       </AppVersionGroup>
+      <WhatsNewSheet notes={notesOpen ? notes : null} onClose={() => setNotesOpen(false)} />
 
       <NoticeBanner icon="info">
         <b className="text-ink font-semibold">학교 공식 앱이 아니에요</b> · 학생이 만든 앱이에요. 학교 사이트의 정보를 대신 불러와 보여

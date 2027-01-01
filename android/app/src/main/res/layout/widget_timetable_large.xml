@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 시간표 위젯 큰 것 (TimetableWidget.buildLarge) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:paddingStart="10dp"
+    android:paddingTop="13dp"
+    android:paddingEnd="10dp"
+    android:paddingBottom="11dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="3dp">
+
+        <TextView
+        android:id="@+id/widget_tt_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/widget_text"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:text="@string/widget_timetable_title" />
+
+        <TextView
+        android:id="@+id/widget_tt_meta"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/widget_subtext"
+        android:textSize="12sp"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:gravity="end" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_tt_rows"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_tt_message"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textColor="@color/widget_text"
+        android:textSize="14sp"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_tt_next"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/widget_subtext"
+        android:textSize="13sp"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:visibility="gone" />
+</LinearLayout>

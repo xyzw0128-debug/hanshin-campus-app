@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -106,14 +108,44 @@ public class AppShellPlugin extends Plugin {
         call.resolve();
     }
 
-    /** 홈 화면에 "다가오는 마감" 위젯 추가 확인 창. 런처가 지원하지 않으면 supported=false */
+    /** 시간표 위젯에 보일 날짜별 수업 { account, days } (src/utils/widgetTimetable.ts) */
+    @PluginMethod
+    public void setWidgetTimetable(PluginCall call) {
+        String account = call.getString("account", "");
+        if (!LedgerDb.isAccountHash(account) || call.getArray("days") == null) {
+            call.reject("account(64자리 해시)와 days가 필요합니다");
+            return;
+        }
+        TimetableWidget.save(getContext(), account, call.getArray("days"));
+        call.resolve();
+    }
+
+    /** 홈 화면에 위젯 추가 확인 창. kind: deadlines(기본) · timetableSmall · timetableLarge. 런처가 지원하지 않으면 supported=false */
     @PluginMethod
     public void pinWidget(PluginCall call) {
+        String kind = call.getString("kind", "deadlines");
+        Class<?> provider = "timetableSmall".equals(kind) ? TimetableSmallWidget.class
+                : "timetableLarge".equals(kind) ? TimetableLargeWidget.class : DeadlineWidgetProvider.class;
         AppWidgetManager m = AppWidgetManager.getInstance(getContext());
         boolean ok = m != null && m.isRequestPinAppWidgetSupported()
-                && m.requestPinAppWidget(new ComponentName(getContext(), DeadlineWidgetProvider.class), null, null);
+                && m.requestPinAppWidget(new ComponentName(getContext(), provider), null, null);
         JSObject ret = new JSObject();
         ret.put("supported", ok);
+        call.resolve(ret);
+    }
+
+    /** 전 버전 위에 업데이트해 설치한 앱인지 (새로 설치했으면 처음 설치한 때와 마지막 업데이트한 때가 같음) */
+    @PluginMethod
+    public void wasUpdated(PluginCall call) {
+        boolean updated = false;
+        try {
+            PackageInfo info = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            updated = info.lastUpdateTime > info.firstInstallTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            // 자기 패키지라 일어나지 않음
+        }
+        JSObject ret = new JSObject();
+        ret.put("updated", updated);
         call.resolve(ret);
     }
 

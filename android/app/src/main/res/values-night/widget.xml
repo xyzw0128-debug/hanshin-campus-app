@@ -3,6 +3,7 @@
     <color name="widget_bg">#201C25</color>
     <color name="widget_text">#EBE6F0</color>
     <color name="widget_subtext">#AAA2B3</color>
+    <color name="widget_now">#352F3D</color>
     <color name="widget_urgent">#FFB4AB</color>
     <color name="widget_subj_0">#E58474</color>
     <color name="widget_subj_1">#DFA844</color>

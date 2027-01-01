@@ -236,7 +236,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           checked={config.hideGrades !== false}
           onChange={v => onUpdate({ hideGrades: v })}
         />
-        <NavRow title="홈 화면 위젯" description="다가오는 마감 3개 · 바로가기 안내" onClick={onOpenWidget} />
+        <NavRow title="홈 화면 위젯" description="시간표 · 다가오는 마감 · 바로가기 안내" onClick={onOpenWidget} />
         {onOpenCourseLink && (
           <NavRow title="과목 수동 연결" description="시간표와 LMS 과목 이름이 다를 때 직접 연결" onClick={onOpenCourseLink} />
         )}
