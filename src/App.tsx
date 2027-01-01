@@ -35,6 +35,7 @@ import {
 import { consumeOpenTarget, getSystemStatus, openExternal, openNotificationSettings, OpenTarget, setWidgetColors, setWindowTheme } from './services/appShell';
 import { setRootBack, useBackHandler } from './services/backNav';
 import { checkForUpdate, dismissUpdate, isUpdateDismissed, UpdateInfo } from './services/updateCheck';
+import { resumeUpdate } from './services/appUpdate';
 import { usePullToRefresh, PULL_TRIGGER_PX } from './hooks/usePullToRefresh';
 import { useSwipeTabs } from './hooks/useSwipeTabs';
 import { useNow } from './hooks/useNow';
@@ -2061,6 +2062,12 @@ export const App: React.FC = () => {
       setMeScreen(null);
     }
     if (mainTab === 'todo' || mainTab === 'news') setListResetKey(k => k + 1);
+    if (r.sub?.kind === 'update') {
+      // 알림을 눌러 왔으면 전에 닫은 버전이어도 안내를 다시 보여줌
+      checkForUpdate({ force: true })
+        .then(info => (info ? setUpdateInfo(info) : showToast('이미 최신 버전이에요.')))
+        .catch(() => showToast('새 버전을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.'));
+    }
     if (mainTab === 'home') goHome();
     else goTo({ tab: mainTab, courseId: null, todoSub: r.view.learnSeg === 'lectures' ? 'lectures' : 'all' });
     const pending = r.item && t.itemId ? { kind: r.item, itemId: t.itemId } : null;
@@ -2118,9 +2125,18 @@ export const App: React.FC = () => {
   }, [syncPaused]);
   useEffect(() => {
     if (!loggedIn) return;
-    checkForUpdate().then(info => {
-      if (info && !isUpdateDismissed(info.version)) setUpdateInfo(info);
-    });
+    // 앱을 켜 둔 채 며칠 쓰는 경우도 있으므로 화면에 돌아올 때도 확인 (GitHub 요청은 12시간에 한 번)
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      checkForUpdate().then(info => {
+        if (!info) return;
+        if (!isUpdateDismissed(info.version)) setUpdateInfo(info);
+        resumeUpdate(info);
+      });
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
   }, [loggedIn]);
 
   // ---------- 당겨서 새로고침 (오늘·학습·캠퍼스) ----------

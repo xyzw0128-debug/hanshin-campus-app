@@ -11,7 +11,9 @@ import {
 } from '../services/debugLog';
 import { NavRow, RowText, SectionTitle, ToggleRow, sectionClass } from './settingsUi';
 import { NoticeBanner } from './v2';
-import { checkForUpdate, ISSUES_PAGE, UpdateInfo } from '../services/updateCheck';
+import { checkForUpdate, CURRENT_VERSION, ISSUES_PAGE, UpdateInfo } from '../services/updateCheck';
+import { canUpdateInApp, runUpdateAction, useUpdateState } from '../services/appUpdate';
+import { updateView } from '../utils/updateView';
 import { openExternal } from '../services/appShell';
 
 /** 배포 앱에서 버전을 이만큼 연속으로 누르면 숨김 메뉴(문제 신고용 로그)가 열림 */
@@ -71,16 +73,13 @@ const LogTools: React.FC = () => {
   );
 };
 
-/** 업데이트 확인 (누를 때마다 GitHub 최신 릴리스를 새로 확인) */
+/** 업데이트 확인 (누를 때마다 GitHub 최신 릴리스를 새로 확인). 새 버전을 찾으면 홈 안내와 같은 상태·버튼으로 바뀜 */
 const UpdateRow: React.FC = () => {
   const [status, setStatus] = useState<'idle' | 'checking' | 'latest' | 'error'>('idle');
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const updateState = useUpdateState();
 
   const check = async () => {
-    if (update) {
-      openExternal(update.url);
-      return;
-    }
     setStatus('checking');
     try {
       const info = await checkForUpdate({ force: true });
@@ -91,16 +90,29 @@ const UpdateRow: React.FC = () => {
     }
   };
 
-  const value = update
-    ? `${update.version} 받기`
-    : status === 'checking'
+  if (update) {
+    const { title, body, action, pageLink } = updateView(update.version, CURRENT_VERSION, updateState, canUpdateInApp(update));
+    return (
+      <>
+        <NavRow
+          title={title}
+          description={body}
+          value={action?.label}
+          external={action?.kind === 'page'}
+          onClick={() => action && runUpdateAction(action.kind, update)}
+        />
+        {pageLink && <NavRow title={pageLink} external onClick={() => openExternal(update.url)} />}
+      </>
+    );
+  }
+  const value = status === 'checking'
     ? '확인 중…'
     : status === 'latest'
     ? '최신 버전이에요'
     : status === 'error'
     ? '확인 실패 (다시 시도)'
     : '';
-  return <NavRow title="업데이트 확인" description="GitHub 릴리스에서 새 버전을 찾아요" value={value} external={!!update} onClick={check} />;
+  return <NavRow title="업데이트 확인" description="GitHub 릴리스에서 새 버전을 찾아요" value={value} onClick={check} />;
 };
 
 /** 버전 · 업데이트 확인 · 문의 · 라이선스 (앱 정보 화면과 로그인 전 설정이 같이 씀) */

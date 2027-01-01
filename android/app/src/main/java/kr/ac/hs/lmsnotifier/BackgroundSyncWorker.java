@@ -142,6 +142,8 @@ public class BackgroundSyncWorker extends Worker {
                 DebugLog.log(context, "school", "check error: " + e.getClass().getSimpleName());
             }
         }
+        // 새 버전 확인 (GitHub, 12시간에 한 번). 알림을 끈 사람에게는 앱을 열었을 때만 안내
+        if (prefs.getBoolean(PREF_ENABLED, true) && prefs.getBoolean(PREF_NOTIFY_PUSH, true)) AppUpdater.checkInBackground(context);
         if (prefs.getBoolean(PREF_ENABLED, true) && isTestInterval(context, interval)) {
             // 실행 중인 자기 자신을 취소하지 않도록 APPEND_OR_REPLACE로 다음 실행을 이어 붙임
             scheduleTestRun(context, interval, ExistingWorkPolicy.APPEND_OR_REPLACE);

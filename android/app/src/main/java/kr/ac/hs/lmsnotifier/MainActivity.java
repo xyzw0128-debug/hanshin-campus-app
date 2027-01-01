@@ -44,6 +44,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BackgroundSyncPlugin.class);
         registerPlugin(AppShellPlugin.class);
         registerPlugin(LocalDbPlugin.class);
+        registerPlugin(AppUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         if (savedInstanceState == null) captureOpenTarget(getIntent());
 

@@ -13,5 +13,6 @@ public class BootReceiver extends BroadcastReceiver {
         String action = intent != null ? intent.getAction() : null;
         DebugLog.log(context, "reminder", "reschedule after " + action);
         DeadlineReminders.reschedule(context);
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) AppUpdater.onPackageReplaced(context);
     }
 }

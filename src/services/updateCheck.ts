@@ -2,8 +2,9 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import pkg from '../../package.json';
 
 /**
- * 새 버전 확인. 앱은 Play 스토어가 아니라 GitHub Releases로 배포하므로 자동 업데이트가 없다.
- * 하루 두 번 정도 GitHub의 최신 릴리스 버전만 확인한다 (보내는 정보 없음, 응답에서 버전과 주소만 읽음).
+ * 새 버전 확인. 앱은 Play 스토어가 아니라 GitHub Releases로 배포하므로 직접 확인한다.
+ * 하루 두 번 정도 GitHub의 최신 릴리스만 확인한다 (보내는 정보 없음, 응답에서 버전·주소·APK 정보만 읽음).
+ * 받아서 설치하는 일은 appUpdate.ts, 앱이 꺼져 있을 때의 새 버전 알림은 Java AppUpdater.checkInBackground.
  */
 
 export const GITHUB_REPO = 'xyzw0128-debug/hanshin-campus-app';
@@ -19,7 +20,10 @@ export const CURRENT_VERSION: string = pkg.version;
 
 export interface UpdateInfo {
   version: string;
+  /** 릴리스 페이지 */
   url: string;
+  /** 앱 안에서 받을 파일. 없으면 릴리스 페이지로 보냄 */
+  apk?: { url: string; size: number; sha256: string };
 }
 
 /** "v1.10.0" vs "1.2.0" 같은 버전 비교 (a가 크면 양수) */
@@ -71,6 +75,23 @@ function writeCache(latest: UpdateInfo | null) {
   } catch {}
 }
 
+/** GitHub 릴리스 응답 → 버전·주소·APK 정보 (초안·시험판은 null) */
+export function parseRelease(data: any): UpdateInfo | null {
+  if (!data?.tag_name || data.draft || data.prerelease) return null;
+  const info: UpdateInfo = {
+    version: String(data.tag_name).replace(/^v/i, ''),
+    url: isSafeReleaseUrl(data.html_url) ? data.html_url : RELEASES_PAGE,
+  };
+  for (const a of Array.isArray(data.assets) ? data.assets : []) {
+    const sha256 = /^sha256:([0-9a-f]{64})$/.exec(a?.digest || '')?.[1];
+    if (a?.state === 'uploaded' && /\.apk$/.test(a.name || '') && sha256 && a.size > 0 && isSafeReleaseUrl(a.browser_download_url)) {
+      info.apk = { url: a.browser_download_url, size: a.size, sha256 };
+      break;
+    }
+  }
+  return info;
+}
+
 async function fetchLatestRelease(): Promise<UpdateInfo | null> {
   const headers = { Accept: 'application/vnd.github+json' };
   let data: any;
@@ -83,9 +104,7 @@ async function fetchLatestRelease(): Promise<UpdateInfo | null> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json();
   }
-  if (!data?.tag_name || data.draft || data.prerelease) return null;
-  const safeUrl = isSafeReleaseUrl(data.html_url) ? data.html_url : RELEASES_PAGE;
-  return { version: String(data.tag_name).replace(/^v/i, ''), url: safeUrl };
+  return parseRelease(data);
 }
 
 /**
