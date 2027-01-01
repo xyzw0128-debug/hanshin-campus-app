@@ -644,12 +644,11 @@ export class LmsScraperService {
 
   /** 포털 공지. 못 받았으면 빈 목록이 아니라 오류를 던짐 (공지가 없는 것과 구분해 이전 목록을 지킴) */
   public static async getPortalNotices(): Promise<NoticeItem[]> {
+    // 공지 칸이 아예 없으면 메인 화면이 아님 (로그인 안내·오류 화면)
+    const isMainView = (h: string) => /learn_pds|new_post_row/.test(h);
     let html = LmsAuthService.takeMainViewHtml();
-    let notices: NoticeItem[] = [];
-    if (html) {
-      notices = this.parsePortalNotices(html);
-    }
-    if (notices.length === 0) {
+    let notices = this.parsePortalNotices(html);
+    if (notices.length === 0 && !isMainView(html)) {
       const resp: HttpResponse = await HttpClient.get({
         url: `${LMS_BASE}/main/MainView.dunet`,
         headers: {
@@ -660,8 +659,7 @@ export class LmsScraperService {
       if (resp.status >= 400) throw new Error(`포털 공지 조회 실패 (HTTP ${resp.status})`);
       html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
       notices = this.parsePortalNotices(html);
-      // 공지 칸이 아예 없으면 메인 화면이 아님 (로그인 안내·오류 화면)
-      if (notices.length === 0 && !/learn_pds|new_post_row/.test(html)) throw new Error('포털 공지 조회 실패 (메인 화면이 아님)');
+      if (notices.length === 0 && !isMainView(html)) throw new Error('포털 공지 조회 실패 (메인 화면이 아님)');
     }
     return notices;
   }

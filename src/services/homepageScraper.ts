@@ -179,7 +179,7 @@ export async function syncHomepage(
   const newNotices: HomepageNotice[] = [];
   let changed = false;
 
-  // 해가 바뀌거나 11월이 되어 받을 연도가 늘면 일주일을 기다리지 않음
+  // 해가 바뀌거나 11월이 되어 받을 연도가 늘면 일주일을 기다리지 않고 마지막 조회 하루 뒤에 받음
   const years = scheduleYears(now);
   const scheduleDue =
     force ||

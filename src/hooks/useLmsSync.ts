@@ -7,7 +7,7 @@ import { summarizeNoticeWithGemini } from '../services/gemini';
 import { NotificationService, sanitizeDiscordText } from '../services/notifications';
 import { parseNoticeDate } from '../utils/date';
 import { isSameNoticeTitle } from '../utils/noticeMatch';
-import { newItemChecker, SeenGroup } from '../utils/newItems';
+import { newItemChecker, savedBaselines } from '../utils/newItems';
 import {
   getBackgroundSeenItems,
   markBackgroundItemsSeen,
@@ -413,8 +413,9 @@ export function useLmsSync(
       // 백그라운드 워커가 이미 알린 항목은 포그라운드에서 다시 알리지 않음
       const backgroundSeen = await getBackgroundSeenItems();
       const prevKeys = new Set([...(activeState.seenItemKeys || []), ...backgroundSeen]);
-      const isNewItem = newItemChecker(activeState.seenItemKeys || [], activeState.seenBaselines || [], backgroundSeen);
-      const seenBaselines = new Set<SeenGroup>(activeState.seenBaselines || []);
+      const baselines = savedBaselines(activeState);
+      const isNewItem = newItemChecker(activeState.seenItemKeys || [], baselines, backgroundSeen);
+      const seenBaselines = new Set(baselines);
       if (!todoFailed) seenBaselines.add('todo').add('notice');
       if (!portal.failed) seenBaselines.add('portal');
       const newKeys: string[] = [...backgroundSeen];
@@ -533,7 +534,7 @@ export function useLmsSync(
         portalNotices: portalNotices.length,
         backgroundSeen: backgroundSeen.length,
         newItems: newKeys.filter(k => !prevKeys.has(k)).length,
-        baselines: (activeState.seenBaselines || []).join(),
+        baselines: baselines.join(),
       });
 
       // 워커와 알림 이력 공유 + 세션 쿠키 사본 갱신 + 마감 예약 알림 갱신 (UI 차단 없음)
@@ -584,11 +585,12 @@ export function useLmsSync(
 
               // 불변성 유지: 새 객체로 업데이트
               const updated: Partial<NoticeItem> = {};
-              if (detail.title) updated.title = detail.title;
+              const sameNotice = isSameNoticeTitle(detail.title, n.title);
+              if (detail.title && (detail.body || sameNotice)) updated.title = detail.title;
               if (detail.author) updated.author = detail.author;
               if (detail.date) updated.dateStr = detail.date;
               if (detail.body) updated.fullBody = detail.body;
-              else if (isSameNoticeTitle(detail.title, n.title)) updated.noTextBody = true;
+              else if (sameNotice) updated.noTextBody = true;
               if (detail.attachments.length > 0) updated.attachments = detail.attachments;
 
               if (apiKeyToUse) {

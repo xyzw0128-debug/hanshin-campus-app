@@ -185,6 +185,11 @@ public class BackgroundSyncPlugin extends Plugin {
     public void markItemsSeen(PluginCall call) {
         JSArray ids = call.getArray("ids");
         SharedPreferences prefs = getContext().getSharedPreferences(BackgroundSyncWorker.PREFS_NAME, Context.MODE_PRIVATE);
+        // 백그라운드 확인이 꺼져 있으면 기록하지 않음: 첫 확인을 마친 것으로 남아, 다시 켰을 때 그사이 항목을 몰아서 알림
+        if (!prefs.getBoolean(BackgroundSyncWorker.PREF_ENABLED, true)) {
+            call.resolve();
+            return;
+        }
         Set<String> seen = new HashSet<>(prefs.getStringSet(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS, new HashSet<>()));
         if (ids != null) {
             JSONArray arr = ids;

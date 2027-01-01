@@ -89,7 +89,7 @@ const boardPage = (title, body) => `<h3>${title}</h3><div class="board_cont">${b
 
 const lms = {};
 const resetLms = () =>
-  Object.assign(lms, { session: true, all: [], complete: [], portal: [], bodies: {}, todoFail: false, portalFail: false, portalPage: null, logins: 0, calls: [] });
+  Object.assign(lms, { session: true, all: [], complete: [], portal: [], bodies: {}, todoFail: false, portalFail: false, portalPage: null, rawBoard: null, logins: 0, calls: [] });
 const count = part => lms.calls.filter(u => u.includes(part)).length;
 function respond(url, method, data) {
   lms.calls.push(url);
@@ -111,7 +111,9 @@ function respond(url, method, data) {
     if (lms.todoFail) throw new Error('network');
     return pop(lms[new URLSearchParams(data).get('to_do_type')]);
   }
+  if (url.includes('doSetSessionClassRoom')) return '';
   if (url.includes('BoardItem')) {
+    if (lms.rawBoard) return lms.rawBoard;
     const no = new URLSearchParams(data).get('boarditem_no');
     return no in lms.bodies ? boardPage(`공지 ${no}`, lms.bodies[no]) : '<html></html>';
   }
@@ -240,6 +242,20 @@ try {
     assert.strictEqual((await d.sync()).length, 1);
   });
 
+  await test('할 일을 계속 못 받는 사이 워커가 기록한 과제가 있어도, 처음 받은 기존 과제를 새것으로 알리지 않음', async () => {
+    const d = newDevice();
+    lms.portal = [['1', '포털 공지 A']];
+    lms.todoFail = true;
+    await d.sync();
+    bridge.seen = ['C1_assignment_h1']; // 워커는 진행 중인 과제만 봄
+    await d.sync();
+    lms.todoFail = false;
+    lms.all = [homework('h1', '진행 중 과제', 5), homework('h9', '아직 안 열린 기존 과제', 30)];
+    assert.deepStrictEqual(await d.sync(), []);
+    lms.all.push(homework('h10', '진짜 새 과제', 5));
+    assert.strictEqual((await d.sync()).length, 1);
+  });
+
   await test('첫 동기화에서 포털 공지만 실패: 다음에 받은 기존 포털 공지를 새것으로 알리지 않음', async () => {
     const d = newDevice();
     lms.portal = [['1', '포털 공지 A'], ['2', '포털 공지 B']];
@@ -344,6 +360,33 @@ try {
     assert.ok(d.state().notices.find(n => n.title === '공지 6').fullBody.includes('본문입니다'));
     await d.sync();
     assert.strictEqual(count('BoardItem'), 0);
+  });
+
+  await test('그림뿐인 과목 공지도 본문을 한 번만 받음', async () => {
+    const d = newDevice();
+    lms.all = [notice('1', '공지 1')];
+    lms.bodies[1] = '<img src="/a.png">';
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 1);
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 0);
+  });
+
+  await test('제목이 짧은 안내 화면이 와도 본문이 없는 공지로 적거나 제목을 바꾸지 않음', async () => {
+    const d = newDevice();
+    lms.portal = [['1', '[학사] 수강신청 안내']];
+    lms.rawBoard = '<h3>안내</h3>';
+    await d.sync();
+    assert.deepStrictEqual(d.notices(), ['[학사] 수강신청 안내']);
+    await d.sync();
+    assert.strictEqual(count('BoardItem'), 1);
+  });
+
+  await test('로그인 때 받은 메인 화면에 공지가 없으면 다시 받지 않음', async () => {
+    const d = newDevice();
+    lms.session = false;
+    await d.sync({ silent: false, forceLogin: true });
+    assert.strictEqual(count('/main/MainView.dunet'), 1, lms.calls.join('\n'));
   });
 
   await test('공지 본문 대신 다른 화면이 오면 본문이 없는 공지로 적지 않음', async () => {
