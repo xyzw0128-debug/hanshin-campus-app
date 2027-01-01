@@ -18,7 +18,7 @@ import { isSameNoticeTitle } from './utils/noticeMatch';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
 import { backgroundCheckSources, deptSourcesToEnable, followedSources } from './data/schoolSources';
 import { confirmedMultiMajorDepts, isTransferStudent } from './utils/studentRecord';
-import { publicScheduleAlertOverrides, stripPrivateConfig } from './utils/privateConfig';
+import { publicScheduleAlertOverrides, stripPrivateConfig, stripPrivateSchool } from './utils/privateConfig';
 
 /** 기록에서 고른 출처 id만 */
 const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
@@ -1630,7 +1630,7 @@ export const App: React.FC = () => {
       // applyConfig와 새 계정 상태 반영을 같은 동기 틱에서 끝내 DB/상태 대상 불일치 틈을 없앤다
       applyConfig(next, true);
       if (switchingUser) {
-        nextState = withPublicState(restored ?? EMPTY_STATE, cur);
+        nextState = withPublicState(restored ?? EMPTY_STATE, { ...cur, ...stripPrivateSchool(latestCfg, cur) });
         stateRef.current = nextState;
         setState(nextState);
         setTodoDoneIds(new Set());
@@ -1685,8 +1685,8 @@ export const App: React.FC = () => {
     };
     const cleared: AppStateData = {
       ...EMPTY_STATE,
-      homepage: stateRef.current.homepage,
-      schoolReads: stateRef.current.schoolReads,
+      // 자동으로 켠 학과 게시판은 이전 사용자의 학과를 드러내므로 글·읽음 기록도 게스트로 넘기지 않음
+      ...stripPrivateSchool(curCfg, stateRef.current),
       schoolReadFrom: stateRef.current.schoolReadFrom,
     };
     applyConfig(emptyCfg, true);
@@ -1977,7 +1977,7 @@ export const App: React.FC = () => {
 
   // ---------- 알림·위젯을 눌러 연 화면 ----------
   // 항목이 아직 목록에 없으면(백그라운드에서 먼저 알게 된 새 항목) 동기화가 끝난 뒤 한 번 더 찾아 연다
-  const pendingOpenItemRef = useRef<{ kind: 'assignment' | 'notice' | 'school' | 'schedule'; itemId: string } | null>(null);
+  const pendingOpenItemRef = useRef<{ kind: 'assignment' | 'lecture' | 'notice' | 'school' | 'schedule'; itemId: string } | null>(null);
   const tryOpenPendingItem = () => {
     const pending = pendingOpenItemRef.current;
     if (!pending) return;
@@ -1988,6 +1988,12 @@ export const App: React.FC = () => {
         pendingOpenItemRef.current = null;
         setSelectedNotice(null);
         setSelectedAssignment(a);
+      }
+    } else if (pending.kind === 'lecture') {
+      const l = st.lectures.find(x => x.id === pending.itemId);
+      if (l) {
+        pendingOpenItemRef.current = null;
+        openLecture(l);
       }
     } else if (pending.kind === 'school') {
       // hp_<출처 id>_<글번호>: 목록에 있으면 원문을 연다 (출처 id에 '/'가 있을 수 있음: 'domitory/1371')
@@ -2093,7 +2099,7 @@ export const App: React.FC = () => {
       off();
     };
   }, [loggedIn]);
-  useEffect(tryOpenPendingItem, [state.assignments, state.notices, state.homepage, state.academicData]);
+  useEffect(tryOpenPendingItem, [state.assignments, state.lectures, state.notices, state.homepage, state.academicData]);
   const wasSyncingRef = useRef(false);
   const isSyncingRef = useRef(false);
   isSyncingRef.current = isSyncing;
@@ -2159,7 +2165,7 @@ export const App: React.FC = () => {
   // 화면(탭·하위 탭)을 바꾸면 본문을 맨 위부터 보여 줌
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
-  }, [activeTab, todoSub, newsSub, academicSub, classesSub]);
+  }, [activeTab, todoSub, newsSub, academicSub, classesSub, learnSeg, classSeg, campusSeg]);
 
   if (!config) {
     return (
@@ -2277,7 +2283,10 @@ export const App: React.FC = () => {
             // 같은 아이디인데 화면이 DB보다 최신이면(DB 기록 실패) 화면 값을 이어 씀. 학교 소식은 로그인 전 보기에서 받은 것과 합침
             const cur = stateRef.current;
             const keepScreen = samePrevUser && (!restored || (cur.lastSyncAt || 0) > (restored.lastSyncAt || 0));
-            const nextState = withPublicState(keepScreen ? cur : restored ?? EMPTY_STATE, cur);
+            const nextState = withPublicState(
+              keepScreen ? cur : restored ?? EMPTY_STATE,
+              switchingUser ? { ...cur, ...stripPrivateSchool(prevCfg, cur) } : cur
+            );
             // 설정과 상태를 같은 틱에 바꿈: 효과가 이전 화면 값을 새 계정 DB에 쓰지 않게
             applyConfig(updated, true);
             stateRef.current = nextState;
@@ -2646,6 +2655,7 @@ export const App: React.FC = () => {
           {topSubpage === 'settings' && (
             <SettingsView
               config={config}
+              isDark={isDark}
               onUpdate={updateConfig}
               onChangeAccount={changeAccount}
               syncText={syncText}
@@ -2747,7 +2757,10 @@ export const App: React.FC = () => {
               setSearchOpen(false);
               openNotice(n);
             }}
-            onOpenSchoolNotice={openSchoolNotice}
+            onOpenSchoolNotice={n => {
+              setSearchOpen(false);
+              openSchoolNotice(n);
+            }}
             onOpenSchedule={i => {
               setSearchOpen(false);
               setSelectedSchedule(i);

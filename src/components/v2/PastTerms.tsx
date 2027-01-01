@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { termKey } from '../../utils/academicTerm';
 import type { TermRef } from '../../types';
 import { FilterChips } from './Primitives';
@@ -22,15 +22,35 @@ export function usePastTerms<T extends TermRef>(o: {
   const baseKey = o.base ? termKey(o.base) : '';
   const picked = open ? o.terms.find(t => termKey(t) === key) : undefined;
 
+  // 받는 동안 다른 학기를 고를 수 있으므로 늘 마지막 값을 봄
+  const latest = useRef(o);
+  latest.current = o;
+  const wanted = useRef('');
+  const busy = useRef(false);
+
   const pick = async (k: string) => {
     setKey(k);
     setFailed('');
-    const t = o.terms.find(x => termKey(x) === k);
-    if (!t || loading || k === baseKey || !o.needsLoad(t)) return;
-    setLoading(k);
-    const ok = await o.load(t).catch(() => false);
-    setLoading('');
-    if (!ok) setFailed(k);
+    wanted.current = k;
+    if (busy.current) return; // 지금 받는 것이 끝나면 아래 반복이 이어서 받음
+    busy.current = true;
+    // 한 번에 하나씩: 받는 사이 고른 학기가 바뀌었으면 마지막에 고른 것만 더 받음
+    try {
+      for (let done = ''; wanted.current !== done; ) {
+        const cur = wanted.current;
+        const { terms, base, needsLoad, load } = latest.current;
+        const t = terms.find(x => termKey(x) === cur);
+        if (t && !(base && termKey(base) === cur) && needsLoad(t)) {
+          setLoading(cur);
+          const ok = await load(t).catch(() => false);
+          if (!ok && wanted.current === cur) setFailed(cur);
+        }
+        done = cur;
+      }
+    } finally {
+      busy.current = false;
+      setLoading('');
+    }
   };
 
   return {
@@ -43,7 +63,8 @@ export function usePastTerms<T extends TermRef>(o: {
     hasFailed: !!failed && failed === key,
     toggle: () => {
       setOpen(!open);
-      if (!open) pick(baseKey || (o.terms[0] ? termKey(o.terms[0]) : ''));
+      if (open) wanted.current = ''; // 접으면 기다리던 학기는 받지 않음
+      else pick(baseKey || (o.terms[0] ? termKey(o.terms[0]) : ''));
     },
   };
 }

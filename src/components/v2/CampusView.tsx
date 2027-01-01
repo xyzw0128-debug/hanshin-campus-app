@@ -10,7 +10,7 @@ import { isSchoolRead } from '../../utils/schoolRead';
 import type { CampusSeg } from '../../utils/v2Nav';
 import { useNow } from '../../hooks/useNow';
 import { ScheduleCalendar } from '../ScheduleCalendar';
-import { dayGap } from '../TodoAgenda';
+import { dueDayGap } from '../TodoAgenda';
 import { V2Icon } from './Icons';
 import { PhonebookPanel } from './PhonebookPanel';
 import { Badge, EmptyState, SegmentedControl } from './Primitives';
@@ -191,7 +191,7 @@ export const CampusView: React.FC<CampusViewProps> = ({
             <div className="divide-y divide-line">
               {programs.map(p => {
                 const endMs = programTimeMs(p.applyEnd);
-                const dd = Number.isFinite(endMs) ? dayGap(endMs, nowMs) : Infinity;
+                const dd = Number.isFinite(endMs) ? dueDayGap(endMs, nowMs) : Infinity;
                 const ratio =
                   p.capacity && p.capacity > 0 && p.applicants !== null
                     ? Math.min(1, p.applicants / p.capacity)

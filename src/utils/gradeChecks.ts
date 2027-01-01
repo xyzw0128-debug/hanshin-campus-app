@@ -52,6 +52,13 @@ function isPending(sem: SemesterGrade): boolean {
   return !sem.subjects.some(s => /^[A-DF][+0]?$/i.test(s.grade.trim()));
 }
 
+/** 평점 0이 정말 0점인지: 성적이 모두 나왔고(빈 칸 없음) 등급 과목이 전부 F. 그 밖의 0은 평점을 못 받은 것으로 봄 */
+function isAllF(sem: SemesterGrade): boolean {
+  const grades = sem.subjects.map(s => s.grade.trim().toUpperCase());
+  const letters = grades.filter(g => /^[A-DF][+0]?$/.test(g));
+  return letters.length > 0 && letters.every(g => g === 'F') && grades.every(Boolean);
+}
+
 export interface RetakeCandidate {
   subjCode: string;
   subjNm: string;
@@ -122,7 +129,7 @@ export function checkAcademicWarnings(summary: GradeSummary | null | undefined):
   const regular = chronologicalSemesters(summary?.semesters).filter(s => !isSeasonalSemester(s) && !isPending(s));
   const fromServer = regular.some(s => s.academicWarning != null);
   const warned = regular.map(s =>
-    s.academicWarning != null ? s.academicWarning : s.semesterGpa > 0 && s.semesterGpa < WARNING_GPA
+    s.academicWarning != null ? s.academicWarning : s.semesterGpa > 0 ? s.semesterGpa < WARNING_GPA : isAllF(s)
   );
   let consecutive = 0;
   for (let i = warned.length - 1; i >= 0 && warned[i]; i--) consecutive++;

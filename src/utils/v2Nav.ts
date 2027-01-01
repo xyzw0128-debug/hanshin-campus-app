@@ -106,7 +106,7 @@ export function restoreV2View(cur: V2ViewState, prev: V2ViewState): V2ViewState 
 export interface ResolvedV2OpenTarget {
   view: Partial<V2ViewState> & { tab: V2Tab };
   sub?: V2SubRoute;
-  item?: 'assignment' | 'notice' | 'school' | 'schedule';
+  item?: 'assignment' | 'lecture' | 'notice' | 'school' | 'schedule';
 }
 
 const LEGACY_ME_SUBS: Record<string, MeScreen> = {
@@ -167,7 +167,12 @@ export function resolveV2OpenTarget(
         ...(itemId ? { item: 'assignment' } : {}),
       };
     }
-    if (sub === 'lectures') return { view: { tab: 'learn', learnSeg: 'lectures' } };
+    if (sub === 'lectures') {
+      return {
+        view: { tab: 'learn', learnSeg: 'lectures' },
+        ...(itemId ? { item: 'lecture' } : {}),
+      };
+    }
     if (sub === 'notices') {
       return {
         view: { tab: 'learn', learnSeg: 'notices' },
@@ -185,7 +190,12 @@ export function resolveV2OpenTarget(
         ...(sub === 'assignments' && itemId ? { item: 'assignment' } : {}),
       };
     }
-    if (sub === 'lectures') return { view: { tab: 'learn', learnSeg: 'lectures' } };
+    if (sub === 'lectures') {
+      return {
+        view: { tab: 'learn', learnSeg: 'lectures' },
+        ...(itemId ? { item: 'lecture' } : {}),
+      };
+    }
     if (sub === 'notices') {
       return {
         view: { tab: 'learn', learnSeg: 'notices' },

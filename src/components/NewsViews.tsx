@@ -34,7 +34,7 @@ export function mergeSchoolNotices(homepage: HomepageData | undefined, boardId: 
 
 export type { ScheduleItem } from '../utils/schedule';
 export { buildScheduleItems, groupSchedule } from '../utils/schedule';
-import { ScheduleItem, todayIso } from '../utils/schedule';
+import { ScheduleItem, scheduleCategoryLabel, scheduleCategoryOf, todayIso } from '../utils/schedule';
 
 const md = (iso: string) => {
   const [, m, d] = iso.split('-');
@@ -74,7 +74,7 @@ export const ScheduleSheet: React.FC<{ item: ScheduleItem | null; onClose: () =>
               <div className="flex items-center gap-1.5 text-[13px] text-ink-2">
                 <V2Icon name={item.program ? 'leaf' : 'cal'} size={14} className="text-accent-ink" />
                 <span>{item.program ? '이룸 비교과' : item.source === 'hsctis' ? '종합정보 신청 기간' : '학사일정'}</span>
-                {item.category && <Badge tone="accent">{item.category}</Badge>}
+                {item.category && !item.program && <Badge tone="accent">{scheduleCategoryLabel(scheduleCategoryOf(item))}</Badge>}
               </div>
               <h3 className="text-[20px] leading-[27px] font-bold text-ink mt-1 break-keep">{item.title}</h3>
             </div>

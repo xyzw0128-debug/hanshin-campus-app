@@ -7,11 +7,12 @@ import { openExternal } from '../services/appShell';
 import { LMS_BASE } from '../services/lmsAuth';
 import { needsConfirm, noticeBoard, noticeTag } from '../utils/noticeReason';
 import { SOURCE_GROUPS } from '../data/schoolSources';
-import { isSchoolRead } from '../utils/schoolRead';
+import { isSchoolRead, schoolDate } from '../utils/schoolRead';
 import { courseColorVar } from '../utils/subjectTheme';
 import { matchCourse } from '../utils/courseMatch';
+import { mergeDayTimetable } from '../utils/timetable';
 import type { ScheduleItem } from '../utils/schedule';
-import { buildJobs, dayGap, groupJobs } from './TodoAgenda';
+import { buildJobs, dayGap, dueDayGap, groupJobs } from './TodoAgenda';
 import { nextClass } from './TimetableBoard';
 import { activeRegistration, homepageEvents, registrationWindows, timetableView, upcomingRegistration } from '../utils/academicTerm';
 import { NextTermDates, RegistrationCard } from './v2/TermCards';
@@ -113,11 +114,9 @@ export const TodayView: React.FC<{
   const openRegistration = activeRegistration(regWindows, nowMs);
   const next = useMemo(() => nextClass(timetable, now), [timetable, nowMs]);
 
+  // 이어진 교시는 한 수업으로 (nextClass와 같은 묶음)
   const todayClasses = useMemo(
-    () =>
-      timetable
-        .filter(t => !t.unscheduled && t.dayOfWeek === now.getDay())
-        .sort((a, b) => a.startMinutes - b.startMinutes),
+    () => mergeDayTimetable(timetable.filter(t => !t.unscheduled && t.dayOfWeek === now.getDay())),
     [timetable, nowMs],
   );
 
@@ -248,7 +247,7 @@ export const TodayView: React.FC<{
 
     // 알림 켠 학교 일정 (3일 이내)
     for (const s of p.schoolDeadlines) {
-      const dd = dayGap(s.deadlineMs, nowMs);
+      const dd = dueDayGap(s.deadlineMs, nowMs);
       if (s.deadlineMs <= nowMs || dd > 3) continue;
       out.push({
         key: s.id,
@@ -582,7 +581,7 @@ export const TodayView: React.FC<{
           )}
         </div>
         {p.upcomingSchedule.length > 0 ? (
-          <div className="grid grid-cols-3 gap-1.5 px-3.5 pt-3 pb-3.5">
+          <div className="grid grid-flow-col auto-cols-fr gap-1.5 px-3.5 pt-3 pb-3.5">
             {p.upcomingSchedule.slice(0, 3).map(ev => {
               const [y, m, d] = ev.startDate.split('-').map(Number);
               const dd = dayGap(new Date(y, m - 1, d).getTime(), nowMs);
@@ -591,7 +590,7 @@ export const TodayView: React.FC<{
                   key={ev.id}
                   type="button"
                   onClick={() => p.onOpenSchedule(ev)}
-                  className="rounded-surface bg-bg px-1.5 py-2 text-center flex flex-col gap-0.5 active:scale-95 transition-transform"
+                  className="min-w-0 rounded-surface bg-bg px-1.5 py-2 text-center flex flex-col gap-0.5 active:scale-95 transition-transform"
                 >
                   <b className="text-[16px] font-bold text-accent-ink">
                     {dd <= 0 ? '진행 중' : `D-${dd}`}
@@ -746,7 +745,7 @@ export const TodayView: React.FC<{
                 tag={n.sourceName}
                 tone={GROUP_TAG_TONE[n.group]}
                 title={n.title}
-                meta={[`${SOURCE_GROUPS.find(g => g.id === n.group)?.name || '학교'} 공지`, newsWhen(n.dateStr, nowMs)].filter(Boolean).join(' · ')}
+                meta={[`${SOURCE_GROUPS.find(g => g.id === n.group)?.name || '학교'} 공지`, newsWhen(schoolDate(n), nowMs)].filter(Boolean).join(' · ')}
                 unread
                 onClick={() => p.onOpenSchool?.(n)}
               />

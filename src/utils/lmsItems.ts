@@ -16,6 +16,21 @@ export function isActiveLecture(l: LectureItem, nowMs: number = Date.now()): boo
   return parseLectureDeadline(l.periodStr) > nowMs;
 }
 
+/** 할 일 순서: 마감 전(0) → 마감 지남(1) → 끝냄(2). 마감이 없는 항목(Infinity)은 마감 전 */
+export const dueRank = (done: boolean, ms: number, nowMs: number): 0 | 1 | 2 => (done ? 2 : ms <= nowMs ? 1 : 0);
+
+/** dueRank 순. 같은 묶음에서 마감 전은 마감 빠른 순, 지난 것과 끝낸 것은 최근 순. 마감이 없으면 늘 묶음의 맨 뒤 */
+export function compareDue(x: { done: boolean; ms: number }, y: { done: boolean; ms: number }, nowMs: number): number {
+  const rx = dueRank(x.done, x.ms, nowMs);
+  const ry = dueRank(y.done, y.ms, nowMs);
+  if (rx !== ry) return rx - ry;
+  const noX = !Number.isFinite(x.ms);
+  const noY = !Number.isFinite(y.ms);
+  if (noX || noY) return Number(noX) - Number(noY);
+  if (x.ms === y.ms) return 0;
+  return (x.ms < y.ms ? -1 : 1) * (rx === 0 ? 1 : -1);
+}
+
 export function isQuizItem(a: AssignmentItem): boolean {
   return a.title.startsWith('[퀴즈]') || a.title.startsWith('[시험]');
 }

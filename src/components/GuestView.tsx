@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { SourceGroup } from '../data/schoolSources';
 import { openExternal } from '../services/appShell';
 import { useBackHandler } from '../services/backNav';
+import { refreshPhonebook } from '../services/phonebookStore';
 import { launchCampusApp } from '../utils/campusLauncher';
 import {
   buildScheduleItems,
@@ -9,8 +10,10 @@ import {
   SCHEDULE_CATEGORY_COLOR,
   scheduleCategoryLabel,
   scheduleCategoryOf,
+  upcomingForHome,
   type ScheduleItem,
 } from '../utils/schedule';
+import { schoolDate } from '../utils/schoolRead';
 import type { CampusSeg, V2Tab } from '../utils/v2Nav';
 import { useNow } from '../hooks/useNow';
 import type { HomepageData, HomepageNotice, PhonebookData, UserConfig } from '../types';
@@ -164,8 +167,20 @@ export const GuestView: React.FC<{
   const [searchQ, setSearchQ] = useState('');
   const [phonebook, setPhonebook] = useState<PhonebookData | null>(() => loadCachedPhonebook());
 
+  // 탭 되돌리기는 늘 맨 아래에 둠. 검색·설정이 닫힐 때 다시 등록하면 그때 연 창보다 먼저 처리됨
+  useBackHandler(activeTab !== 'today', () => setActiveTab('today'));
   useBackHandler(searchOpen, () => setSearchOpen(false));
-  useBackHandler(activeTab !== 'today' && !settingsOpen && !searchOpen && !sources, () => setActiveTab('today'));
+  // 전화 탭을 열지 않았어도 검색되게 받아 둠 (받은 지 얼마 안 됐으면 저장된 것)
+  useEffect(() => {
+    if (!searchOpen) return;
+    let alive = true;
+    refreshPhonebook()
+      .then(d => alive && setPhonebook(d))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [searchOpen]);
   useEffect(() => {
     scrollRef.current?.scrollTo(0, 0);
   }, [activeTab, campusSeg]);
@@ -185,11 +200,8 @@ export const GuestView: React.FC<{
 
   const publicSchedules = useMemo(() => buildScheduleItems(p.homepage, undefined), [p.homepage]);
   const upcomingPublicSchedules = useMemo(() => {
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    return publicSchedules
-      .filter(ev => Number.isFinite(ev.deadlineMs) && ev.deadlineMs >= todayStart)
-      .slice(0, 3);
-  }, [publicSchedules, now]);
+    return upcomingForHome(publicSchedules, nowMs, 365);
+  }, [publicSchedules, nowMs]);
 
   const searchResults = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
@@ -310,7 +322,7 @@ export const GuestView: React.FC<{
                     tag={n.sourceName}
                     tone={GROUP_TAG_TONE[n.group]}
                     title={n.title}
-                    meta={['학교 소식', newsWhen(n.dateStr, nowMs)].filter(Boolean).join(' · ')}
+                    meta={['학교 소식', newsWhen(schoolDate(n), nowMs)].filter(Boolean).join(' · ')}
                     unread={!p.isRead(n)}
                     onClick={() => p.onOpenNotice(n)}
                   />
@@ -742,7 +754,7 @@ export const GuestView: React.FC<{
                         <span className="flex-1 min-w-0">
                           <b className="block text-[14px] font-semibold text-ink truncate"><Highlight text={n.title} query={searchQ} /></b>
                           <span className="block text-[12px] text-ink-2">
-                            {[n.sourceName, newsWhen(n.dateStr, nowMs)].filter(Boolean).join(' · ')}
+                            {[n.sourceName, newsWhen(schoolDate(n), nowMs)].filter(Boolean).join(' · ')}
                           </span>
                         </span>
                       </button>

@@ -3317,6 +3317,9 @@ console.log('\nTest 50: Grade checks (retake, academic warning, GPA standing, se
   const newestFirst = { ...summary, semesters: [...summary.semesters].reverse() };
   assert.deepStrictEqual(gc.findRetakeCandidates(newestFirst), rc, '최신 학기 먼저여도 재수강 같음');
   assert.deepStrictEqual(gc.checkAcademicWarnings(newestFirst), w, '최신 학기 먼저여도 학사경고 같음');
+  // 평점 0: 전 과목 F면 경고, 아직 안 나온 성적이 섞였거나 평점만 못 받은 학기는 경고로 보지 않음
+  const zero = (...gs) => gc.checkAcademicWarnings({ ...summary, semesters: [sem('2025', '2025-1학기', '1', 0, gs.map((g, i) => sub(`Z${i}`, `z${i}`, g)))] }).consecutive;
+  assert.deepStrictEqual([zero('F', 'F'), zero('F', 'P'), zero('F', ''), zero('A0', 'F'), zero('P')], [1, 1, 0, 0, 0]);
   const two = { ...summary, semesters: summary.semesters.slice(0, 3) };
   assert.deepStrictEqual([gc.checkAcademicWarnings(two).consecutive, gc.checkAcademicWarnings(two).dismissalRisk], [2, true]);
 
@@ -3553,6 +3556,22 @@ console.log('\nTest 51-2: Special student cases...');
     assert.deepStrictEqual([cfg.schoolBoardAlerts, cfg.schoolBoardSubscribed, cfg.schoolDeptAuto, cfg.disabledStudent, cfg.userId], [['lib/notice'], [], undefined, undefined, ''], names.join());
   }
   assert.ok(deptSourcesToEnable(undefined, '경제금융').add.length > 1, '학과 이름 하나로 게시판 두 개');
+  // 자동으로 켠 학과의 글·기준 번호·읽음도 게스트로 넘기지 않음 (id에 '/'가 있어도)
+  const { stripPrivateSchool } = await import('../src/utils/privateConfig.ts');
+  const hp = { schedules: {}, notices: { 24: [1], 'dept/9': [2] }, lastSeenArtclNo: { 24: 5, 'dept/9': 7 }, readBaseline: { 'dept/9': 3 } };
+  const schoolSt = { homepage: hp, schoolReads: { '24_5': true, 'dept/9_7': true } };
+  assert.deepStrictEqual(stripPrivateSchool({ schoolDeptAuto: 'dept/9' }, schoolSt), {
+    homepage: { schedules: {}, notices: { 24: [1] }, lastSeenArtclNo: { 24: 5 }, readBaseline: {} }, schoolReads: { '24_5': true } });
+  assert.deepStrictEqual(stripPrivateSchool({}, schoolSt), schoolSt);
+
+  // 할 일 순서: 마감 전(빠른 순, 마감 없음은 뒤) → 마감 지남(최근 순) → 끝냄
+  const { compareDue } = await import('../src/utils/lmsItems.ts');
+  const due = [['doneNone', true, Infinity], ['done', true, 9], ['old', false, 1], ['none', false, Infinity], ['past', false, 4], ['soon', false, 6], ['later', false, 8]].map(([id, done, ms]) => ({ id, done, ms }));
+  assert.deepStrictEqual(due.sort((a, b) => compareDue(a, b, 5)).map(x => x.id), ['soon', 'later', 'none', 'past', 'old', 'done', 'doneNone']);
+  // 21일 00:00 마감은 20일까지: 20일에는 오늘, 19일에는 1일 전
+  const { dueDayGap } = await import('../src/components/TodoAgenda.tsx');
+  const midnight = new Date(2026, 11, 21).getTime();
+  assert.deepStrictEqual([dueDayGap(midnight, new Date(2026, 11, 20, 13).getTime()), dueDayGap(midnight, new Date(2026, 11, 19, 13).getTime()), dueDayGap(NaN, 0)], [0, 1, Infinity]);
 
   // 편입 인정학점: 과목 목록에 없는 만큼 있을 때만 더함. 계열공통 기준은 전공으로
   const tc = [{ compDiv: '교선', courseNm: 'a', credits: 40 }, { compDiv: '전선', courseNm: 'b', credits: 15 }, { compDiv: '일선', courseNm: 'c', credits: 10 }];
