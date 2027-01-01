@@ -378,6 +378,7 @@ export interface AppStateData {
   lectures: LectureItem[];
   notices: NoticeItem[];
   seenItemKeys: string[];
+  seenBaselines?: import('../utils/newItems').SeenGroup[]; // 한 번이라도 받은 묶음 (첫 확인은 알리지 않고 기록만)
   sentReminders: Record<string, string[]>;
   readNoticeIds?: string[]; // 사용자가 열어봤거나 '모두 읽음' 처리한 공지 ID
   materials?: MaterialItem[]; // LMS 자료실

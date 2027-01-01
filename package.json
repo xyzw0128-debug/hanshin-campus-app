@@ -9,7 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "pack:zip": "node scripts/package_clean_zip.mjs",
-    "test": "npx tsx tests/test_hsctis_nexacro.mjs"
+    "test": "npx tsx tests/test_hsctis_nexacro.mjs && node tests/test_sync.mjs"
   },
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "^6.0.1",

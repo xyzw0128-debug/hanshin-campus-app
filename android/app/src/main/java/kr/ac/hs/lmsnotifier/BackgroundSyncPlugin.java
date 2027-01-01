@@ -51,6 +51,7 @@ public class BackgroundSyncPlugin extends Plugin {
             wm.cancelUniqueWork(BackgroundSyncWorker.TEST_WORK_NAME);
             prefs.edit()
                     .remove(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS)
+                    .remove(BackgroundSyncWorker.PREF_SEEN_LECTURE_IDS)
                     .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                     .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
                     .apply();
@@ -155,6 +156,7 @@ public class BackgroundSyncPlugin extends Plugin {
         prefs.edit()
                 .remove(BackgroundSyncWorker.PREF_SESSION_COOKIE)
                 .remove(BackgroundSyncWorker.PREF_SEEN_ITEM_IDS)
+                .remove(BackgroundSyncWorker.PREF_SEEN_LECTURE_IDS)
                 .putBoolean(BackgroundSyncWorker.PREF_HAS_SEEDED, false)
                 .putBoolean(BackgroundSyncWorker.PREF_NOTICES_SEEDED, false)
                 .apply();
@@ -177,7 +179,7 @@ public class BackgroundSyncPlugin extends Plugin {
 
     /**
      * 포그라운드 동기화에서 확인한 항목 ID를 워커의 알림 이력에 병합 (워커 중복 알림 방지용).
-     * 앱은 과제·강의·퀴즈와 과목 공지 ID를 함께 넘기므로 공지도 확인한 것으로 표시
+     * 앱은 과제·퀴즈와 과목 공지 ID를 함께 넘기므로 공지도 확인한 것으로 표시. 온라인 강의는 워커만 기록 (PREF_SEEN_LECTURE_IDS)
      */
     @PluginMethod
     public void markItemsSeen(PluginCall call) {

@@ -47,6 +47,8 @@ public class BackgroundSyncWorker extends Worker {
     public static final String PREF_LAST_STATUS = "last_status";
     public static final String PREF_ITEMS_COUNT = "items_count";
     public static final String PREF_SEEN_ITEM_IDS = "seen_item_ids";
+    /** 열린 것을 본 온라인 강의. 앱이 받는 전체 목록에는 안 열린 강의도 있어 워커만 기록한다. 키가 없으면 첫 확인 전 */
+    public static final String PREF_SEEN_LECTURE_IDS = "seen_lecture_ids";
     public static final String PREF_HAS_SEEDED = "has_seeded";
     public static final String PREF_ENABLED = "enabled";
     public static final String PREF_INTERVAL_MINUTES = "interval_minutes";
@@ -329,27 +331,26 @@ public class BackgroundSyncWorker extends Worker {
         Set<String> seenIds = prefs.getStringSet(PREF_SEEN_ITEM_IDS, null);
         seenIds = seenIds != null ? new HashSet<>(seenIds) : new HashSet<>();
 
-        List<TodoItem> newItems = new ArrayList<>();
-        for (TodoItem item : pendingItems) {
-            if (!seenIds.contains(item.id)) {
-                newItems.add(item);
-            }
-        }
+        // 진행 중 목록에 처음 나온 때가 강의가 열린 때. 첫 확인(1.4.0에서 업데이트한 직후 포함)은 기록만 한다
+        Set<String> savedLectures = prefs.getStringSet(PREF_SEEN_LECTURE_IDS, null);
+        Set<String> seenLectures = savedLectures != null ? new HashSet<>(savedLectures) : new HashSet<>();
+        List<TodoItem> tasks = new ArrayList<>();
+        List<TodoItem> lectures = new ArrayList<>();
+        for (TodoItem item : pendingItems) ("tab2".equals(item.tab) ? lectures : tasks).add(item);
+
+        List<TodoItem> newItems = claimNew(seenIds, hasSeeded, tasks);
+        newItems.addAll(claimNew(seenLectures, savedLectures != null, lectures));
+        prefs.edit().putStringSet(PREF_SEEN_LECTURE_IDS, seenLectures).apply();
 
         if (!hasSeeded) {
             // 첫 번째 백그라운드 실행: 알림 폭탄 방지를 위해 기존 미완료 항목 ID 시딩만 수행
-            for (TodoItem item : pendingItems) {
-                seenIds.add(item.id);
-            }
             prefs.edit().putBoolean(PREF_HAS_SEEDED, true).apply();
             Log.i(TAG, "First background run: seeded " + pendingItems.size() + " items without notification.");
             DebugLog.log(context, "worker", "first run: seeded " + pendingItems.size() + " items (no notification)");
-        } else if (!newItems.isEmpty()) {
+        }
+        if (!newItems.isEmpty()) {
             // 이후 실행: 신규 발견된 미완료 할일에 대해서만 알림 발송
             if (itemAlertOn) sendNotification(context, newItems);
-            for (TodoItem item : newItems) {
-                seenIds.add(item.id);
-            }
             StringBuilder ids = new StringBuilder();
             for (TodoItem item : newItems) ids.append(item.id).append(", ");
             DebugLog.log(context, "worker", (itemAlertOn ? "notified " : "seen (alert off) ") + newItems.size() + " new items: " + ids);
@@ -362,11 +363,7 @@ public class BackgroundSyncWorker extends Worker {
                 if ("tab9".equals(item.tab)) notices.add(item);
             }
             boolean noticesSeeded = prefs.getBoolean(PREF_NOTICES_SEEDED, false);
-            List<TodoItem> newNotices = new ArrayList<>();
-            for (TodoItem n : notices) {
-                if (!seenIds.contains(n.id)) newNotices.add(n);
-                seenIds.add(n.id);
-            }
+            List<TodoItem> newNotices = claimNew(seenIds, noticesSeeded, notices);
             if (!noticesSeeded) {
                 prefs.edit().putBoolean(PREF_NOTICES_SEEDED, true).apply();
                 DebugLog.log(context, "worker", "notices first run: seeded " + notices.size());
@@ -555,6 +552,15 @@ public class BackgroundSyncWorker extends Worker {
             conn.disconnect();
         }
         return result;
+    }
+
+    /** 처음 보는 항목을 돌려주고 모두 본 것으로 기록한다. 첫 확인(seeded=false)이면 기록만 하고 빈 목록 */
+    static List<TodoItem> claimNew(Set<String> seen, boolean seeded, List<TodoItem> items) {
+        List<TodoItem> out = new ArrayList<>();
+        for (TodoItem item : items) {
+            if (seen.add(item.id) && seeded) out.add(item);
+        }
+        return out;
     }
 
     private void sendNotification(Context context, List<TodoItem> newItems) {

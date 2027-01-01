@@ -642,29 +642,28 @@ export class LmsScraperService {
     return typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
   }
 
+  /** 포털 공지. 못 받았으면 빈 목록이 아니라 오류를 던짐 (공지가 없는 것과 구분해 이전 목록을 지킴) */
   public static async getPortalNotices(): Promise<NoticeItem[]> {
-    try {
-      let html = LmsAuthService.getCachedMainViewHtml();
-      let notices: NoticeItem[] = [];
-      if (html) {
-        notices = this.parsePortalNotices(html);
-      }
-      if (notices.length === 0) {
-        const resp: HttpResponse = await HttpClient.get({
-          url: `${LMS_BASE}/main/MainView.dunet`,
-          headers: {
-            'User-Agent': USER_AGENT,
-            Referer: `${LMS_BASE}/main/MainView.dunet`,
-          },
-        });
-        html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
-        notices = this.parsePortalNotices(html);
-      }
-      return notices;
-    } catch (e) {
-      console.warn('Failed to fetch portal notices', e);
-      return [];
+    let html = LmsAuthService.getCachedMainViewHtml();
+    let notices: NoticeItem[] = [];
+    if (html) {
+      notices = this.parsePortalNotices(html);
     }
+    if (notices.length === 0) {
+      const resp: HttpResponse = await HttpClient.get({
+        url: `${LMS_BASE}/main/MainView.dunet`,
+        headers: {
+          'User-Agent': USER_AGENT,
+          Referer: `${LMS_BASE}/main/MainView.dunet`,
+        },
+      });
+      if (resp.status >= 400) throw new Error(`포털 공지 조회 실패 (HTTP ${resp.status})`);
+      html = typeof resp.data === 'string' ? resp.data : JSON.stringify(resp.data);
+      notices = this.parsePortalNotices(html);
+      // 공지 칸이 아예 없으면 메인 화면이 아님 (로그인 안내·오류 화면)
+      if (notices.length === 0 && !/learn_pds|new_post_row/.test(html)) throw new Error('포털 공지 조회 실패 (메인 화면이 아님)');
+    }
+    return notices;
   }
 
   public static parsePortalNotices(html: string): NoticeItem[] {

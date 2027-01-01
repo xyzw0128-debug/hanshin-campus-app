@@ -6,6 +6,7 @@ import { LmsScraperService, isEmergencyNotice, parseLectureDeadline } from '../s
 import { summarizeNoticeWithGemini } from '../services/gemini';
 import { NotificationService, sanitizeDiscordText } from '../services/notifications';
 import { parseNoticeDate } from '../utils/date';
+import { newItemChecker, SeenGroup } from '../utils/newItems';
 import {
   getBackgroundSeenItems,
   markBackgroundItemsSeen,
@@ -174,6 +175,17 @@ export function useLmsSync(
       let courses: Course[];
       let portalNotices: NoticeItem[];
       let todoData: TodoListResult | null;
+      // 포털 공지를 못 받은 것과 공지가 없는 것을 구분 (동기화 시도마다 새로 만들어, 첫 시도의 늦은 실패가 재시도 결과를 바꾸지 않게)
+      let portal = { failed: false };
+      const fetchPortal = () => {
+        const attempt = { failed: false };
+        portal = attempt;
+        return LmsScraperService.getPortalNotices().catch(e => {
+          console.warn('Failed to fetch portal notices', e);
+          attempt.failed = true;
+          return [] as NoticeItem[];
+        });
+      };
 
       // 세션 만료는 재인증 분기로 넘기고, 그 외 할일 조회 실패는 null(이전 데이터 유지)로 처리
       const fetchTodo = () =>
@@ -186,10 +198,7 @@ export function useLmsSync(
       try {
         [courses, portalNotices, todoData] = await Promise.all([
           LmsScraperService.getCourses(),
-          LmsScraperService.getPortalNotices().catch(e => {
-            console.warn('Failed to fetch portal notices', e);
-            return [] as NoticeItem[];
-          }),
+          fetchPortal(),
           fetchTodo(),
         ]);
       } catch (fetchErr: any) {
@@ -201,10 +210,7 @@ export function useLmsSync(
           await LmsAuthService.login(activeCfg.userId, activeCfg.userPw, true);
           [courses, portalNotices, todoData] = await Promise.all([
             LmsScraperService.getCourses(),
-            LmsScraperService.getPortalNotices().catch(e => {
-              console.warn('Failed to fetch portal notices retry', e);
-              return [] as NoticeItem[];
-            }),
+            fetchPortal(),
             fetchTodo(),
           ]);
         } else {
@@ -396,9 +402,11 @@ export function useLmsSync(
       // 3. 새 아이템 감지 및 알림 발송
       // 백그라운드 워커가 이미 알린 항목은 포그라운드에서 다시 알리지 않음
       const backgroundSeen = await getBackgroundSeenItems();
-      const prevKeys = new Set(activeState.seenItemKeys || []);
-      const hasHistory = prevKeys.size > 0;
-      for (const id of backgroundSeen) prevKeys.add(id);
+      const prevKeys = new Set([...(activeState.seenItemKeys || []), ...backgroundSeen]);
+      const isNewItem = newItemChecker(activeState.seenItemKeys || [], activeState.seenBaselines || [], backgroundSeen);
+      const seenBaselines = new Set<SeenGroup>(activeState.seenBaselines || []);
+      if (!todoFailed) seenBaselines.add('todo').add('notice');
+      if (!portal.failed) seenBaselines.add('portal');
       const newKeys: string[] = [...backgroundSeen];
       // 휴대폰 알림은 모아서 보냄: 한 건이면 그 항목, 여러 건이면 묶음 알림 하나 (docs/ia-redesign.md 4.2)
       const pushAssignments: AssignmentItem[] = [];
@@ -406,8 +414,10 @@ export function useLmsSync(
 
       for (const a of allAssignments) {
         newKeys.push(a.id);
+        // 전체 목록에는 마감이 지난 미제출 항목도 있다: 확인이 멈춘 사이 끝난 과제를 '새 과제'로 알리지 않음
+        const pastDue = !!a.deadlineDate && new Date(a.deadlineDate).getTime() <= nowMs;
         // 새 과제 알림 설정이 기준, 휴대폰 푸시는 푸시 알림 설정까지 켜져 있을 때만
-        if (hasHistory && !prevKeys.has(a.id) && !a.isSubmitted && activeCfg.newAssignmentAlert !== false) {
+        if (isNewItem(a.id) && !a.isSubmitted && !pastDue && activeCfg.newAssignmentAlert !== false) {
           if (activeCfg.pushNotificationsEnabled !== false) pushAssignments.push(a);
           if (activeCfg.discordWebhookUrl) {
             NotificationService.sendDiscordWebhook(
@@ -420,7 +430,7 @@ export function useLmsSync(
 
       for (const n of allNotices) {
         newKeys.push(n.id);
-        if (hasHistory && !prevKeys.has(n.id) && activeCfg.newNoticeAlert !== false) {
+        if (isNewItem(n.id) && activeCfg.newNoticeAlert !== false) {
           if (activeCfg.pushNotificationsEnabled !== false) pushNotices.push(n);
           if (activeCfg.discordWebhookUrl) {
             const safeCourse = sanitizeDiscordText(n.courseNm);
@@ -495,6 +505,7 @@ export function useLmsSync(
         lectures: allLectures,
         notices: allNotices,
         seenItemKeys: mergeSeenKeys(activeState.seenItemKeys || [], newKeys),
+        seenBaselines: [...seenBaselines],
       };
 
       // 화면에 즉시 렌더링 (체감 속도 1~2초 달성)
@@ -512,15 +523,13 @@ export function useLmsSync(
         portalNotices: portalNotices.length,
         backgroundSeen: backgroundSeen.length,
         newItems: newKeys.filter(k => !prevKeys.has(k)).length,
-        notified: hasHistory,
+        baselines: (activeState.seenBaselines || []).join(),
       });
 
       // 워커와 알림 이력 공유 + 세션 쿠키 사본 갱신 + 마감 예약 알림 갱신 (UI 차단 없음)
-      markBackgroundItemsSeen([
-        ...allAssignments.map(a => a.id),
-        ...allLectures.map(l => l.id),
-        ...allNotices.map(n => n.id),
-      ]);
+      // 온라인 강의는 넘기지 않음: 전체 목록에는 아직 안 열린 강의도 있어, 넘기면 열렸을 때 워커가 알리지 못함.
+      // 할 일을 못 받았으면 넘기지 않음: 넘기면 워커가 첫 확인을 마친 것으로 보고 기존 항목을 몰아서 알림
+      if (!todoFailed) markBackgroundItemsSeen([...allAssignments.map(a => a.id), ...allNotices.map(n => n.id)]);
       saveLmsSession();
       syncDeadlineReminders(allAssignments, allLectures, activeCfg, Date.now(), updatedState.homepage, updatedState.academicData?.applicationPeriods).catch(e =>
         console.warn('Reminder sync failed', e)
