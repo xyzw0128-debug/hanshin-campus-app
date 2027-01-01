@@ -19,6 +19,11 @@ export interface StudentContext {
   admissionYear: number | null; // 학번 앞 4자리
   transfer: boolean | null; // 편입생
   theology: boolean | null; // 신학대학 소속
+  // 아래는 해당할 때만 true (학적으로 확인되거나, 외국인·장애는 학생이 설정에서 고른 경우)
+  bachelorTransfer?: boolean; // 학사편입: 교양 이수 불필요
+  foreign?: boolean; // 외국인특별전형
+  disabled?: boolean; // 장애학생 전형: 비교과 졸업인증 예외
+  anoden?: boolean; // 아노덴인재대학
 }
 
 /** 학번 구간 (from·to 포함, 없으면 끝이 열림) */
@@ -88,6 +93,9 @@ export const GENERAL_REQUIRED_COURSES: GeneralRequiredCourseRule[] = [
   { name: 'Essential English', from: 2023, college: 'all', freshman: 1, transfer: 0 },
 ];
 
+/** 외국인학생 면제 과목 (홈페이지 목록 그대로. 그 밖의 과목은 종합정보 비고에 '외국인학생 면제'가 있을 때만) */
+export const FOREIGN_EXEMPT_COURSES = ['채플', '성서관련', '기독관련', '글쓰기의기초', '컴퓨팅사고와SW코딩', 'Essential English'];
+
 /** 이 학생에게 필요한 교양필수 과목 수. 해당 없으면 0, 판단할 수 없으면 null. 같은 이름이 대학별로 나뉘면 맞는 쪽 */
 export function requiredCourseCount(name: string, ctx: StudentContext): number | null {
   const rules = GENERAL_REQUIRED_COURSES.filter(r => r.name === name);
@@ -116,6 +124,12 @@ export const EXTRA_CURRICULAR: YearRange<{ points: number; semesters: number | n
   { from: 2020, value: { points: 300, semesters: null } },
 ];
 
+/** 비교과 졸업인증 예외 (편입·외국인·장애학생·아노덴, 2016학번까지). 학번이나 입학구분을 모르면 예외로 단정하지 않음 */
+export const isExtraCurricularExempt = (ctx: StudentContext): boolean =>
+  ctx.transfer === true ||
+  !!(ctx.foreign || ctx.disabled || ctx.anoden) ||
+  (ctx.admissionYear !== null && !pickByYear(EXTRA_CURRICULAR, ctx.admissionYear));
+
 // ── 성적·학적 규정 ──────────────────────────────────────────
 
 /** 재수강 (P4915, 학사에 관한 내규 제22조의3) */
@@ -136,6 +150,7 @@ export const SEASONAL = {
   termMax: 6,
   totalMax: 21,
   minCompletedSemesters: 2, // 3학기 이상 재학 = 2학기 이상 이수
+  anodenTermMax: 9,
 };
 
 /** 조기졸업 (P4937). 6·7학기, 전학년 평점(F·재수강·포기 포함). 편입학자 불가. 2015년도 이전 입학자는 종전 규정 4.0 */
@@ -143,6 +158,7 @@ export const EARLY_GRADUATION_MIN_GPA: YearRange<number>[] = [
   { to: 2015, value: 4.0 },
   { from: 2016, value: 4.2 },
 ];
+export const ANODEN_EARLY_GRADUATION_MIN_GPA = 3.0;
 
 /** 전과 (P4924). 재학 중 1회, 총평점(F·재수강·포기 포함) 2.5 이상 또는 전입학과 전공 2과목 이수 */
 export const DEPT_TRANSFER = {
@@ -159,11 +175,18 @@ export const LEAVE = {
   specialExtra: 1, // 부득이한 사유 시 특별휴학 1학기
 };
 
-/** 다전공 (P4925·4926·4927) */
+/** 다전공 (P4925·4926·4927, 학사공지 152644·328300). 2025학년도 신입생부터 1개 이상 필수, 정원외 외국인 유학생 제외(학칙 제33조 ⑦) */
 export const MULTI_MAJOR = {
   minCompletedSemesters: 2, // 복수·융합전공 신청 자격
+  secondCredits: 36, // 복수·융합전공 하나
   minorCredits: 21,
+  specialCredits: 21, // 특화전공
+  microCredits: 9, // 마이크로전공
+  requiredFrom: 2025,
 };
+
+/** 외국인 학생 졸업인증: TOPIK 4급 이상 또는 국제교류원 한국어시험 통과 (학사에 관한 내규 제12조의3) */
+export const FOREIGN_KOREAN_TEST_FROM = 2022;
 
 // ── 주제별 안내 (화면 표시용 요약) ──────────────────────────
 
@@ -185,8 +208,11 @@ export const RULE_TOPICS: RuleTopic[] = [
       '140학점, 2015학번부터 130학점 이상 (아노덴인재대학 120학점)',
       '교양 최소 35학점, 최대 인정 학점은 학번별(2017~2022학번 49, 2023학번부터 45). 초과분은 졸업학점 불인정',
       '교양필수와 학과 전공필수 이수. 전공필수는 입학학번 교과과정 기준(전과·복수전공은 승인 당시 기준)',
+      '2025학년도 신입생부터 다전공 1개 이상 필수 (정원외 외국인 유학생 제외)',
+      '편입생은 계열공통 대신 그 학점만큼 전공을 추가 이수. 학사편입생은 교양 이수 불필요',
+      '외국인 학생은 2022학번부터 TOPIK 4급 이상 또는 국제교류원 한국어시험 통과',
     ],
-    regulation: '학사에 관한 내규 제12조, 제12조의2',
+    regulation: '학칙 제33조, 학사에 관한 내규 제12조·제12조의2·제12조의3, 편입학에 관한 시행세칙 제3조',
   },
   {
     id: 'extracurricular',
@@ -287,6 +313,7 @@ export const RULE_TOPICS: RuleTopic[] = [
       '복수·융합전공은 2학기 이상 마친 뒤 매 학기 복수전공 신청 기간에 신청',
       '복수전공은 해당 학과가 정한 전공학점·전공필수와 졸업논문 이수. 등록금은 많은 쪽',
       '부전공은 해당 학과 전공 21학점 이상. 복수전공 포기 시 부전공으로 전환 가능',
+      '복수·융합전공 36학점, 특화전공 21학점, 마이크로전공 9학점 이상',
     ],
     regulation: '복수전공에 관한 시행세칙, 융합전공 시행세칙, 학사에 관한 내규 제14조',
   },
@@ -321,7 +348,7 @@ export function rulesFor(ctx: StudentContext): StudentRules {
     graduationCredits: pickByYear(GRADUATION_CREDITS, y),
     generalCredits: pickByYear(GENERAL_CREDITS, y),
     graduationCreditPdf: pickByYear(GRADUATION_CREDIT_PDFS, y),
-    extraCurricular: ctx.transfer ? null : pickByYear(EXTRA_CURRICULAR, y),
+    extraCurricular: isExtraCurricularExempt(ctx) ? null : pickByYear(EXTRA_CURRICULAR, y),
     earlyGraduation: {
       allowed: ctx.transfer === null ? null : !ctx.transfer,
       minGpa: pickByYear(EARLY_GRADUATION_MIN_GPA, y),

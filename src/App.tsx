@@ -17,34 +17,12 @@ import { useLmsSync, refreshDeadlineReminders, type SyncOptions } from './hooks/
 import { isSameNoticeTitle } from './utils/noticeMatch';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
 import { backgroundCheckSources, deptSourcesToEnable, followedSources } from './data/schoolSources';
+import { confirmedMultiMajorDepts, isTransferStudent } from './utils/studentRecord';
+import { publicScheduleAlertOverrides, stripPrivateConfig } from './utils/privateConfig';
 
 /** 기록에서 고른 출처 id만 */
 const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
   Object.fromEntries(Object.entries(r || {}).filter(([k]) => ids.has(k)));
-
-/** 공개 학사일정(hp_schedule_*) 알림 오버라이드만 남기고 개인 일정(hs_period_*, er_*) 제거 (M-2) */
-function publicScheduleAlertOverrides(
-  overrides: Record<string, boolean> | undefined
-): Record<string, boolean> | undefined {
-  if (!overrides) return undefined;
-  const kept = Object.fromEntries(Object.entries(overrides).filter(([k]) => k.startsWith('hp_schedule_')));
-  return Object.keys(kept).length > 0 ? kept : undefined;
-}
-
-/** 로그아웃·타 계정 전환 시 이전 계정의 학과 자동 추적·과목 색·개인 일정 알림 설정을 제거 (M-2) */
-function stripPrivateConfig(cfg: UserConfig, clearUserId: boolean): UserConfig {
-  const autoDept = cfg.schoolDeptAuto;
-  const dropDept = (list: string[] | undefined) => (autoDept && list ? list.filter(id => id !== autoDept) : list);
-  return {
-    ...cfg,
-    userId: clearUserId ? '' : cfg.userId,
-    schoolDeptAuto: undefined,
-    schoolBoardAlerts: dropDept(cfg.schoolBoardAlerts),
-    schoolBoardSubscribed: dropDept(cfg.schoolBoardSubscribed),
-    courseColorOverrides: undefined,
-    scheduleAlertOverrides: publicScheduleAlertOverrides(cfg.scheduleAlertOverrides),
-  };
-}
 import {
   configureBackgroundSync,
   restoreLmsSession,
@@ -1340,6 +1318,7 @@ export const App: React.FC = () => {
         seasonalTerm: seasonalQueryTerm(events, now),
         seasonalGradesTerm: seasonalGradesTerm(stateRef.current.academicData, events, now),
         nextTerm: termStatus(events, now).next,
+        transfer: isTransferStudent(stateRef.current.academicData?.studentRecord) === true,
       });
       if (!isSameAuth()) {
         debugLog('academic', '학사 동기화 결과 버림 (로그아웃·계정 전환)');
@@ -1562,13 +1541,17 @@ export const App: React.FC = () => {
   // ---------- 학교 새 글 출처 ----------
   // 학적(종합정보)·LMS 학과 이름으로 내 학과 게시판을 찾아 켬 (자동 추적). 학생이 끈 게시판은 다시 켜지 않음
   const studentRecord = state.academicData?.studentRecord;
+  // 확정된 복수·부전공 학과 포함. 배열은 렌더마다 새로 생기므로 문자열로 비교
+  const multiMajorDepts = confirmedMultiMajorDepts(state.academicData?.majorRequests).join('|');
   useEffect(() => {
     if (!config) return;
-    const r = deptSourcesToEnable(config.schoolDeptAuto, studentRecord?.dept, studentRecord?.major, state.profile?.dept);
+    const r = deptSourcesToEnable(
+      config.schoolDeptAuto, studentRecord?.dept, studentRecord?.major, state.profile?.dept, ...multiMajorDepts.split('|')
+    );
     if (!r) return;
     const cur = config.schoolBoardAlerts || [];
     updateConfig({ schoolBoardAlerts: [...cur, ...r.add.filter(id => !cur.includes(id))], schoolDeptAuto: r.key });
-  }, [config?.schoolDeptAuto, studentRecord?.dept, studentRecord?.major, state.profile?.dept, updateConfig]);
+  }, [config?.schoolDeptAuto, studentRecord?.dept, studentRecord?.major, state.profile?.dept, multiMajorDepts, updateConfig]);
 
   // 출처를 켜거나 끄면: 새로 켠 출처만 바로 받고, 끈 출처의 글은 지움 (다른 출처는 받는 간격 그대로).
   // 공지 동기화가 끝날 때(noticesFetchedAt)도 다시 봄: 동기화가 이전 설정으로 돌아 켠 출처가 빠졌거나 끈 출처가 남았을 수 있음
@@ -2672,7 +2655,7 @@ export const App: React.FC = () => {
               config={config}
               onUpdate={updateConfig}
               onToast={showToast}
-              deptNames={[state.academicData?.studentRecord?.dept, state.academicData?.studentRecord?.major, state.profile?.dept]}
+              deptNames={[state.academicData?.studentRecord?.dept, state.academicData?.studentRecord?.major, state.profile?.dept, ...confirmedMultiMajorDepts(state.academicData?.majorRequests)]}
             />
           )}
           {topSubpage === 'widget' && <WidgetView state={state} colors={colors} />}

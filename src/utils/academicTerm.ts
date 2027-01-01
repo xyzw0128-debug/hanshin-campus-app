@@ -1,4 +1,5 @@
 import type { ClassAttendance, AttendanceTerm, AcademicData, AcademicEvent, ApplicationPeriod, CurrentTermGrades, HomepageData, TermRef, TimetableItem } from '../types';
+import { isOldMajorRequest } from './studentRecord';
 
 /**
  * 지금이 학기 중인지 계절학기인지 방학인지, 수강신청 기간이 언제인지를 학사일정(홈페이지)과 종합정보 `[수업]` 기간으로 판단한다.
@@ -401,7 +402,9 @@ export function dueParts({ events, academic, phonebookAt, nowMs }: AutoSyncInput
     }
 
     if (windowsDue(periodWindows(events, academic.applicationPeriods, GRADE_RE, /특별\s*교육|입력|장학/), at.grades, nowMs)) out.push('grades');
-    if (windowsDue(periodWindows(events, academic.applicationPeriods, TUITION_RE, /생활관|기숙사|성빈|입사|결과|조회|확인/), at.tuition, nowMs)) out.push('tuition');
+    // v2.0.1까지 저장한 다전공 자료는 포기 여부가 틀려 한 번 다시 받음 (학적은 tuition 묶음에 있음)
+    const oldMajors = !!academic.majorRequests?.some(isOldMajorRequest) && notToday(at.tuition);
+    if (oldMajors || windowsDue(periodWindows(events, academic.applicationPeriods, TUITION_RE, /생활관|기숙사|성빈|입사|결과|조회|확인/), at.tuition, nowMs)) out.push('tuition');
     if (nowMs - (at.periods || 0) >= WEEK_MS) out.push('periods');
 
     const attend: DateWindow[] = [];
@@ -434,6 +437,8 @@ export function mergeAcademic(prev: AcademicData | undefined, fetched: FetchedAc
     if (v === undefined || v === null || k === 'timetable' || k === 'tuition' || k === 'currentTermGrades' || k === 'seasonalGrades' || k === 'fetchedTimes') continue;
     target[k] = v;
   }
+  // 졸업 기준만 받고 성적을 못 받으면 취득학점이 모두 0이라, 이미 계산해 둔 진단을 남김
+  if (f.graduation && !f.graduation.creditsComputed && prev?.graduation?.creditsComputed) next.graduation = prev.graduation;
   // 학기가 바뀌어 덮어쓰게 될 시간표는 지난 시간표로 옮겨 둠
   const keep = (term: TermRef | undefined, items: TimetableItem[] | undefined) => {
     if (term && items?.length) next.pastTimetables = { ...next.pastTimetables, [termKey(term)]: { fetchedAt: nowMs, items } };

@@ -10,7 +10,9 @@ import type {
 } from '../../types';
 import { launchCampusApp } from '../../utils/campusLauncher';
 import { checkAcademicWarnings, findRetakeCandidates } from '../../utils/gradeChecks';
-import { buildStudentContext, reviewGraduation } from '../../utils/graduationCheck';
+import { adjustGraduation, multiMajorAreas, multiMajorDuty, reviewGraduation, studentContextOf } from '../../utils/graduationCheck';
+import { FOREIGN_KOREAN_TEST_FROM, isExtraCurricularExempt, MULTI_MAJOR } from '../../data/academicRules';
+import { activeMultiMajors, hasSecondMajor } from '../../utils/studentRecord';
 import { gradeNotices, homepageEvents, termLabel } from '../../utils/academicTerm';
 import { filterStudentPeriods } from '../../utils/applicationPeriods';
 import { useNow } from '../../hooks/useNow';
@@ -43,6 +45,29 @@ export type MeDetailScreen =
   | 'rules'
   | 'periods'
   | 'library';
+
+/** 졸업 필수 요건 한 줄. none = 해당 없음(충족·미충족을 따지지 않음) */
+const RequirementRow: React.FC<{
+  name: string;
+  desc: string;
+  state: 'ok' | 'left' | 'unknown' | 'none';
+  badge: string;
+}> = ({ name, desc, state, badge }) => (
+  <div className="py-3 flex items-center gap-3">
+    <span
+      className={`w-[26px] h-[26px] rounded-full grid place-items-center shrink-0 ${
+        state === 'ok' ? 'bg-ok-soft text-ok' : state === 'left' ? 'bg-soon-soft text-soon-ink' : 'bg-surface-2 text-ink-2'
+      }`}
+    >
+      <V2Icon name={state === 'ok' ? 'check' : state === 'left' ? 'clock' : 'info'} size={15} />
+    </span>
+    <div className="flex-1 min-w-0">
+      <b className="block text-[14.5px] font-medium text-ink">{name}</b>
+      <span className="block text-[12px] text-ink-2 truncate">{desc}</span>
+    </div>
+    <Badge tone={state === 'ok' ? 'ok' : state === 'left' ? 'soon' : 'line'}>{badge}</Badge>
+  </div>
+);
 
 const QUICK_LINKS: ReadonlyArray<{
   id: 'attendance' | 'library' | 'sugang' | 'lms' | 'portal';
@@ -119,8 +144,19 @@ export const MeView: React.FC<MeViewProps> = ({
   const nowMs = now.getTime();
   const academic: AcademicData | undefined = state.academicData;
   const grades = academic?.gradeSummary || null;
-  const grad = academic?.graduation || null;
   const record = academic?.studentRecord || null;
+  const studentCtx = useMemo(() => studentContextOf(profile.studentNo, academic, config), [profile.studentNo, academic, config.foreignStudent, config.disabledStudent]);
+  const { grad, transfer: transferCredits } = useMemo(
+    () => adjustGraduation(academic?.graduation, grades, record, studentCtx, academic?.transferCredits),
+    [academic?.graduation, academic?.transferCredits, grades, record, studentCtx],
+  );
+  const multiAreas = useMemo(
+    // 다른 영역의 학점을 계산하지 못했으면(0) 다전공만 따로 세지 않음
+    () => multiMajorAreas(academic?.majorRequests, grad?.creditsComputed ? grades : null, transferCredits?.state === 'added' ? academic?.transferCredits : undefined),
+    [academic?.majorRequests, academic?.transferCredits, grad?.creditsComputed, grades, transferCredits?.state],
+  );
+  const multiDuty = multiMajorDuty(studentCtx, academic?.majorRequests, multiAreas);
+  const koreanTest = !!studentCtx.foreign && (studentCtx.admissionYear || 0) >= FOREIGN_KOREAN_TEST_FROM;
   const mileage = academic?.nonsubjectMileage;
   const loans = academic?.libraryLoans?.loans || [];
 
@@ -149,10 +185,17 @@ export const MeView: React.FC<MeViewProps> = ({
     return () => document.removeEventListener('visibilitychange', onHidden);
   }, []);
 
-  const review = useMemo(
-    () => reviewGraduation(grad, grades, record, buildStudentContext(profile.studentNo, record)),
-    [grad, grades, record, profile.studentNo],
-  );
+  const review = useMemo(() => reviewGraduation(grad, grades, record, studentCtx), [grad, grades, record, studentCtx]);
+  // 필수 요건: 해당 없는 과목은 빼고, 판단할 수 없는 과목은 '확인 필요'로 남김
+  const shownCourses = (review?.requiredCourses || []).filter(c => c.applies !== false);
+  const hiddenCourses = (review?.requiredCourses.length || 0) - shownCourses.length;
+  // 비교과: 이룸 마일리지를 먼저 쓰고, 없으면 종합정보 졸업진단의 점수
+  const extra = review?.extraCurricular;
+  const extraExempt = isExtraCurricularExempt(studentCtx);
+  const extraEarned = mileage?.earned ?? extra?.points ?? 0;
+  const extraRequired = mileage?.required ?? 300;
+  const extraMet = extra?.met === true || extraEarned >= extraRequired;
+  const showExtra = !!mileage || (extra?.points ?? null) !== null;
   const totalCred = review?.creditsComputed ? review.credits.find(c => c.key === 'total') : undefined;
   const retakeList = useMemo(() => findRetakeCandidates(grades), [grades]);
   const warnings = useMemo(() => checkAcademicWarnings(grades), [grades]);
@@ -166,38 +209,49 @@ export const MeView: React.FC<MeViewProps> = ({
   // 졸업 영역 막대 계산
   const gradAreas = useMemo(() => {
     if (!grad) return [];
-    const list = [
+    const list: { label: string; acquired: number; required: number; color: string; note?: string }[] = [
       { label: '전공', acquired: grad.majorAcquiredCredits, required: grad.majorRequiredCredits, color: 'var(--area-1)' },
       {
         label: '교양',
         acquired: grad.generalAcquiredCredits,
         required: grad.generalRequiredCredits,
         color: 'var(--area-2)',
-        note: grad.generalMaxCredits ? `최대 ${grad.generalMaxCredits}학점까지 인정` : undefined,
+        note: [
+          studentCtx.bachelorTransfer && '학사편입생은 교양을 이수하지 않아도 돼요',
+          grad.generalMaxCredits && `최대 ${grad.generalMaxCredits}학점까지 인정`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
       },
     ];
-    if (grad.commonRequiredCredits && grad.commonRequiredCredits > 0) {
+    if (grad.commonRequiredCredits || grad.commonAcquiredCredits) {
       list.push({
         label: '계열공통',
         acquired: grad.commonAcquiredCredits || 0,
-        required: grad.commonRequiredCredits,
+        required: grad.commonRequiredCredits || 0,
         color: 'var(--area-3)',
       });
     }
+    for (const m of multiAreas) {
+      list.push({ label: m.label, acquired: m.acquired, required: m.required, color: 'var(--area-5)', note: m.depts.join(', ') });
+    }
+    const multiAcquired = multiAreas.reduce((a, m) => a + m.acquired, 0);
+    const multiRequired = multiAreas.reduce((a, m) => a + m.required, 0);
     list.push({
       label: '기타(일반선택)',
-      acquired: grad.otherAcquiredCredits,
+      acquired: Math.round(Math.max(0, grad.otherAcquiredCredits - multiAcquired) * 10) / 10,
       required: Math.max(
         0,
         grad.totalRequiredCredits -
           grad.majorRequiredCredits -
           grad.generalRequiredCredits -
-          (grad.commonRequiredCredits || 0),
+          (grad.commonRequiredCredits || 0) -
+          multiRequired,
       ),
       color: 'var(--area-4)',
     });
     return list;
-  }, [grad]);
+  }, [grad, multiAreas, studentCtx.bachelorTransfer]);
 
   const gpaChartTerms = useMemo(() => {
     if (!grades?.semesters?.length) return [];
@@ -221,7 +275,7 @@ export const MeView: React.FC<MeViewProps> = ({
     [schedule, nowMs],
   );
   /** 취소하지 않은 다전공 신청. 아직 안 받았으면 null */
-  const activeMajors = academic?.majorRequests ? academic.majorRequests.filter(m => !m.cancelled) : null;
+  const activeMajors = academic?.majorRequests ? activeMultiMajors(academic.majorRequests) : null;
   const openRuleTopic = (topic: RuleTopicId) => {
     setRuleFocus(topic);
     setRuleFrom(screen);
@@ -321,7 +375,7 @@ export const MeView: React.FC<MeViewProps> = ({
             {mileage ? mileage.earned : '-'}
             <small className="text-[12px] text-ink-3 font-medium">
               {' '}
-              /{mileage?.required ?? 300}
+              {extraExempt ? '점' : `/${mileage?.required ?? 300}`}
             </small>
           </b>
           <span className="text-[11px] text-ink-2">비교과 마일리지</span>
@@ -650,7 +704,7 @@ export const MeView: React.FC<MeViewProps> = ({
                                     {sub.compDiv} · {sub.credits}학점
                                   </span>
                                   <span className="w-9 text-right text-[15px] font-bold text-ink shrink-0">
-                                    {isMasked ? '••' : sub.grade}
+                                    {isMasked ? '••' : sub.grade || <span className="text-[11px] font-normal text-ink-3">미확정</span>}
                                   </span>
                                 </div>
                               ))}
@@ -761,6 +815,11 @@ export const MeView: React.FC<MeViewProps> = ({
             />
           ) : (
             <div>
+              {grad.criteriaMissing && (
+                <NoticeBanner tone="warn" className="!mt-1 mb-3">
+                  종합정보에서 내 졸업 기준을 받지 못해 기준 학점과 진행률이 실제와 다를 수 있어요. 학과나 교무팀에 확인하세요.
+                </NoticeBanner>
+              )}
               <div className="mx-4 mt-2">
                 <div className="flex items-baseline gap-1.5 mb-2.5">
                   <b className="text-[40px] leading-[44px] font-bold tracking-[-0.03em] text-ink">
@@ -775,7 +834,12 @@ export const MeView: React.FC<MeViewProps> = ({
                 <CreditRuler
                   acquired={grad.totalAcquiredCredits}
                   required={grad.totalRequiredCredits}
-                  areas={gradAreas.map(a => ({ label: a.label, acquired: a.acquired, color: a.color }))}
+                  areas={gradAreas.map(a => ({
+                    label: a.label,
+                    // 교양은 상한까지만 그려 합계 표시와 맞춤
+                    acquired: a.label === '교양' && grad.generalMaxCredits ? Math.min(a.acquired, grad.generalMaxCredits) : a.acquired,
+                    color: a.color,
+                  }))}
                 />
 
                 {/* 영역별 상세 막대 */}
@@ -791,7 +855,7 @@ export const MeView: React.FC<MeViewProps> = ({
                         <span className="flex-1 text-[15px] font-medium text-ink">{a.label}</span>
                         <span className="text-[15px] font-semibold text-ink">
                           {a.acquired}
-                          <small className="text-[12px] text-ink-3 font-medium"> / {a.required}</small>
+                          <small className="text-[12px] text-ink-3 font-medium">{a.required > 0 ? ` / ${a.required}` : '학점'}</small>
                         </span>
                       </div>
                       <div className="mt-2 ml-5 h-1 rounded-full bg-surface-2 overflow-hidden">
@@ -809,56 +873,81 @@ export const MeView: React.FC<MeViewProps> = ({
                 </div>
               </div>
 
-              {/* 필수 요건 (종합정보 requiredCourses + 이룸 마일리지 연동) */}
-              {(grad.requiredCourses?.length || mileage) && (
+              {transferCredits && (
+                <NoticeBanner tone="info" icon="info" className="mt-4">
+                  {transferCredits.state === 'added'
+                    ? `편입 때 인정받은 ${transferCredits.credits}학점을 포함했어요.`
+                    : `편입 때 인정받은 ${transferCredits.credits}학점은 종합정보 총 취득학점과 맞지 않아 진행률에 더하지 않았어요. 종합정보의 학업성적확인서에서 확인하세요.`}
+                  {(academic?.graduation?.commonRequiredCredits || 0) > 0 &&
+                    ' 편입생은 계열공통 대신 그 학점만큼 전공을 더 들어야 해서 전공 기준에 합쳤어요.'}
+                </NoticeBanner>
+              )}
+              {review && review.unlistedCredits > 0 && transferCredits?.state !== 'separate' && (
+                <NoticeBanner tone="info" icon="info" className="mt-4">
+                  종합정보 총 취득학점은 {grades?.totalAcquiredCredits}학점이에요. 이 중{' '}
+                  <b className="text-ink font-semibold">{review.unlistedCredits}학점</b>은 과목 목록에 없어 위 진행률에 넣지 못했어요. 편입 때
+                  인정받은 학점일 수 있어요.
+                </NoticeBanner>
+              )}
+              {activeMajors && activeMajors.length > 0 && (
+                <NoticeBanner tone="info" icon="branch" className="mt-4">
+                  {multiAreas.length > 0
+                    ? '다전공 학점은 성적의 이수구분(복필·복선·부전 등)으로 셌어요. 이수구분이 아직 바뀌지 않은 과목은 빠져 있어요. 전공필수와 졸업논문은 따로 확인하세요.'
+                    : '다전공 이수 요건은 위 진행률에 포함되지 않아요. 학점과 전공필수는 따로 확인하세요.'}
+                  {hasSecondMajor(activeMajors) &&
+                    (grad.multiMajorText
+                      ? ` 복수전공 기준: ${grad.multiMajorText}`
+                      : ' 전공·계열공통 기준은 단일전공 값일 수 있어요. 복수·융합전공을 하면 주전공 기준이 더 낮아져요.')}
+                  {hasSecondMajor(activeMajors) &&
+                    (studentCtx.admissionYear || 0) >= 2023 &&
+                    ' 제2전공의 계열공통 과목도 계열공통으로 세요.'}
+                </NoticeBanner>
+              )}
+
+              {/* 필수 요건: 학번·소속·입학구분으로 해당 여부를 가린 결과(reviewGraduation)를 씀 */}
+              {(shownCourses.length > 0 || showExtra || multiDuty || koreanTest) && (
                 <>
                   <SectionLabel>필수 요건</SectionLabel>
                   <div className="mx-4 divide-y divide-line border-t border-line">
-                    {mileage && (
-                      <div className="py-3 flex items-center gap-3">
-                        <span
-                          className={`w-[26px] h-[26px] rounded-full grid place-items-center shrink-0 ${
-                            mileage.earned >= mileage.required
-                              ? 'bg-ok-soft text-ok'
-                              : 'bg-soon-soft text-soon-ink'
-                          }`}
-                        >
-                          <V2Icon name={mileage.earned >= mileage.required ? 'check' : 'clock'} size={15} />
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <b className="block text-[14.5px] font-medium text-ink">비교과 마일리지</b>
-                          <span className="block text-[12px] text-ink-2">이룸 교내비교과 누적 적립</span>
-                        </div>
-                        <Badge tone={mileage.earned >= mileage.required ? 'ok' : 'soon'}>
-                          {mileage.earned}/{mileage.required}
-                        </Badge>
-                      </div>
+                    {showExtra && (
+                      <RequirementRow
+                        name="비교과 마일리지"
+                        desc={extraExempt ? '비교과 졸업인증 대상이 아니에요' : '이룸 교내비교과 누적 적립'}
+                        state={extraExempt ? 'none' : extraMet ? 'ok' : 'left'}
+                        badge={extraExempt ? `${extraEarned}점` : `${extraEarned}/${extraRequired}`}
+                      />
                     )}
-                    {(grad.requiredCourses || []).map((req, idx) => {
-                      const ok = (req.completedCount ?? 0) > 0 && !/미충족|미이수/.test(req.earned || '');
-                      return (
-                        <div key={`${req.name}-${idx}`} className="py-3 flex items-center gap-3">
-                          <span
-                            className={`w-[26px] h-[26px] rounded-full grid place-items-center shrink-0 ${
-                              ok ? 'bg-ok-soft text-ok' : 'bg-soon-soft text-soon-ink'
-                            }`}
-                          >
-                            <V2Icon name={ok ? 'check' : 'clock'} size={15} />
-                          </span>
-                          <div className="flex-1 min-w-0">
-                            <b className="block text-[14.5px] font-medium text-ink">{req.name}</b>
-                            <span className="block text-[12px] text-ink-2 truncate">
-                              {req.category}
-                              {req.note ? ` · ${req.note}` : ''}
-                            </span>
-                          </div>
-                          <Badge tone={ok ? 'ok' : 'line'}>
-                            {req.earned || (req.completedCount !== null ? `${req.completedCount}${req.unit || ''}` : '-')}
-                          </Badge>
-                        </div>
-                      );
-                    })}
+                    {multiDuty && (
+                      <RequirementRow
+                        name="다전공 1개 이상"
+                        desc={`${MULTI_MAJOR.requiredFrom}학번부터 졸업 필수`}
+                        state={multiDuty === 'met' ? 'ok' : multiDuty === 'unknown' ? 'unknown' : 'left'}
+                        badge={{ met: '학점 충족', progress: '이수 중', none: '신청 필요', unknown: '확인 필요' }[multiDuty]}
+                      />
+                    )}
+                    {koreanTest && (
+                      <RequirementRow
+                        name="한국어능력시험"
+                        desc="TOPIK 4급 이상 또는 교내 한국어시험 통과"
+                        state="unknown"
+                        badge="확인 필요"
+                      />
+                    )}
+                    {shownCourses.map((c, idx) => (
+                      <RequirementRow
+                        key={`${c.name}-${idx}`}
+                        name={c.name}
+                        desc={`${c.category}${c.note ? ` · ${c.note}` : ''}`}
+                        state={c.remaining === null ? 'unknown' : c.remaining === 0 ? 'ok' : 'left'}
+                        badge={c.remaining === null ? '확인 필요' : `${c.completedCount}/${c.requiredCount}과목`}
+                      />
+                    ))}
                   </div>
+                  {hiddenCourses > 0 && (
+                    <p className="px-4 pt-2 text-[12px] leading-[18px] text-ink-2 break-keep">
+                      내 학번·소속·입학 구분에 해당하지 않는 과목 {hiddenCourses}개는 뺐어요.
+                    </p>
+                  )}
                 </>
               )}
 
@@ -879,7 +968,7 @@ export const MeView: React.FC<MeViewProps> = ({
                     {activeMajors && activeMajors.length > 0
                       ? activeMajors.every(m => m.confirmed)
                         ? '이수 확정'
-                        : '신청 처리 중'
+                        : '신청함 · 이수 여부는 아직 확정되지 않았어요'
                       : '신청 기간과 이수 기준을 볼 수 있어요'}
                   </span>
                 </div>
@@ -894,7 +983,7 @@ export const MeView: React.FC<MeViewProps> = ({
 
               {grad.generalMaxCredits > 0 && (
                 <NoticeBanner tone="info" icon="info" className="mt-4">
-                  교양은 {grad.generalRequiredCredits}학점이 기준이며 최대{' '}
+                  교양은 {grad.generalRequiredCredits > 0 ? `${grad.generalRequiredCredits}학점이 기준이며 ` : ''}최대{' '}
                   <b className="text-ink font-semibold">{grad.generalMaxCredits}학점</b>까지 졸업 학점으로 인정돼요. 최대를 넘긴 교양은 졸업 학점에 들어가지 않아요.
                 </NoticeBanner>
               )}

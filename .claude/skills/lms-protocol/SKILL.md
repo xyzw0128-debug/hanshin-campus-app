@@ -60,6 +60,7 @@ user-invocable: false
 | `um72_0272005` | 성적 (`getGrades`) |
 | `ul72_0272017` | 시간표 (`getTimetable`) |
 | `um72_0272004` | 졸업 진단 (`getGraduationDiagnosis`) |
+| `us99_0299023` | 편입 인정학점 (`getTransferCredits`, 편입생만) |
 
 각 `get*` 메서드는 세션 초기화 후 `*AfterInit`을 호출하는 2단 구조다.
 
