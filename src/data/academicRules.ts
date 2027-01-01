@@ -19,6 +19,11 @@ export interface StudentContext {
   admissionYear: number | null; // 학번 앞 4자리
   transfer: boolean | null; // 편입생
   theology: boolean | null; // 신학대학 소속
+  // 아래는 해당할 때만 true (학적의 입학구분·학과 이름으로 확인된 경우)
+  bachelorTransfer?: boolean; // 학사편입: 교양 이수 불필요
+  foreign?: boolean; // 외국인특별전형
+  disabled?: boolean; // 장애학생 전형: 비교과 졸업인증 예외
+  anoden?: boolean; // 아노덴인재대학
 }
 
 /** 학번 구간 (from·to 포함, 없으면 끝이 열림) */
@@ -88,6 +93,9 @@ export const GENERAL_REQUIRED_COURSES: GeneralRequiredCourseRule[] = [
   { name: 'Essential English', from: 2023, college: 'all', freshman: 1, transfer: 0 },
 ];
 
+/** 외국인학생 면제 과목 (홈페이지 목록 그대로. 그 밖의 과목은 종합정보 비고에 '외국인학생 면제'가 있을 때만) */
+export const FOREIGN_EXEMPT_COURSES = ['채플', '성서관련', '기독관련', '글쓰기의기초', '컴퓨팅사고와SW코딩', 'Essential English'];
+
 /** 이 학생에게 필요한 교양필수 과목 수. 해당 없으면 0, 판단할 수 없으면 null. 같은 이름이 대학별로 나뉘면 맞는 쪽 */
 export function requiredCourseCount(name: string, ctx: StudentContext): number | null {
   const rules = GENERAL_REQUIRED_COURSES.filter(r => r.name === name);
@@ -116,6 +124,12 @@ export const EXTRA_CURRICULAR: YearRange<{ points: number; semesters: number | n
   { from: 2020, value: { points: 300, semesters: null } },
 ];
 
+/** 비교과 졸업인증 예외 (편입·외국인·장애학생·아노덴, 2016학번까지). 학번이나 입학구분을 모르면 예외로 단정하지 않음 */
+export const isExtraCurricularExempt = (ctx: StudentContext): boolean =>
+  ctx.transfer === true ||
+  !!(ctx.foreign || ctx.disabled || ctx.anoden) ||
+  (ctx.admissionYear !== null && !pickByYear(EXTRA_CURRICULAR, ctx.admissionYear));
+
 // ── 성적·학적 규정 ──────────────────────────────────────────
 
 /** 재수강 (P4915, 학사에 관한 내규 제22조의3) */
@@ -136,6 +150,7 @@ export const SEASONAL = {
   termMax: 6,
   totalMax: 21,
   minCompletedSemesters: 2, // 3학기 이상 재학 = 2학기 이상 이수
+  anodenTermMax: 9,
 };
 
 /** 조기졸업 (P4937). 6·7학기, 전학년 평점(F·재수강·포기 포함). 편입학자 불가. 2015년도 이전 입학자는 종전 규정 4.0 */
@@ -143,6 +158,7 @@ export const EARLY_GRADUATION_MIN_GPA: YearRange<number>[] = [
   { to: 2015, value: 4.0 },
   { from: 2016, value: 4.2 },
 ];
+export const ANODEN_EARLY_GRADUATION_MIN_GPA = 3.0;
 
 /** 전과 (P4924). 재학 중 1회, 총평점(F·재수강·포기 포함) 2.5 이상 또는 전입학과 전공 2과목 이수 */
 export const DEPT_TRANSFER = {
@@ -321,7 +337,7 @@ export function rulesFor(ctx: StudentContext): StudentRules {
     graduationCredits: pickByYear(GRADUATION_CREDITS, y),
     generalCredits: pickByYear(GENERAL_CREDITS, y),
     graduationCreditPdf: pickByYear(GRADUATION_CREDIT_PDFS, y),
-    extraCurricular: ctx.transfer ? null : pickByYear(EXTRA_CURRICULAR, y),
+    extraCurricular: isExtraCurricularExempt(ctx) ? null : pickByYear(EXTRA_CURRICULAR, y),
     earlyGraduation: {
       allowed: ctx.transfer === null ? null : !ctx.transfer,
       minGpa: pickByYear(EARLY_GRADUATION_MIN_GPA, y),

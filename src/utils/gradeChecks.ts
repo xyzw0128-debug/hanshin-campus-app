@@ -1,5 +1,5 @@
 import type { GradeSubject, GradeSummary, SemesterGrade, StudentRecord } from '../types';
-import { ACADEMIC_WARNING, DEPT_TRANSFER, EARLY_GRADUATION_MIN_GPA, RETAKE, SEASONAL, pickByYear } from '../data/academicRules';
+import { ACADEMIC_WARNING, ANODEN_EARLY_GRADUATION_MIN_GPA, DEPT_TRANSFER, EARLY_GRADUATION_MIN_GPA, RETAKE, SEASONAL, pickByYear } from '../data/academicRules';
 
 /**
  * 기존 성적 데이터(um72_0272005)로 하는 학사 규정 점검. 새 요청 없음.
@@ -89,7 +89,8 @@ export function findRetakeCandidates(summary: GradeSummary | null | undefined): 
     if (latest.retake) continue;
     const grade = latest.grade.trim().toUpperCase();
     if (!RETAKE_ELIGIBLE_GRADES.includes(grade)) continue;
-    const required = /필수/.test(latest.compDiv);
+    // 종합정보는 '전필'·'교필'처럼 줄여서 주기도 함
+    const required = /필수|필$/.test(latest.compDiv.trim());
     const retakesLeft = required ? null : Math.max(0, RETAKE_MAX_TIMES - (times - 1));
     if (retakesLeft === 0) continue;
     out.push({
@@ -132,6 +133,8 @@ export function checkAcademicWarnings(summary: GradeSummary | null | undefined):
   };
 }
 
+const isAnoden = (record?: StudentRecord | null) => /아노덴/.test(`${record?.dept || ''} ${record?.major || ''}`);
+
 export interface GpaStanding {
   gpa: number; // 누적 평점(성적조회 총평점)
   transferEligible: boolean; // 전과 평점 기준(2.5) 충족. 전입학과 전공 2과목 이수로도 가능
@@ -150,7 +153,9 @@ export function checkGpaStanding(
   admissionYear?: number
 ): GpaStanding {
   const gpa = Number(summary?.totalGpa) || 0;
-  const minGpa = pickByYear(EARLY_GRADUATION_MIN_GPA, admissionYear) ?? pickByYear(EARLY_GRADUATION_MIN_GPA, 9999)!;
+  const minGpa = isAnoden(record)
+    ? ANODEN_EARLY_GRADUATION_MIN_GPA
+    : pickByYear(EARLY_GRADUATION_MIN_GPA, admissionYear) ?? pickByYear(EARLY_GRADUATION_MIN_GPA, 9999)!;
   const completed = record?.completedSemesters || 0;
   return {
     gpa,
@@ -168,7 +173,7 @@ export function checkGpaStanding(
 export interface SeasonalSummary {
   terms: { term: string; credits: number; overTermLimit: boolean }[];
   totalCredits: number;
-  remaining: number; // 누적 한도까지 남은 학점
+  remaining: number | null; // 누적 한도까지 남은 학점. 누적 제한이 없으면(아노덴) null
   eligible: boolean | null; // 3학기 이상 재학생(2학기 이상 이수)인지. 모르면 null
 }
 
@@ -177,16 +182,19 @@ export function summarizeSeasonal(
   summary: GradeSummary | null | undefined,
   record?: StudentRecord | null
 ): SeasonalSummary {
+  const anoden = isAnoden(record);
+  const termMax = anoden ? SEASONAL.anodenTermMax : SEASONAL_TERM_LIMIT;
   const terms = (summary?.semesters || []).filter(isSeasonalSemester).map(s => {
     const credits = s.appliedCredits || s.subjects.reduce((a, x) => a + (x.credits || 0), 0);
-    return { term: termLabel(s), credits, overTermLimit: credits > SEASONAL_TERM_LIMIT };
+    return { term: termLabel(s), credits, overTermLimit: credits > termMax };
   });
   const totalCredits = terms.reduce((a, t) => a + t.credits, 0);
   const completed = record?.completedSemesters || 0;
   return {
     terms,
     totalCredits,
-    remaining: Math.max(0, SEASONAL_TOTAL_LIMIT - totalCredits),
-    eligible: completed > 0 ? completed >= SEASONAL.minCompletedSemesters : null,
+    remaining: anoden ? null : Math.max(0, SEASONAL_TOTAL_LIMIT - totalCredits),
+    // 아노덴은 1학년도 수강 가능
+    eligible: anoden ? true : completed > 0 ? completed >= SEASONAL.minCompletedSemesters : null,
   };
 }

@@ -93,12 +93,27 @@ export function parseMajorRequests(result: NexacroResult | null | undefined): Ma
   }));
 }
 
+/** 취소하지 않은 다전공. 주전공 행이 섞여 와도 뺌 */
+export const activeMultiMajors = (majors: MajorRequest[] | undefined): MajorRequest[] =>
+  (majors || []).filter(m => !m.cancelled && !/주전공|제1전공|단일전공/.test(m.type));
+
+/** 제2전공이 되는 것(복수·융합·연계전공). 이때는 제1전공 최소 학점이 단일전공보다 낮아짐. 부전공·마이크로전공 등은 아님 */
+export const hasSecondMajor = (majors: MajorRequest[] | undefined): boolean =>
+  activeMultiMajors(majors).some(m => /복수|융합|연계/.test(m.type));
+
+/** 확정된 다전공 학과 이름 (학과 게시판 자동 추적) */
+export const confirmedMultiMajorDepts = (majors: MajorRequest[] | undefined): string[] =>
+  activeMultiMajors(majors).filter(m => m.confirmed && m.dept).map(m => m.dept);
+
 /**
- * 일반휴학 누적 학기 (학칙: 통산 6학기, 편입 3학기. 창업·임신출산육아·군휴학은 제외).
+ * 일반휴학 누적 학기 (학칙: 통산 6학기, 편입 3학기. 창업·임신출산육아·군휴학은 제외, 특별휴학은 통산과 별도).
  * 학적변동의 휴학 학기 수를 더함. 학기마다 휴학 행이 따로 옴(2026-11-26 실제 이력: 연속 2학기 휴학 → 1학기짜리 2행)
  */
 export function countGeneralLeaveSemesters(changes: RecordChange[]): number {
   return changes
-    .filter(c => /휴학/.test(c.type + c.detail) && !/군|창업|임신|출산|육아/.test(c.detail))
+    .filter(c => {
+      const t = `${c.type} ${c.detail}`;
+      return /휴학/.test(t) && !/군|입대|병역|창업|임신|출산|육아|특별|취소/.test(t);
+    })
     .reduce((s, c) => s + c.leaveSemesters, 0);
 }

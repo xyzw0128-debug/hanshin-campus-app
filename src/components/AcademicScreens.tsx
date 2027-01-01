@@ -11,7 +11,7 @@ import {
   DISMISSAL_CONSECUTIVE,
 } from '../utils/gradeChecks';
 import { buildStudentContext } from '../utils/graduationCheck';
-import { countGeneralLeaveSemesters } from '../utils/studentRecord';
+import { activeMultiMajors, countGeneralLeaveSemesters } from '../utils/studentRecord';
 import { LEAVE, MULTI_MAJOR, RULE_TOPICS, RULES_CHECKED_AT, RULES_DISCLAIMER } from '../data/academicRules';
 import { openExternal } from '../services/appShell';
 import { ScheduleItem, formatRange } from './NewsViews';
@@ -176,7 +176,7 @@ export const StudyCheckScreen: React.FC<ScreenProps> = ({ data, studentNo, onOpe
             tone: standing.transferEligible ? 'ok' : undefined,
           },
           {
-            label: `조기졸업 (${standing.earlyGraduation.minGpa} 이상)`,
+            label: `조기졸업 (${standing.earlyGraduation.minGpa.toFixed(1)} 이상)`,
             value:
               standing.earlyGraduation.allowed === false
                 ? '편입학자는 대상 아님'
@@ -190,8 +190,8 @@ export const StudyCheckScreen: React.FC<ScreenProps> = ({ data, studentNo, onOpe
       <SectionLabel>계절학기</SectionLabel>
       <KvList
         items={[
-          { label: '들은 학점', value: `${seasonal.totalCredits} / ${SEASONAL_TOTAL_LIMIT}학점` },
-          { label: '남은 한도', value: `${seasonal.remaining}학점` },
+          { label: '들은 학점', value: seasonal.remaining === null ? `${seasonal.totalCredits}학점` : `${seasonal.totalCredits} / ${SEASONAL_TOTAL_LIMIT}학점` },
+          { label: '남은 한도', value: seasonal.remaining === null ? '누적 제한 없음' : `${seasonal.remaining}학점` },
         ]}
       />
       {seasonal.eligible === false && <Micro>3학기 이상 재학생부터 들을 수 있어요.</Micro>}
@@ -206,7 +206,7 @@ export const StudyCheckScreen: React.FC<ScreenProps> = ({ data, studentNo, onOpe
 
 // ---------- 다전공 ----------
 export const MultiMajorScreen: React.FC<ScreenProps> = ({ data, schedule, onOpenSchedule, onOpenRule }) => {
-  const majors = (data.majorRequests || []).filter(m => !m.cancelled);
+  const majors = activeMultiMajors(data.majorRequests);
   const multi = data.graduation?.multiMajorText;
   return (
     <div>
@@ -336,7 +336,7 @@ export const RecordScreen: React.FC<ScreenProps> = ({ data, schedule, onOpenSche
           />
           <Micro>
             {transfer === null && `편입생은 통산 ${LEAVE.generalMaxTransfer}학기예요 (입학 구분을 아직 몰라 신입 기준으로 셈). `}
-            군·창업·임신출산육아 휴학은 세지 않아요.
+            군·창업·임신출산육아·특별휴학은 세지 않아요.
           </Micro>
         </>
       )}

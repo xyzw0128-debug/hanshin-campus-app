@@ -3407,6 +3407,92 @@ console.log('\nTest 51: Graduation review...');
 }
 
 // -------------------------------------------------------------
+// Test 51-2: 특수 학적 (다전공·교직·편입·외국인·아노덴·휴학) — 가상 데이터
+// -------------------------------------------------------------
+console.log('\nTest 51-2: Special student cases...');
+{
+  const gr = await import('../src/utils/graduationCheck.ts');
+  const gc = await import('../src/utils/gradeChecks.ts');
+  const sr = await import('../src/utils/studentRecord.ts');
+  const ar = await import('../src/data/academicRules.ts');
+  const rec = o => ({ status: '재학', statusCode: '10', grade: '2', completedSemesters: 3, dept: 'AI·SW학', major: '', admissionType: '신입', userType: '학부생', ...o });
+  const ctxOf = (o, no = '202400001') => gr.buildStudentContext(no, rec(o));
+  const row = (name, note, completedCount = 1) => ({ name, category: '교양필수', completedCount, earned: '', unit: '과목', note });
+  const chapel = row('채플', '신학대학 8개 과목, 그외대학 4개 과목(일반편입생_신학대학 4개/그외대학 2개 과목)');
+  const one = (c, ctx) => gr.checkRequiredCourses([c], ctx)[0];
+
+  // 1과목만 들은 채플은 충족이 아님, 편입은 2과목
+  assert.strictEqual(one(chapel, ctxOf({})).remaining, 3);
+  assert.strictEqual(one(chapel, ctxOf({ admissionType: '일반편입' })).remaining, 1);
+  // 학사편입은 교양 이수 불필요, 외국인은 면제 과목만 해당 없음
+  assert.strictEqual(one(chapel, ctxOf({ admissionType: '학사편입' })).applies, false);
+  assert.strictEqual(one({ ...row('SG401', '졸업논문'), category: '주전공필수' }, ctxOf({ admissionType: '학사편입' })).applies, true, '전공필수는 해당');
+  assert.strictEqual(one(chapel, ctxOf({ admissionType: '외국인특별전형' })).applies, false);
+  assert.strictEqual(one(row('진로와상담', '2016학번부터 4개 과목(편입생 2개 과목)'), ctxOf({ admissionType: '외국인특별전형' })).applies, true);
+  assert.strictEqual(one(row('성서입문', '신학대학'), ctxOf({ dept: '신학', admissionType: '외국인특별전형' })).applies, true, '홈페이지 면제 목록에 없음');
+  // 신학대학: 기독교교육학 포함, 모집단위 이름(신학·인문융합계열)만으로는 단정하지 않음
+  assert.deepStrictEqual(['기독교교육학과', '신학부', '신학·인문융합계열', '신학·인문융합계열 철학', '신학·인문융합계열 신학', '철학'].map(d => ctxOf({ dept: d }).theology),
+    [true, true, null, false, true, false]);
+  // 교양 상한 없음: 외국인, 컴퓨터공학부 2007~2015학번
+  const capG = { totalRequiredCredits: 130, totalAcquiredCredits: 100, generalAcquiredCredits: 50, generalMaxCredits: 45, creditsComputed: true, completionPercent: 76.9 };
+  const uncap = (o, no) => { const g = gr.withoutGeneralCap(capG, rec(o), ctxOf(o, no)); return [g.totalAcquiredCredits, g.generalMaxCredits]; };
+  assert.deepStrictEqual(uncap({ admissionType: '외국인특별전형' }), [105, undefined]);
+  assert.deepStrictEqual(uncap({ dept: '컴퓨터공학부' }, '201500001'), [105, undefined]);
+  assert.deepStrictEqual(uncap({ dept: '컴퓨터공학부' }, '201600001'), [100, 45]);
+  assert.strictEqual(gr.withoutGeneralCap(undefined, null, ctxOf({})), null);
+
+  // 비교과 졸업인증 예외
+  const exempt = (o, no) => ar.isExtraCurricularExempt(ctxOf(o, no));
+  assert.deepStrictEqual(
+    [exempt({}), exempt({ admissionType: '재외국민' }), exempt({ admissionType: '' }, ''), exempt({}, '201600001'), exempt({ admissionType: '일반편입' }), exempt({ admissionType: '외국인특별전형' }), exempt({ dept: '아노덴인재대학' })],
+    [false, false, false, true, true, true, true]);
+
+  // 교직은 교양이 아님, 졸업 기준이 없으면 충족으로 보지 않음
+  const sub = (compDiv, credits, grade = 'A0') => ({ subjCode: compDiv, subjNm: compDiv, compDiv, credits, grade });
+  const sum = (subjects, total = 0) => ({ totalAppliedCredits: total, totalAcquiredCredits: total, totalGpa: 3.5,
+    semesters: [{ year: '2026', semester: '2026-1학기', semesterCode: '1', appliedCredits: 0, acquiredCredits: 0, semesterGpa: 3.5, subjects }] });
+  const base = { totalRequiredCredits: 130, totalAcquiredCredits: 0, majorRequiredCredits: 24, majorAcquiredCredits: 0, generalRequiredCredits: 35,
+    generalAcquiredCredits: 0, otherAcquiredCredits: 0, completionPercent: 0, status: 'in_progress', generalMaxCredits: 45, commonRequiredCredits: 36 };
+  const teach = HsctisScraperService.applyGradesToGraduation(base, sum([sub('교직', 6), sub('교선', 45)]));
+  assert.deepStrictEqual([teach.generalAcquiredCredits, teach.otherAcquiredCredits, teach.totalAcquiredCredits], [45, 6, 51]);
+  const none = HsctisScraperService.parseGraduationData({ parameters: {}, datasets: {}, errorCode: '0', errorMsg: '' });
+  assert.strictEqual(none.criteriaMissing, true);
+  assert.notStrictEqual(HsctisScraperService.applyGradesToGraduation(none, sum([sub('전선', 130)])).status, 'satisfied');
+
+  // 편입 인정학점: 영역을 모르는 학점을 따로 알림. 교양 상한 초과분은 누락이 아님, 신입은 0
+  const g30 = sum([sub('전선', 30)], 95);
+  const unlisted = (grades, o) => gr.reviewGraduation(HsctisScraperService.applyGradesToGraduation(base, grades), grades, rec(o), ctxOf(o)).unlistedCredits;
+  assert.strictEqual(unlisted(g30, { admissionType: '일반편입' }), 65);
+  assert.strictEqual(unlisted(g30, {}), 0);
+  assert.strictEqual(unlisted(sum([sub('교선', 50)], 50), { admissionType: '일반편입' }), 0);
+
+  // 빈 성적은 미확정: 취득·평점에 넣지 않음
+  const pend = HsctisScraperService['parseGradesData']({ parameters: {}, errorCode: '0', errorMsg: '', datasets: { output3: [
+    { SHYR: '2026', SMST_GBCD: '2', COURSE_NM: 'ㄱ', COURSE_CD: 'A-1', PNT: '3', SCRE_GRAD_GBCD: '', COPL_GBNM: '전선' },
+    { SHYR: '2026', SMST_GBCD: '2', COURSE_NM: 'ㄴ', COURSE_CD: 'B-1', PNT: '3', SCRE_GRAD_GBCD: 'B0', COPL_GBNM: '전선' }] } });
+  assert.deepStrictEqual([pend.semesters[0].subjects[0].grade, pend.semesters[0].acquiredCredits, pend.totalGpa], ['', 3, 3]);
+
+  // 줄인 필수 이름은 재수강 횟수 제한 없음, 아노덴 기준
+  assert.deepStrictEqual(['전필', '교필', '전선'].map(d => gc.findRetakeCandidates(sum([sub(d, 3, 'D0')]))[0].retakesLeft), [null, null, 2]);
+  const ano = rec({ dept: '아노덴인재대학' });
+  assert.deepStrictEqual([gc.checkGpaStanding(sum([]), ano, 2024).earlyGraduation.minGpa, gc.summarizeSeasonal(sum([]), ano).remaining], [3.0, null]);
+
+  // 일반휴학만 셈
+  const lv = (type, detail, leaveSemesters) => ({ type, detail, leaveSemesters });
+  assert.strictEqual(sr.countGeneralLeaveSemesters([lv('휴학', '일반휴학', 2), lv('휴학', '입대휴학', 4), lv('휴학', '특별휴학', 1), lv('휴학취소', '', 1)]), 2);
+
+  // 다전공: 취소·주전공 행 제외, 확정된 학과만 게시판 추적
+  const mj = (type, dept, confirmed, cancelled = false) => ({ type, dept, requested: true, confirmed, confirmedDate: '', curriculumYear: '', cancelled });
+  const majors = [mj('주전공', 'AI·SW학', true), mj('복수전공', '경영학', true), mj('부전공', '철학', false), mj('복수전공', '한국사학', true, true)];
+  assert.deepStrictEqual(sr.activeMultiMajors(majors).map(m => m.dept), ['경영학', '철학']);
+  assert.deepStrictEqual(sr.confirmedMultiMajorDepts(majors), ['경영학']);
+  assert.deepStrictEqual(sr.confirmedMultiMajorDepts(undefined), []);
+  assert.deepStrictEqual([sr.hasSecondMajor(majors), sr.hasSecondMajor([mj('부전공', '철학', true)])], [true, false]);
+  assert.strictEqual(gc.summarizeSeasonal(sum([]), { ...ano, completedSemesters: 1 }).eligible, true, '아노덴은 1학년도 계절학기 가능');
+  console.log('  -> Test 51-2 Special student cases PASSED');
+}
+
+// -------------------------------------------------------------
 // Test 52: 학사 규정 고정 데이터 — 학번 구간별 기준, 학생별 기준, 교양필수 표, 원문 주소
 // -------------------------------------------------------------
 console.log('\nTest 52: Academic rules by admission year...');

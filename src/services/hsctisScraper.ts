@@ -1021,7 +1021,7 @@ export class HsctisScraperService {
         if (subjNm) {
           const rawPnt = row['PNT'] || row['POINT'] || row['CREDIT'] || '3';
           const credits = parseCredits(rawPnt);
-          const rawGrade = unescapeXml(row['SCRE_GRAD_GBCD'] || row['GRD'] || row['GRADE'] || 'A+');
+          const rawGrade = unescapeXml(row['SCRE_GRAD_GBCD'] || row['GRD'] || row['GRADE'] || ''); // 비어 있으면 미확정 성적
           const grade = rawGrade.trim();
           const gpaPoint = Number(row['GPA_POINT'] || row['MARK'] || this.gradeToGpa(grade));
           const rawComp = row['COPL_GBNM'] || row['COMP_DIV'] || row['CMPT_DIV_NM'] || row['COPL_GBCD'] || '전공';
@@ -1422,7 +1422,7 @@ export class HsctisScraperService {
 
     const ds = result.datasets['output1'] || result.datasets['ds_grdtnPnt'];
     if (!ds || ds.length === 0) {
-      return emptyGrad;
+      return { ...emptyGrad, criteriaMissing: true };
     }
 
     const row = ds[0];
@@ -1492,7 +1492,8 @@ export class HsctisScraperService {
         if (sub.retake || sub.parenthesizedCredit || !(sub.credits > 0)) continue;
 
         const div = sub.compDiv || '';
-        if (div.startsWith('교')) general += sub.credits;
+        if (div.startsWith('교직')) other += sub.credits; // 교직과정은 교양이 아님 (교양 상한에 걸리면 안 됨)
+        else if (div.startsWith('교')) general += sub.credits;
         else if (div.startsWith('계')) common += sub.credits;
         else if (div.startsWith('전')) major += sub.credits;
         else other += sub.credits; // 일반선택, 타전공(복수/부전공) 등
@@ -1511,7 +1512,7 @@ export class HsctisScraperService {
       general >= graduation.generalRequiredCredits &&
       major >= graduation.majorRequiredCredits &&
       common >= commonReq;
-    const totalMet = total >= graduation.totalRequiredCredits;
+    const totalMet = !graduation.criteriaMissing && total >= graduation.totalRequiredCredits;
     const status: GraduationDiagnosis['status'] = totalMet && areasMet ? 'satisfied' : totalMet ? 'insufficient' : 'in_progress';
 
     return {
@@ -1541,7 +1542,7 @@ export class HsctisScraperService {
 
   private static isAcquiredGrade(grade: string): boolean {
     const g = grade.toUpperCase().trim();
-    return !['F', 'NP', 'FAIL', 'U'].includes(g);
+    return !!g && !['F', 'NP', 'FAIL', 'U'].includes(g);
   }
 
   private static gradeToGpa(grade: string): number {

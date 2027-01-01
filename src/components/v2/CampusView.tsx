@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import type { SourceGroup } from '../../data/schoolSources';
 import { openExternal } from '../../services/appShell';
+import { isExtraCurricularExempt } from '../../data/academicRules';
+import { buildStudentContext } from '../../utils/graduationCheck';
 import type { AppStateData, HomepageNotice, NonsubjectProgram, UserConfig } from '../../types';
 import { displayEnd, programDetailUrl, programTimeMs, schedulePrograms } from '../../utils/nonsubject';
 import type { ScheduleCategory, ScheduleItem } from '../../utils/schedule';
@@ -70,6 +72,7 @@ export const CampusView: React.FC<CampusViewProps> = ({
 
   // 이룸 비교과 + 누적 마일리지 (마감 지난 항목·비대상 항목 제외 · L6)
   const mileage = state.academicData?.nonsubjectMileage;
+  const mileageExempt = isExtraCurricularExempt(buildStudentContext(state.profile?.studentNo, state.academicData?.studentRecord));
   const programs: NonsubjectProgram[] = useMemo(() => schedulePrograms(state, nowMs), [state, nowMs]);
 
   return (
@@ -124,23 +127,25 @@ export const CampusView: React.FC<CampusViewProps> = ({
             <div className="flex items-center gap-3.5">
               <div className="flex-1 min-w-0">
                 <span className="block text-[12px] text-ink-2">
-                  내 비교과 마일리지 · 졸업 기준 {mileage?.required ?? 300}
+                  내 비교과 마일리지 · {mileageExempt ? '졸업인증 대상 아님' : `졸업 기준 ${mileage?.required ?? 300}`}
                 </span>
                 <b className="block text-[22px] leading-[28px] font-bold text-ink mt-0.5">
                   {mileage ? mileage.earned : '-'}
                   <small className="text-[13px] font-medium text-ink-3">
                     {' '}
-                    / {mileage?.required ?? 300}
+                    {mileageExempt ? '점' : `/ ${mileage?.required ?? 300}`}
                   </small>
                 </b>
-                <div className="mt-2 h-1.5 rounded-full bg-surface-2 overflow-hidden">
-                  <i
-                    className="block h-full rounded-full bg-ok v2-grow-x"
-                    style={{
-                      width: `${mileage && mileage.required > 0 ? Math.min(100, (mileage.earned / mileage.required) * 100) : 0}%`,
-                    }}
-                  />
-                </div>
+                {!mileageExempt && (
+                  <div className="mt-2 h-1.5 rounded-full bg-surface-2 overflow-hidden">
+                    <i
+                      className="block h-full rounded-full bg-ok v2-grow-x"
+                      style={{
+                        width: `${mileage && mileage.required > 0 ? Math.min(100, (mileage.earned / mileage.required) * 100) : 0}%`,
+                      }}
+                    />
+                  </div>
+                )}
               </div>
               <span className="w-10 h-10 rounded-card bg-ok-soft text-ok grid place-items-center shrink-0">
                 <V2Icon name="leaf" size={22} />

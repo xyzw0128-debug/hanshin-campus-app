@@ -197,6 +197,7 @@ export interface GraduationDiagnosis {
   ruleText?: string; // 종합정보 졸업기준 안내 (DAN)
   multiMajorText?: string; // 다전공 기준 안내 (BOK)
   requiredCourses?: GraduationRequiredCourse[];
+  criteriaMissing?: boolean; // 서버가 졸업 기준 행을 주지 않음 (기준 학점이 기본값·0이라 믿을 수 없음)
   creditsComputed?: boolean; // 성적 데이터로 취득학점을 계산했는지 여부
 }
 
