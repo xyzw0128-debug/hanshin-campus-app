@@ -1,5 +1,5 @@
 /**
- * 마감 단계 판정 (docs/design-tokens.md 3.2 "마감 단계 규칙"). 과제·퀴즈·강의·학교 일정 공통.
+ * 마감 단계 판정 (docs/archive/v2-ui/design-tokens.md 3.2 "마감 단계 규칙"). 과제·퀴즈·강의·학교 일정 공통.
  * 문구(D-3, 남은 시간)는 utils/date.ts 의 deadlineStatus 가 정하고, 여기서는 그 결과를 색 단계로 바꾼다.
  * 급함 기준은 deadlineStatus 와 같은 달력 날짜 기준(오늘·내일 마감 = urgent, 3일 안 = soon)이라
  * 'D-1' 표시와 색이 어긋나지 않는다.

@@ -622,7 +622,7 @@ export const App: React.FC = () => {
 
   // 할 일·소식 검색 (null = 닫힘). 뒤로가기로 닫고, 다른 탭으로 가면 닫음
   const isLmsTab = activeTab === 'todo' || activeTab === 'news';
-  // 통합 검색 창 (모든 탭 상단 검색 아이콘, docs/ia-redesign.md 3.7)
+  // 통합 검색 창 (모든 탭 상단 검색 아이콘, docs/archive/v2-ui/ia-redesign.md 3.7)
   const [searchOpen, setSearchOpen] = useState(false);
   // 올리면 할 일·소식 목록을 새로 그려 거르기를 처음으로 (알림으로 열 때)
   const [listResetKey, setListResetKey] = useState(0);
@@ -1959,7 +1959,7 @@ export const App: React.FC = () => {
       const history = navHistoryRef.current;
       const cur = viewRef.current;
       // 탭 안의 하위 화면이면 먼저 그 탭의 위 화면으로 (과목 상세 → 과목 목록, 학사 하위 → 허브)
-      // (docs/ia-redesign.md 4.3: 화면 스택 한 단계 뒤로 → 탭 루트 → 홈)
+      // (docs/archive/v2-ui/ia-redesign.md 4.3: 화면 스택 한 단계 뒤로 → 탭 루트 → 홈)
       // 단, 같은 탭 안에서 온 기록이 있으면 그쪽이 먼저 (학업 점검 → 규정 보기 → 뒤로 = 학업 점검)
       const sameTabPrev = history.length > 0 && history[history.length - 1].tab === cur.tab;
       const up = sameTabPrev ? null : parentView(cur);

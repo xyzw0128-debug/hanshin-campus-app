@@ -1,4 +1,4 @@
-> **보관 문서 (`legacy-v1-lms`)**: 구 `v1.3.2` 한신대 LMS 알리미 시절의 발표 자료 초안입니다. 현재 한신대 종합 앱(`v2.0.0+`) 문서는 [`docs/README.md`](../README.md)와 [`HANDOFF.md`](../../HANDOFF.md)를 참고하세요.
+> **보관 문서 (`legacy-v1-lms`)**: 구 `v1.3.2` 한신대 LMS 알리미 시절의 발표 자료 초안입니다. 현재 한신대 종합 앱(`v2.0.0+`) 문서는 [`docs/README.md`](../../README.md)와 [`HANDOFF.md`](../../../HANDOFF.md)를 참고하세요.
 
 # 한신대 LMS 알리미
 

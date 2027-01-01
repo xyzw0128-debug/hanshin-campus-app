@@ -400,7 +400,7 @@ export function useLmsSync(
       const prevKeys = new Set([...(activeState.seenItemKeys || []), ...ledgerSeen]);
       const isNewItem = newItemChecker(prevKeys, baselines);
       const newKeys: string[] = [];
-      // 휴대폰 알림은 모아서 보냄: 한 건이면 그 항목, 여러 건이면 묶음 알림 하나 (docs/ia-redesign.md 4.2)
+      // 휴대폰 알림은 모아서 보냄: 한 건이면 그 항목, 여러 건이면 묶음 알림 하나 (docs/archive/v2-ui/ia-redesign.md 4.2)
       const pushAssignments: AssignmentItem[] = [];
       const pushNotices: NoticeItem[] = [];
 

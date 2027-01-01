@@ -6,7 +6,7 @@ import android.os.Bundle;
 import java.util.Arrays;
 
 /**
- * 앱 아이콘을 길게 눌러 나오는 런처 바로가기 (res/xml/shortcuts.xml, docs/ia-redesign.md 2.1·4.2).
+ * 앱 아이콘을 길게 눌러 나오는 런처 바로가기 (res/xml/shortcuts.xml, docs/archive/v2-ui/ia-redesign.md 2.1·4.2).
  * 화면 없이 바로 다른 곳으로 보내고 끝난다.
  *   - attendance: 전자출결 앱을 실행 (이 앱은 열지 않음). 없으면 스토어
  *   - deadlines: 이 앱의 할 일 탭 (알림을 눌러 연 것과 같은 경로, open target "todo:all")

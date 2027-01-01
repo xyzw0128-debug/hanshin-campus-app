@@ -2,7 +2,7 @@
 
 > **작성일**: 2026-12-22
 > **상태**: 설계·보안 검토 완료(보류 · 추후 구현 시 착수)
-> **검토 스레드 (Opus 5.5, high effort · 정리 안 함)**: `[인앱 WebView 브라우저 도입안 기술·보안 검토](t3-thread://v2/3af81c51-dbe5-49ee-85a3-3963e24b14bd/thread:delegated-task:command%3Amcp%3A802d34ca-0fa5-4389-ba5a-dd9473457e41%3Adelegate-task%3A7d70015a-c956-4e67-9154-3da36a839470)`
+> **검토 스레드 (Opus 5.5, high effort · 정리 안 함)**: `인앱 WebView 브라우저 도입안 기술·보안 검토`
 
 ---
 

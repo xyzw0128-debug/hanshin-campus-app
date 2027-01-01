@@ -1,6 +1,6 @@
 # 8단계 구현 기록 (정리 · `hs_lms_state` 제거 · `v2.0.0` 종합 앱 전환)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 11. 8단계에서 만든 것
 

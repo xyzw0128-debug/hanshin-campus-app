@@ -2547,7 +2547,7 @@ console.log('\nTest 42: Update check, reminders, back navigation, search...');
   // 뒤로가기는 돌아갈 탭의 화면만 되돌리고 다른 탭이 기억하는 과목 상세는 유지
   assert.deepStrictEqual(restoreView(v('news', 'all', 'grades', 'courses', 'C1'), v('todo', 'lectures')), v('todo', 'lectures', 'grades', 'courses', 'C1'));
 
-  // 알림·위젯 화면 지정: 새 이름과, 업데이트 전에 떠 있던 알림의 옛 이름 (docs/ia-redesign.md 4.1)
+  // 알림·위젯 화면 지정: 새 이름과, 업데이트 전에 떠 있던 알림의 옛 이름 (docs/archive/v2-ui/ia-redesign.md 4.1)
   const rt = resolveOpenTarget;
   assert.deepStrictEqual(rt('todo:assignments', 'a1'), { view: { tab: 'todo', todoSub: 'assignments' }, item: 'assignment' });
   assert.deepStrictEqual(rt('lms:assignments', 'a1'), rt('todo:assignments', 'a1'), '옛 이름 lms:assignments');

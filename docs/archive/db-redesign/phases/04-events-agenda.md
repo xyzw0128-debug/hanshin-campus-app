@@ -1,6 +1,6 @@
 # 4단계 구현 기록 (일정 물질화 · v_agenda · useLive)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 7. 4단계에서 만든 것
 

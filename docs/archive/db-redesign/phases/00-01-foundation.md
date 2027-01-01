@@ -1,6 +1,6 @@
 # 0~1단계 구현 기록 (안전망 · LocalDb 뼈대)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 3. 0단계에서 만든 것
 

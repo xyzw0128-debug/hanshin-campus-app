@@ -1,6 +1,6 @@
 # 2단계 구현 기록 (원격 캐시 1차 · LMS)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 5. 2단계에서 만든 것
 

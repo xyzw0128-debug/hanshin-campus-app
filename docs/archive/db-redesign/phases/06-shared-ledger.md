@@ -1,6 +1,6 @@
 # 6단계 구현 기록 (공용 장부 · 네이티브 DB 직접 조회)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 9. 6단계에서 만든 것
 

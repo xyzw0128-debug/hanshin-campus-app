@@ -1,6 +1,6 @@
 # 3단계 구현 기록 (사용자 상태 us_*)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 6. 3단계에서 만든 것
 

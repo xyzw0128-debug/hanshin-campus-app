@@ -1,6 +1,6 @@
 # 5단계 구현 기록 (학교 공지 · 학사 · 게스트 import)
 
-> 상위 목차: [`docs/db-redesign.md`](../../db-redesign.md)
+> 상위 목차: [`docs/db-redesign.md`](../../../db-redesign.md)
 
 ## 8. 5단계에서 만든 것
 
