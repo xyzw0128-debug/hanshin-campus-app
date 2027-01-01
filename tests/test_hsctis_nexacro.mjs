@@ -6,6 +6,7 @@ import {
   parseDatasets,
 } from '../src/services/nexacroClient.js';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 
 // HAR 캡처 폴더 (토큰·개인정보가 있어 저장소에 넣지 않음). 폴더를 옮겨도 찾도록 후보를 차례로 확인 (HS_HAR_DIR로 지정 가능)
 const HAR_DIRS = [
@@ -2340,10 +2341,11 @@ public class Main { public static void main(String[] a) throws Exception {
   Path[] files = Files.list(Paths.get(a[0])).filter(p -> p.toString().endsWith(".html")).sorted().toArray(Path[]::new);
   for (Path p : files) for (kr.ac.hs.lmsnotifier.TodoListParser.TodoItem it :
       kr.ac.hs.lmsnotifier.TodoListParser.parse(new String(Files.readAllBytes(p), "UTF-8"), 0L))
-    System.out.println(p.getFileName() + "\\t" + it.id + "\\t" + kr.ac.hs.lmsnotifier.TodoListParser.parseDeadlineMs(it.dateStr));
+    System.out.write((p.getFileName() + "\\t" + it.id + "\\t" + kr.ac.hs.lmsnotifier.TodoListParser.parseDeadlineMs(it.dateStr) + "\\n").getBytes("UTF-8"));
+  System.out.flush();
 }}`
     );
-    const parserSrc = new URL('../android/app/src/main/java/kr/ac/hs/lmsnotifier/TodoListParser.java', import.meta.url).pathname;
+    const parserSrc = fileURLToPath(new URL('../android/app/src/main/java/kr/ac/hs/lmsnotifier/TodoListParser.java', import.meta.url));
     execFileSync('javac', ['-encoding', 'UTF-8', '-d', tmp, parserSrc, path.join(tmp, 'Main.java')]);
     // 줄마다 "파일\t항목 ID\t마감(ms, 없으면 Long.MAX_VALUE)"
     const javaRows = execFileSync('java', ['-cp', tmp, 'Main', tmp], { encoding: 'utf8' })
