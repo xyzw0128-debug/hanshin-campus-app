@@ -17,7 +17,7 @@ import { useLmsSync, refreshDeadlineReminders, type SyncOptions } from './hooks/
 import { isSameNoticeTitle } from './utils/noticeMatch';
 import { dropUnfollowed, syncHomepage } from './services/homepageScraper';
 import { backgroundCheckSources, deptSourcesToEnable, followedSources } from './data/schoolSources';
-import { confirmedMultiMajorDepts } from './utils/studentRecord';
+import { confirmedMultiMajorDepts, isTransferStudent } from './utils/studentRecord';
 
 /** 기록에서 고른 출처 id만 */
 const pickIds = <V,>(r: Record<string, V> | undefined, ids: Set<string>): Record<string, V> =>
@@ -32,7 +32,7 @@ function publicScheduleAlertOverrides(
   return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
-/** 로그아웃·타 계정 전환 시 이전 계정의 학과 자동 추적·과목 색·개인 일정 알림 설정을 제거 (M-2) */
+/** 로그아웃·타 계정 전환 시 이전 계정의 학과 자동 추적·과목 색·개인 일정 알림·학적 특이사항 설정을 제거 (M-2) */
 function stripPrivateConfig(cfg: UserConfig, clearUserId: boolean): UserConfig {
   const autoDept = cfg.schoolDeptAuto;
   const dropDept = (list: string[] | undefined) => (autoDept && list ? list.filter(id => id !== autoDept) : list);
@@ -44,6 +44,8 @@ function stripPrivateConfig(cfg: UserConfig, clearUserId: boolean): UserConfig {
     schoolBoardSubscribed: dropDept(cfg.schoolBoardSubscribed),
     courseColorOverrides: undefined,
     scheduleAlertOverrides: publicScheduleAlertOverrides(cfg.scheduleAlertOverrides),
+    foreignStudent: undefined,
+    disabledStudent: undefined,
   };
 }
 import {
@@ -1341,6 +1343,7 @@ export const App: React.FC = () => {
         seasonalTerm: seasonalQueryTerm(events, now),
         seasonalGradesTerm: seasonalGradesTerm(stateRef.current.academicData, events, now),
         nextTerm: termStatus(events, now).next,
+        transfer: isTransferStudent(stateRef.current.academicData?.studentRecord) === true,
       });
       if (!isSameAuth()) {
         debugLog('academic', '학사 동기화 결과 버림 (로그아웃·계정 전환)');

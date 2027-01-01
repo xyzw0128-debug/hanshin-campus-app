@@ -1,4 +1,5 @@
 import type { GradeSubject, GradeSummary, SemesterGrade, StudentRecord } from '../types';
+import { isTransferStudent } from './studentRecord';
 import { ACADEMIC_WARNING, ANODEN_EARLY_GRADUATION_MIN_GPA, DEPT_TRANSFER, EARLY_GRADUATION_MIN_GPA, RETAKE, SEASONAL, pickByYear } from '../data/academicRules';
 
 /**
@@ -157,11 +158,12 @@ export function checkGpaStanding(
     ? ANODEN_EARLY_GRADUATION_MIN_GPA
     : pickByYear(EARLY_GRADUATION_MIN_GPA, admissionYear) ?? pickByYear(EARLY_GRADUATION_MIN_GPA, 9999)!;
   const completed = record?.completedSemesters || 0;
+  const transfer = isTransferStudent(record);
   return {
     gpa,
     transferEligible: gpa >= TRANSFER_MIN_GPA,
     earlyGraduation: {
-      allowed: record?.admissionType ? !/편입/.test(record.admissionType) : null,
+      allowed: transfer === null ? null : !transfer,
       minGpa,
       gpaOk: gpa >= minGpa,
       // 6학기 또는 7학기 이수 후 조기졸업 → 현재 이수 학기 5~7이면 대상 시기

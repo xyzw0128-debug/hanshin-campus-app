@@ -1,6 +1,8 @@
-import type { GradeSummary, GraduationDiagnosis, GraduationRequiredCourse, StudentRecord } from '../types';
+import type { AcademicData, GradeSummary, GraduationDiagnosis, GraduationRequiredCourse, MajorRequest, RecordChange, StudentRecord, TransferCredit, UserConfig } from '../types';
+import { countedSubjects, creditsOfKind, multiMajorKind, sumDivisions, type MultiMajorKind } from './compDiv';
+import { activeMultiMajors, isTransferStudent } from './studentRecord';
 import { isSeasonalSemester } from './gradeChecks';
-import { EXTRA_CURRICULAR, FOREIGN_EXEMPT_COURSES, GENERAL_REQUIRED_COURSES, isExtraCurricularExempt, MIN_REGISTERED_SEMESTERS, pickByYear, requiredCourseCount, type StudentContext } from '../data/academicRules';
+import { EXTRA_CURRICULAR, FOREIGN_EXEMPT_COURSES, GENERAL_REQUIRED_COURSES, isExtraCurricularExempt, MULTI_MAJOR, MIN_REGISTERED_SEMESTERS, pickByYear, requiredCourseCount, type StudentContext } from '../data/academicRules';
 
 export { MIN_REGISTERED_SEMESTERS, type StudentContext };
 
@@ -42,18 +44,94 @@ export function withoutGeneralCap(
   };
 }
 
-export function buildStudentContext(studentNo?: string | null, record?: StudentRecord | null): StudentContext {
+/** 편입 인정학점을 진행률에 넣었는지. separate = 종합정보 총 취득학점과 맞지 않아 따로 안내만 함 */
+export interface TransferCreditStatus {
+  credits: number;
+  state: 'added' | 'separate';
+}
+
+/** 영역별 학점이 바뀐 뒤 합계·진행률을 다시 계산 (교양은 상한까지만) */
+function recount(g: GraduationDiagnosis): GraduationDiagnosis {
+  const general = g.generalMaxCredits ? Math.min(g.generalAcquiredCredits, g.generalMaxCredits) : g.generalAcquiredCredits;
+  const total = round1(general + (g.commonAcquiredCredits || 0) + g.majorAcquiredCredits + g.otherAcquiredCredits);
+  return {
+    ...g,
+    totalAcquiredCredits: total,
+    completionPercent: g.totalRequiredCredits > 0 ? Math.min(100, round1((total / g.totalRequiredCredits) * 100)) : 0,
+  };
+}
+
+/**
+ * 학생 사정에 맞춘 졸업 진단: 편입 인정학점, 편입생의 계열공통·교양 기준, 교양 상한 예외.
+ * 인정학점은 종합정보 총 취득학점 중 과목 목록에 없는 학점이 그만큼 있을 때만 더함
+ * (이미 성적 목록에 들어 있는데 또 더하지 않게. 편입생의 실제 성적 응답은 아직 확인하지 못함)
+ */
+export function adjustGraduation(
+  graduation: GraduationDiagnosis | null | undefined,
+  grades: GradeSummary | null | undefined,
+  record: StudentRecord | null | undefined,
+  ctx: StudentContext,
+  transferCredits?: TransferCredit[]
+): { grad: GraduationDiagnosis | null; transfer: TransferCreditStatus | null } {
+  if (!graduation) return { grad: null, transfer: null };
+  let g = graduation;
+  let transfer: TransferCreditStatus | null = null;
+  const credits = ctx.transfer ? round1((transferCredits || []).reduce((a, c) => a + c.credits, 0)) : 0;
+  if (credits > 0) {
+    const listed = g.generalAcquiredCredits + (g.commonAcquiredCredits || 0) + g.majorAcquiredCredits + g.otherAcquiredCredits;
+    const missing = (grades?.totalAcquiredCredits || 0) - listed;
+    const add = !!g.creditsComputed && missing + 0.05 >= credits;
+    transfer = { credits, state: add ? 'added' : 'separate' };
+    if (add) {
+      const sum = sumDivisions(transferCredits!);
+      g = recount({
+        ...g,
+        generalAcquiredCredits: round1(g.generalAcquiredCredits + sum.general),
+        commonAcquiredCredits: round1((g.commonAcquiredCredits || 0) + sum.common),
+        majorAcquiredCredits: round1(g.majorAcquiredCredits + sum.major),
+        otherAcquiredCredits: round1(g.otherAcquiredCredits + sum.other),
+      });
+    }
+  }
+  // 편입생은 계열공통을 이수하지 않아도 되고 그 학점만큼 전공을 더 들음 (편입학에 관한 시행세칙 제3조 ⑪)
+  if (ctx.transfer && g.commonRequiredCredits) {
+    g = { ...g, majorRequiredCredits: g.majorRequiredCredits + g.commonRequiredCredits, commonRequiredCredits: 0 };
+  }
+  // 학사편입생은 교양을 이수하지 않아도 됨. 상한은 그대로 (P4935 "교양학점 초과는 인정안됨")
+  if (ctx.bachelorTransfer) g = { ...g, generalRequiredCredits: 0 };
+  return { grad: withoutGeneralCap(g, record, ctx), transfer };
+}
+
+/** 저장된 학사 자료와 설정(외국인·장애)으로 학생 정보를 만듦 */
+export const studentContextOf = (
+  studentNo: string | null | undefined,
+  academic: AcademicData | null | undefined,
+  config: Pick<UserConfig, 'foreignStudent' | 'disabledStudent'>
+): StudentContext =>
+  buildStudentContext(studentNo, academic?.studentRecord, {
+    changes: academic?.recordChanges,
+    foreign: config.foreignStudent,
+    disabled: config.disabledStudent,
+  });
+
+export function buildStudentContext(
+  studentNo?: string | null,
+  record?: StudentRecord | null,
+  extra: { changes?: RecordChange[]; foreign?: boolean; disabled?: boolean } = {}
+): StudentContext {
   const y = /^(\d{4})/.exec(String(studentNo || '').trim());
   const year = y ? Number(y[1]) : NaN;
   const dept = `${record?.dept || ''} ${record?.major || ''}`.trim();
-  const admission = record?.admissionType || '';
+  // 입학구분은 신입·편입만 나뉨. 학사편입은 학적변동의 입학 행에서 찾음 (신입은 '신입학'. 학사편입의 실제 이름은 확인하지 못함)
+  const entry = (extra.changes || []).filter(c => /입학|편입/.test(c.type) && !/재입학/.test(c.type)).map(c => `${c.type} ${c.detail}`);
+  const admission = [record?.admissionType || '', ...entry].join(' ');
   return {
     admissionYear: year >= 1990 && year <= 2100 ? year : null,
-    transfer: admission ? /편입/.test(admission) : null,
+    transfer: isTransferStudent(record) || (/편입/.test(admission) ? true : record?.admissionType ? false : null),
     theology: isTheology(dept),
     ...(/학사편입/.test(admission) ? { bachelorTransfer: true } : {}),
-    ...(/외국인/.test(admission) ? { foreign: true } : {}),
-    ...(/장애|특수교육대상/.test(admission) ? { disabled: true } : {}),
+    ...(extra.foreign || /외국인/.test(admission) ? { foreign: true } : {}),
+    ...(extra.disabled || /장애|특수교육대상/.test(admission) ? { disabled: true } : {}),
     ...(/아노덴/.test(dept) ? { anoden: true } : {}),
   };
 }
@@ -165,6 +243,57 @@ export interface CreditArea {
   remaining: number;
   max?: number; // 교양 최대 인정학점
   excess?: number; // 상한을 넘어 졸업학점에 들어가지 않는 학점
+}
+
+export interface MultiMajorArea {
+  kind: MultiMajorKind;
+  label: string;
+  depts: string[];
+  required: number;
+  acquired: number;
+  remaining: number;
+}
+
+const KIND_INFO: Record<MultiMajorKind, { label: string; credits: number }> = {
+  second: { label: '제2전공', credits: MULTI_MAJOR.secondCredits },
+  minor: { label: '부전공', credits: MULTI_MAJOR.minorCredits },
+  special: { label: '특화전공', credits: MULTI_MAJOR.specialCredits },
+  micro: { label: '마이크로전공', credits: MULTI_MAJOR.microCredits },
+};
+
+/**
+ * 신청한 다전공의 종류별 취득학점. 이수구분에는 어느 전공인지가 없어 같은 종류를 여럿 하면 합쳐서 셈.
+ * transferCredits는 진행률에 더한 경우에만 넘길 것
+ */
+export function multiMajorAreas(
+  majors: MajorRequest[] | undefined,
+  grades: GradeSummary | null | undefined,
+  transferCredits: TransferCredit[] = []
+): MultiMajorArea[] {
+  const active = activeMultiMajors(majors);
+  const rows = [...countedSubjects(grades), ...transferCredits];
+  return (Object.keys(KIND_INFO) as MultiMajorKind[]).flatMap(kind => {
+    const mine = active.filter(m => multiMajorKind(m) === kind);
+    if (!mine.length) return [];
+    const required = KIND_INFO[kind].credits * mine.length;
+    const acquired = round1(creditsOfKind(kind, rows));
+    return [{ kind, label: KIND_INFO[kind].label, depts: mine.map(m => m.dept).filter(Boolean), required, acquired, remaining: round1(Math.max(0, required - acquired)) }];
+  });
+}
+
+/**
+ * 다전공 필수(2025학년도 신입생부터, 외국인 유학생 제외). 대상이 아니면 null.
+ * met = 학점을 채운 다전공이 있음, progress = 신청했지만 학점이 모자람, none = 신청 없음, unknown = 신청 이력을 못 받음
+ */
+export function multiMajorDuty(
+  ctx: StudentContext,
+  majors: MajorRequest[] | undefined,
+  areas: MultiMajorArea[]
+): 'met' | 'progress' | 'none' | 'unknown' | null {
+  if (ctx.admissionYear === null || ctx.admissionYear < MULTI_MAJOR.requiredFrom || ctx.foreign || ctx.transfer) return null;
+  if (!majors) return 'unknown';
+  if (areas.some(a => a.remaining === 0)) return 'met';
+  return activeMultiMajors(majors).length ? 'progress' : 'none';
 }
 
 export interface GraduationReview {

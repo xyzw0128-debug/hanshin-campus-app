@@ -1,4 +1,5 @@
-import type { LeaveRequest, MajorRequest, RecordChange, StudentRecord } from '../types';
+import type { LeaveRequest, MajorRequest, RecordChange, StudentRecord, TransferCredit } from '../types';
+import { multiMajorKind } from './compDiv';
 import type { NexacroResult } from '../services/nexacroClient';
 
 /**
@@ -41,6 +42,7 @@ export function parseStudentRecord(result: NexacroResult | null | undefined): St
     dept: cell(r, 'SBJT_NM'),
     major: cell(r, 'MAJR_NM'),
     admissionType: cell(r, 'ENTSCH_GBNM'),
+    admissionCode: cell(r, 'ENTSCH_GBCD'),
     userType: cell(r, 'USER_GBNM'),
   };
 }
@@ -84,22 +86,38 @@ export function parseRecordChanges(result: NexacroResult | null | undefined): Re
 export function parseMajorRequests(result: NexacroResult | null | undefined): MajorRequest[] {
   return findRows(result, 'MAJR_GBNM').map(r => ({
     type: cell(r, 'MAJR_GBNM'),
+    code: cell(r, 'MAJR_GBCD'),
     dept: cell(r, 'SBJT_NM'),
     requested: yes(cell(r, 'RQST_YN')),
     confirmed: yes(cell(r, 'COFI_YN')),
     confirmedDate: isoDate(cell(r, 'COFI_DT')),
     curriculumYear: cell(r, 'CRCLM_APPL_YEAR'),
-    cancelled: yes(cell(r, 'CNCL_YN')),
+    cancelled: yes(cell(r, 'ABAN_YN')),
   }));
 }
 
-/** 취소하지 않은 다전공. 주전공 행이 섞여 와도 뺌 */
+/** 편입 인정학점(2605). 학점이 없는 행(채플 등)은 뺌 */
+export function parseTransferCredits(result: NexacroResult | null | undefined): TransferCredit[] {
+  return findRows(result, 'COPL_GBNM')
+    .map(r => ({
+      compDiv: cell(r, 'COPL_GBNM'),
+      courseNm: cell(r, 'COURSE_NM'),
+      credits: /^\(/.test(cell(r, 'PNT')) ? 0 : Number(cell(r, 'PNT')) || 0, // "(0)" 괄호 학점은 졸업학점 미산입
+    }))
+    .filter(x => x.credits > 0);
+}
+
+/** 편입생인지. 입학구분을 모르면 null */
+export const isTransferStudent = (record: StudentRecord | null | undefined): boolean | null =>
+  record?.admissionCode === '2' || /편입/.test(record?.admissionType || '') ? true : record?.admissionType ? false : null;
+
+/** 포기하지 않은 다전공. 주전공 행이 섞여 와도 뺌 */
 export const activeMultiMajors = (majors: MajorRequest[] | undefined): MajorRequest[] =>
-  (majors || []).filter(m => !m.cancelled && !/주전공|제1전공|단일전공/.test(m.type));
+  (majors || []).filter(m => !m.cancelled && multiMajorKind(m) !== 'main');
 
 /** 제2전공이 되는 것(복수·융합·연계전공). 이때는 제1전공 최소 학점이 단일전공보다 낮아짐. 부전공·마이크로전공 등은 아님 */
 export const hasSecondMajor = (majors: MajorRequest[] | undefined): boolean =>
-  activeMultiMajors(majors).some(m => /복수|융합|연계/.test(m.type));
+  activeMultiMajors(majors).some(m => multiMajorKind(m) === 'second');
 
 /** 확정된 다전공 학과 이름 (학과 게시판 자동 추적) */
 export const confirmedMultiMajorDepts = (majors: MajorRequest[] | undefined): string[] =>

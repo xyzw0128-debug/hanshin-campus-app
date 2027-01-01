@@ -11,7 +11,7 @@ import {
   DISMISSAL_CONSECUTIVE,
 } from '../utils/gradeChecks';
 import { buildStudentContext } from '../utils/graduationCheck';
-import { activeMultiMajors, countGeneralLeaveSemesters } from '../utils/studentRecord';
+import { activeMultiMajors, countGeneralLeaveSemesters, isTransferStudent } from '../utils/studentRecord';
 import { LEAVE, MULTI_MAJOR, RULE_TOPICS, RULES_CHECKED_AT, RULES_DISCLAIMER } from '../data/academicRules';
 import { openExternal } from '../services/appShell';
 import { ScheduleItem, formatRange } from './NewsViews';
@@ -245,10 +245,13 @@ export const MultiMajorScreen: React.FC<ScreenProps> = ({ data, schedule, onOpen
       <KvList
         items={[
           { label: '복수·융합전공 신청 자격', value: `${MULTI_MAJOR.minCompletedSemesters}학기 이상 이수` },
-          { label: '부전공', value: `${MULTI_MAJOR.minorCredits}학점 이상` },
+          { label: '복수·융합전공', value: `${MULTI_MAJOR.secondCredits}학점 이상` },
+          { label: '부전공·특화전공', value: `${MULTI_MAJOR.minorCredits}학점 이상` },
+          { label: '마이크로전공', value: `${MULTI_MAJOR.microCredits}학점 이상` },
+          { label: '졸업 필수', value: `${MULTI_MAJOR.requiredFrom}학번부터 1개 이상` },
         ]}
       />
-      {multi && <Micro>{multi}</Micro>}
+      {multi && <Micro>복수전공 졸업 기준: {multi}</Micro>}
       <Links topics={['multi-major']} onOpenRule={onOpenRule} hsctis="종합정보시스템에서 신청" />
     </div>
   );
@@ -260,7 +263,7 @@ export const RecordScreen: React.FC<ScreenProps> = ({ data, schedule, onOpenSche
   const changes = data.recordChanges || [];
   const requests = data.leaveRequests || [];
   // 입학 구분을 모르면(학적 요약 없음) 편입 여부를 단정하지 않고 둘 다 안내
-  const transfer: boolean | null = r?.admissionType ? /편입/.test(r.admissionType) : null;
+  const transfer = isTransferStudent(r);
   const leaveMax = transfer ? LEAVE.generalMaxTransfer : LEAVE.generalMax;
   const used = countGeneralLeaveSemesters(changes);
   return (

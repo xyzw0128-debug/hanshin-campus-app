@@ -14,6 +14,7 @@ import {
   LeaveRequest,
   RecordChange,
   MajorRequest,
+  TransferCredit,
   CurrentTermGrades,
   CurrentTermGradeSubject,
   TermRef,
@@ -29,7 +30,8 @@ import { HsctisAuthService } from './hsctisAuth';
 import { debugLog } from './debugLog';
 import { createLimiter } from '../utils/limiter';
 import { parseApplicationPeriods, filterRegistrationPeriods, filterStudentPeriods } from '../utils/applicationPeriods';
-import { parseLeaveRequests, parseRecordChanges, parseMajorRequests } from '../utils/studentRecord';
+import { isTransferStudent, parseLeaveRequests, parseRecordChanges, parseMajorRequests, parseTransferCredits } from '../utils/studentRecord';
+import { countedSubjects, sumDivisions } from '../utils/compDiv';
 import { normalizeSubjectName, KNOWN_SUBJECT_COLORS, getSubjectColorIndex, PERIOD_TIMES } from '../utils/timetable';
 
 // 시간표 공용 값은 utils/timetable로 옮김 (홈 화면이 학사 모듈 전체를 불러오지 않도록). 기존 import 경로 호환용 재내보내기
@@ -88,6 +90,7 @@ const MENU_GRADES = '1487'; // 전체성적조회 (um72_0272005_m)
 const MENU_CURRENT_GRADES = '1483'; // 당해학기성적조회 (um72_0272001_m)
 const MENU_TIMETABLE = '2430'; // 수강신청및시간표조회 (ul72_0272017_m)
 const MENU_GRADUATION = '1486'; // 교양및전공필수이수현황 (um72_0272004_m)
+const MENU_TRANSFER_CREDITS = '2605'; // 편입인정학점 조회 (us99_0299023_m)
 const MENU_CHAPEL = '1474'; // 채플좌석조회 (ul72_0272013_m)
 const MENU_TUITION = '1919'; // 등록금납부결과 (ur61_0261002_m)
 const MENU_SCHOLARSHIP = '2066'; // 장학수혜내역 (ue61_0261006_m)
@@ -121,6 +124,8 @@ export interface AcademicFetchOptions {
   seasonalGradesTerm?: TermRef;
   /** 방학이면 다음 정규학기: 복학 신청은 학기별로 물어야 해서 함께 조회 (휴학은 전체 이력이 옴) */
   nextTerm?: TermRef;
+  /** 편입생이면 편입 인정학점도 조회 (grades 묶음). 세션을 재사용하면 입학구분을 새로 받지 않으므로 저장된 학적으로 알려 줌 */
+  transfer?: boolean;
 }
 
 /** 이번에 받지 못한 항목 이름 (화면 안내용) */
@@ -596,6 +601,18 @@ export class HsctisScraperService {
     return { changes: parseRecordChanges(result), majors: parseMajorRequests(result) };
   }
 
+  /** 편입 때 인정받은 학점 (2605 편입인정학점 조회). 편입생이 아니면 0건 */
+  public static async getTransferCredits(): Promise<TransferCredit[]> {
+    const result = await this.callMenuService(
+      'us99_0299023',
+      MENU_TRANSFER_CREDITS,
+      [{ id: 'select', recvDataset: 'ds_incrprAdmit', sqlId: 'kr.co.codefarm.svcm.us.us99_0299023.select', fileOptions: null }],
+      {},
+      true
+    );
+    return parseTransferCredits(result);
+  }
+
   /**
    * 신청·조회 기간 전체 (메인 화면 cs.main의 selectSchedule, 약 390행·지난 학기 포함).
    * 학사 동기화에서 함께 부르고 학부생 대상만 걸러 저장. 알림 연결은 utils/applicationPeriods.ts 참고
@@ -713,6 +730,7 @@ export class HsctisScraperService {
       });
     };
     const { term, seasonalTerm, seasonalGradesTerm, nextTerm } = opts;
+    const transfer = isTransferStudent(HsctisAuthService.getStudentRecord()) ?? opts.transfer;
 
     // 채플은 부가 정보라 실패해도 나머지 갱신은 진행 (세션 만료만 위로 올림)
     const coreTask = Promise.allSettled([
@@ -733,6 +751,7 @@ export class HsctisScraperService {
       when('grades', () => this.getCurrentTermGrades(activeUser), true),
       when('seasonal', async () => (seasonalTerm ? this.getTimetable(activeUser, seasonalTerm.year, seasonalTerm.semester) : undefined)),
       when('grades', async () => (seasonalGradesTerm ? this.getCurrentTermGrades(activeUser, seasonalGradesTerm.year, seasonalGradesTerm.semester) : undefined), true),
+      when('grades', async () => (transfer ? this.getTransferCredits() : undefined), true),
     ]);
 
     // 둘 다 끝난 뒤에 판단: 세션이 끊겨 다시 로그인하는 동안 이전 세션의 요청이 남아 있지 않게
@@ -741,18 +760,18 @@ export class HsctisScraperService {
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
     // 세션이 끊겼으면 빈 데이터로 덮어쓰지 않고 호출한 쪽(syncAcademic)이 다시 로그인하게 한다.
-    // 단, 1483 공시 성적(인덱스 6 정규·8 계절)은 기간/권한에 따라 단독 -7을 줄 수 있어 핵심·다른 부가가 살아 있으면 재로그인을 유발하지 않는다.
+    // 단, 1483 공시 성적(인덱스 6 정규·8 계절)과 편입 인정학점(9, 응답을 확인하지 못한 조회)은 기간/권한에 따라 단독 -7을 줄 수 있어 핵심·다른 부가가 살아 있으면 재로그인을 유발하지 않는다.
     for (let i = 0; i < extras.length; i++) {
-      if (i === 6 || i === 8) continue;
+      if (i === 6 || i === 8 || i === 9) continue;
       const r = extras[i];
       if (r.status === 'rejected' && this.isSessionError(r.reason)) throw r.reason;
     }
-    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods', 'currentTermGrades', 'seasonalTimetable', 'seasonalGrades'];
+    const extraNames = ['tuition', 'scholarships', 'leave', 'return', 'record', 'periods', 'currentTermGrades', 'seasonalTimetable', 'seasonalGrades', 'transferCredits'];
     extras.forEach((r, i) => {
       if (r.status === 'rejected') debugLog('academic', `학사 부가 정보 조회 실패: ${extraNames[i]}`, { error: String(r.reason?.message || r.reason) });
     });
     const ok = <T,>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
-    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR, currentGradesR, seasonalR, seasonalGradesR] = extras;
+    const [tuitionR, scholarshipR, leaveR, returnR, recordR, periodsR, currentGradesR, seasonalR, seasonalGradesR, transferR] = extras;
     const leave = ok(leaveR as PromiseSettledResult<LeaveRequest[]>);
     const ret = ok(returnR as PromiseSettledResult<LeaveRequest[]>);
     const record = ok(recordR as PromiseSettledResult<{ changes: RecordChange[]; majors: MajorRequest[] }>);
@@ -800,6 +819,7 @@ export class HsctisScraperService {
       [recordR, '학적'],
       [periodsR, '신청 기간'],
       [seasonalR, '계절학기 시간표'],
+      [transferR, '편입 인정학점'],
     ]
       .filter(([r]) => (r as PromiseSettledResult<unknown>).status === 'rejected')
       .map(([, name]) => name as string);
@@ -823,6 +843,7 @@ export class HsctisScraperService {
       leaveRequests: leave && ret ? [...leave, ...ret] : undefined,
       recordChanges: record?.changes,
       majorRequests: record?.majors,
+      transferCredits: ok(transferR as PromiseSettledResult<TransferCredit[] | undefined>),
       applicationPeriods: periods ? filterStudentPeriods(periods) : undefined,
       classPeriods: periods ? filterRegistrationPeriods(periods) : undefined,
       currentTermGrades: ok(currentGradesR as PromiseSettledResult<CurrentTermGrades>),
@@ -1480,25 +1501,7 @@ export class HsctisScraperService {
       };
     }
 
-    let general = 0;
-    let common = 0;
-    let major = 0;
-    let other = 0;
-
-    for (const sem of grades.semesters) {
-      for (const sub of sem.subjects) {
-        const grade = (sub.grade || '').toUpperCase().trim();
-        if (!grade || ['F', 'NP', 'FAIL', 'U'].includes(grade)) continue;
-        if (sub.retake || sub.parenthesizedCredit || !(sub.credits > 0)) continue;
-
-        const div = sub.compDiv || '';
-        if (div.startsWith('교직')) other += sub.credits; // 교직과정은 교양이 아님 (교양 상한에 걸리면 안 됨)
-        else if (div.startsWith('교')) general += sub.credits;
-        else if (div.startsWith('계')) common += sub.credits;
-        else if (div.startsWith('전')) major += sub.credits;
-        else other += sub.credits; // 일반선택, 타전공(복수/부전공) 등
-      }
-    }
+    const { general, common, major, other } = sumDivisions(countedSubjects(grades));
 
     const round = (n: number) => Math.round(n * 10) / 10;
     const generalCounted =

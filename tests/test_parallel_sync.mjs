@@ -162,7 +162,7 @@ await test('전자출결: 남의 기록이 섞이면 첫 과목에서 멈추고,
 });
 
 // ---------- 종합정보 ----------
-const ACADEMIC = ['getGrades', 'getTimetable', 'getGraduationDiagnosis', 'getChapelSeat', 'getTuitionPayments', 'getScholarships', 'getLeaveRequests', 'getReturnRequests', 'getRecordChanges', 'getApplicationPeriods', 'getCurrentTermGrades'];
+const ACADEMIC = ['getGrades', 'getTimetable', 'getGraduationDiagnosis', 'getChapelSeat', 'getTuitionPayments', 'getScholarships', 'getLeaveRequests', 'getReturnRequests', 'getRecordChanges', 'getApplicationPeriods', 'getCurrentTermGrades', 'getTransferCredits'];
 async function withAcademic(behave, run) {
   const saved = Object.fromEntries(ACADEMIC.map(k => [k, HsctisScraperService[k]]));
   const s = { active: 0, peak: 0, done: 0, calls: [] };
@@ -195,6 +195,24 @@ await test('종합정보: 한 번에 8개까지 보내고, 하나가 실패해�
     assert.strictEqual(r.timetable.length, 1);
     assert.strictEqual(r.scholarships, undefined, '실패한 항목은 비워 이전 값을 유지');
   }));
+
+await test('종합정보: 편입 인정학점은 편입생만 묻고, 혼자 실패해도 다시 로그인하지 않음', async () => {
+  await withAcademic(good, async s => {
+    await HsctisScraperService.getAllAcademicData('me', {});
+    assert.ok(!s.calls.includes('getTransferCredits'));
+  });
+  await withAcademic(k => { if (k === 'getTransferCredits') throw new Error('-7'); return good(k); }, async s => {
+    const isSession = HsctisScraperService.isSessionError;
+    HsctisScraperService.isSessionError = e => e?.message === '-7';
+    try {
+      const r = await HsctisScraperService.getAllAcademicData('me', { transfer: true });
+      assert.ok(s.calls.includes('getTransferCredits'));
+      assert.deepStrictEqual([r.failedParts, r.transferCredits, s.done], [['편입 인정학점'], undefined, 12]);
+    } finally {
+      HsctisScraperService.isSessionError = isSession;
+    }
+  });
+});
 
 await test('종합정보: 세션이 끊겼으면 보낸 조회가 모두 끝난 뒤에 다시 로그인하게 함', () =>
   withAcademic(good, async s => {

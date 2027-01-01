@@ -108,6 +108,8 @@ export interface UserConfig {
   newNoticeAlert?: boolean; // 새 공지 알림
   themeMode?: 'system' | 'light' | 'dark';
   hideGrades?: boolean; // 성적 화면 평점 가리기
+  foreignStudent?: boolean; // 외국인 유학생 (학적 자동 조회는 주민번호가 함께 와서 학생이 직접 고름)
+  disabledStudent?: boolean; // 장애학생 (비교과 졸업인증 예외)
   protectPcSession?: boolean; // 다른 곳(PC) 로그인 의심 시 재로그인·자동 동기화 멈춤
   setupDone?: boolean; // 로그인 뒤 처음 설정(알림·절전·시간표)을 마침 (components/SetupView.tsx)
   subjectTheme?: 'gibon' | 'songrim' | 'danpung' | 'bada' | 'meok' | 'clear' | 'soft' | 'vivid' | 'one' | 'gray'; // 시간표·과목 팔레트 5종 (구 clear/soft/vivid/one/gray 자동 매핑)
@@ -294,7 +296,8 @@ export interface StudentRecord {
   completedSemesters: number; // COPL_SMST_CNT 이수학기 수
   dept: string; // SBJT_NM 학과
   major: string; // MAJR_NM 전공
-  admissionType: string; // ENTSCH_GBNM 입학구분 (신입, 편입 …)
+  admissionType: string; // ENTSCH_GBNM 입학구분 (신입학 …). 신입·편입만 나뉘고 학사편입·외국인은 구분되지 않음
+  admissionCode?: string; // ENTSCH_GBCD (1 신입, 2 편입). 이전 버전에서 저장된 데이터에는 없음
   userType: string; // USER_GBNM (학부생)
 }
 
@@ -326,12 +329,20 @@ export interface RecordChange {
 /** 다전공 신청·이수 (1508 학적조회 selectMajr) */
 export interface MajorRequest {
   type: string; // MAJR_GBNM (복수전공, 부전공 …)
+  code?: string; // MAJR_GBCD (1 주전공 2 복수 3 부전공 5 마이크로 7 특화). 이전 버전에서 저장된 데이터에는 없음
   dept: string; // SBJT_NM
   requested: boolean; // RQST_YN
   confirmed: boolean; // COFI_YN 이수(확정) 여부
   confirmedDate: string; // COFI_DT
   curriculumYear: string; // CRCLM_APPL_YEAR 적용 교과과정
-  cancelled: boolean; // CNCL_YN
+  cancelled: boolean; // ABAN_YN 포기
+}
+
+/** 편입 때 인정받은 과목 (2605 편입인정학점 조회 us99_0299023) */
+export interface TransferCredit {
+  compDiv: string; // COPL_GBNM 이수구분
+  courseNm: string;
+  credits: number;
 }
 
 /** 당해학기 성적 한 과목 (종합정보 1483, um72_0272001). 휴대폰·이메일·성별 열은 저장하지 않는다 */
@@ -435,6 +446,7 @@ export interface AcademicData {
   leaveRequests?: LeaveRequest[]; // 휴학·복학 신청 처리 상태 (이번 학기)
   recordChanges?: RecordChange[];
   majorRequests?: MajorRequest[];
+  transferCredits?: TransferCredit[]; // 편입생만 조회
   applicationPeriods?: ApplicationPeriod[]; // 종합정보 신청·조회 기간 (학부생 대상만 걸러 저장)
   classPeriods?: ApplicationPeriod[]; // 종합정보 [수업] 기간 중 수강신청·변경·취소만 (일정 목록·알림에는 쓰지 않음)
   classAttendance?: ClassAttendanceData; // 전자출결(강의실 출석). 조회에 실패하면 이전 값 유지

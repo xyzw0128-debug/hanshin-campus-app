@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { SourceGroup } from '../../data/schoolSources';
 import { openExternal } from '../../services/appShell';
 import { isExtraCurricularExempt } from '../../data/academicRules';
-import { buildStudentContext } from '../../utils/graduationCheck';
+import { studentContextOf } from '../../utils/graduationCheck';
 import type { AppStateData, HomepageNotice, NonsubjectProgram, UserConfig } from '../../types';
 import { displayEnd, programDetailUrl, programTimeMs, schedulePrograms } from '../../utils/nonsubject';
 import type { ScheduleCategory, ScheduleItem } from '../../utils/schedule';
@@ -72,7 +72,7 @@ export const CampusView: React.FC<CampusViewProps> = ({
 
   // 이룸 비교과 + 누적 마일리지 (마감 지난 항목·비대상 항목 제외 · L6)
   const mileage = state.academicData?.nonsubjectMileage;
-  const mileageExempt = isExtraCurricularExempt(buildStudentContext(state.profile?.studentNo, state.academicData?.studentRecord));
+  const mileageExempt = isExtraCurricularExempt(studentContextOf(state.profile?.studentNo, state.academicData, config));
   const programs: NonsubjectProgram[] = useMemo(() => schedulePrograms(state, nowMs), [state, nowMs]);
 
   return (

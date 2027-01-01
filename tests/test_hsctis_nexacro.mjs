@@ -3140,8 +3140,8 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
   const b64 = (v) => Buffer.from(v).toString('base64');
 
   // 로그인 응답(gds_sessionScope) 형식: 전화번호·주소·생년월일이 함께 옴 (값은 가짜)
-  const cols = ['USER_GBCD', 'USER_GBNM', 'USER_ID', 'USER_NM', 'BIRTH_DT', 'GRADE_GBCD', 'SCRG_ST_GBCD', 'SCRG_ST_GBNM', 'COPL_SMST_CNT', 'ENTSCH_GBNM', 'CELL_NO', 'EMAIL', 'BASS_ADRES', 'SBJT_NM', 'MAJR_NM'];
-  const vals = ['50', '학부생', '202400001', '홍길동', '20050101', '2', '10', '재학', '3', '신입', '010-0000-0000', 'a@b.c', '경기도 어딘가', 'AI·SW학', 'AI·SW학전공'];
+  const cols = ['USER_GBCD', 'USER_GBNM', 'USER_ID', 'USER_NM', 'BIRTH_DT', 'GRADE_GBCD', 'SCRG_ST_GBCD', 'SCRG_ST_GBNM', 'COPL_SMST_CNT', 'ENTSCH_GBCD', 'ENTSCH_GBNM', 'CELL_NO', 'EMAIL', 'BASS_ADRES', 'SBJT_NM', 'MAJR_NM'];
+  const vals = ['50', '학부생', '202400001', '홍길동', '20050101', '2', '10', '재학', '3', '1', '신입학', '010-0000-0000', 'a@b.c', '경기도 어딘가', 'AI·SW학', 'AI·SW학전공'];
   const userXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Root xmlns="http://www.nexacroplatform.com/platform/dataset">
 <Parameters><Parameter id="ErrorCode" type="int">0</Parameter></Parameters>
@@ -3150,7 +3150,7 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
 </Root>`;
   const rec = sr.parseStudentRecord(parseDatasets(userXml));
   assert.deepStrictEqual(rec, {
-    status: '재학', statusCode: '10', grade: '2', completedSemesters: 3, dept: 'AI·SW학', major: 'AI·SW학전공', admissionType: '신입', userType: '학부생',
+    status: '재학', statusCode: '10', grade: '2', completedSemesters: 3, dept: 'AI·SW학', major: 'AI·SW학전공', admissionType: '신입학', admissionCode: '1', userType: '학부생',
   });
   const recJson = JSON.stringify(rec);
   for (const secret of ['010-0000-0000', 'a@b.c', '경기도', '20050101', '홍길동', '202400001']) assert.ok(!recJson.includes(secret), `학적 요약에 ${secret} 없음`);
@@ -3209,7 +3209,11 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
     NexacroClient.postService = async (svc, opts) => {
       sent = { svc, vars: opts.variables, ti: JSON.parse(opts.variables.TRANS_INFO) };
       return ok({
-        output1: [{ STD_NO: '202400001', MAJR_GBNM: '복수전공', SBJT_NM: '경영학', RQST_YN: '1', COFI_YN: '0', COFI_DT: '', CRCLM_APPL_YEAR: '2026', CNCL_YN: '0' }],
+        // 실제 칸 이름(2027-01-01 확인): 취소 칸은 없고 포기(ABAN_YN)가 있음
+        output1: [
+          { STD_NO: '202400001', MAJR_GBCD: '2', MAJR_GBNM: '복수전공', SBJT_NM: '경영학', RQST_YN: '1', COFI_YN: '0', COFI_DT: '', CRCLM_APPL_YEAR: '2026', ABAN_YN: '0' },
+          { STD_NO: '202400001', MAJR_GBCD: '3', MAJR_GBNM: '부전공', SBJT_NM: '철학', RQST_YN: '1', COFI_YN: '1', COFI_DT: '', CRCLM_APPL_YEAR: '2026', ABAN_YN: '1' },
+        ],
         output2: [
           { STD_NO: '202400001', SRCH_GBNM: '휴학', SRCH_DT: '20250825', SRCH_DETL_GBNM: '일반휴학', LVAS_SMST_CNT: '1', LVAS_STRT_YEAR: '2025', LVAS_STRT_SMST_GBCD: '2', LVAS_END_YEAR: '2025', LVAS_END_SMST_GBCD: '2', BKSC_PRAR_YEAR: '2026', BKSC_PRAR_SMST_GBCD: '1', MTRS_GBNM: '현역', ENST_DT: '20250901' },
           { STD_NO: '202400001', SRCH_GBNM: '복학', SRCH_DT: '20260202', SRCH_DETL_GBNM: '일반복학', LVAS_SMST_CNT: '0' },
@@ -3224,7 +3228,9 @@ console.log('\nTest 49: Student record, leave/return requests, record changes...
     assert.deepStrictEqual(rc.changes.map(c => [c.date, c.type, c.detail]), [['2026-02-02', '복학', '일반복학'], ['2025-08-25', '휴학', '일반휴학'], ['2024-03-01', '휴학', '군휴학']]);
     assert.deepStrictEqual(rc.changes[1], { date: '2025-08-25', type: '휴학', detail: '일반휴학', leaveStart: '2025-2', leaveEnd: '2025-2', leaveSemesters: 1, plannedReturn: '2026-1' });
     assert.ok(!JSON.stringify(rc).includes('현역'), '병무 구분은 버림');
-    assert.deepStrictEqual(rc.majors, [{ type: '복수전공', dept: '경영학', requested: true, confirmed: false, confirmedDate: '', curriculumYear: '2026', cancelled: false }]);
+    assert.deepStrictEqual(rc.majors, [{ type: '복수전공', code: '2', dept: '경영학', requested: true, confirmed: false, confirmedDate: '', curriculumYear: '2026', cancelled: false },
+      { type: '부전공', code: '3', dept: '철학', requested: true, confirmed: true, confirmedDate: '', curriculumYear: '2026', cancelled: true }]);
+    assert.deepStrictEqual([sr.activeMultiMajors(rc.majors).length, sr.confirmedMultiMajorDepts(rc.majors)], [1, []], '포기한 전공은 빼고 게시판도 추적하지 않음');
     // 일반휴학 누적: 군휴학 제외
     assert.strictEqual(sr.countGeneralLeaveSemesters(rc.changes), 1);
   } finally {
@@ -3489,6 +3495,49 @@ console.log('\nTest 51-2: Special student cases...');
   assert.deepStrictEqual(sr.confirmedMultiMajorDepts(undefined), []);
   assert.deepStrictEqual([sr.hasSecondMajor(majors), sr.hasSecondMajor([mj('부전공', '철학', true)])], [true, false]);
   assert.strictEqual(gc.summarizeSeasonal(sum([]), { ...ano, completedSemesters: 1 }).eligible, true, '아노덴은 1학년도 계절학기 가능');
+
+  // 실제 입학구분은 신입학(1)·편입(2)만 나뉨: 학사편입은 학적변동, 외국인·장애는 설정에서
+  const entry = (type, detail) => ({ changes: [{ type, detail }] });
+  const real = (code, extra, name = code === '2' ? '편입학' : '신입학') => gr.buildStudentContext('202500001', rec({ admissionType: name, admissionCode: code }), extra);
+  assert.deepStrictEqual(real('1', entry('입학', '신입학')), { admissionYear: 2025, transfer: false, theology: false });
+  assert.deepStrictEqual([real('2').transfer, real('2', {}, '').transfer, real('2', entry('입학', '일반편입학')).bachelorTransfer, real('2', entry('입학', '학사편입학')).bachelorTransfer], [true, true, undefined, true]);
+  assert.strictEqual(ar.isExtraCurricularExempt(real('1', { disabled: true })), true);
+  assert.strictEqual(one(chapel, gr.studentContextOf('202500001', { studentRecord: rec({}) }, { foreignStudent: true })).applies, false);
+
+  // 학교 이수구분 코드표 전체가 맞는 영역으로 감
+  const cd = await import('../src/utils/compDiv.ts');
+  const codes = ['교필', '교선', '기초', '전필', '전선', '교직', '부전', '일선', '마전', '복필', '복선', '학석', '평생', '연계', '공필', '공선', '계공', '융합', '특화'];
+  const areaOf = a => codes.filter(c => cd.divisionOf(c) === a).join();
+  assert.deepStrictEqual([areaOf('general'), areaOf('major'), areaOf('common')], ['교필,교선', '전필,전선', '계공']);
+
+  // 다전공 학점: 종류별로 세고, F·포기한 전공은 빼고, 같은 종류 둘이면 기준을 합침
+  const mk = (code, type, dept, cancelled = false) => ({ ...mj(type, dept, false, cancelled), code });
+  const mg = sum([sub('복필', 6), sub('복선', 12), sub('융합', 3), sub('복선', 3, 'F'), sub('부전', 21), sub('마전', 9), sub('전선', 30)]);
+  const areas = ms => gr.multiMajorAreas(ms, mg).map(a => [a.label, a.acquired, a.required, a.remaining]);
+  assert.deepStrictEqual(areas([mk('2', '복수전공', '경영학'), mk('3', '부전공', '철학'), mk('7', '특화전공', 'x', true), mk('5', '마이크로전공', '빅데이터분석')]),
+    [['제2전공', 21, 36, 15], ['부전공', 21, 21, 0], ['마이크로전공', 9, 9, 0]]);
+  assert.deepStrictEqual(areas([mk('2', '복수전공', 'a'), mk('2', '복수전공', 'b')]), [['제2전공', 21, 72, 51]]);
+  assert.deepStrictEqual(areas([mk('1', '전공', 'AI·SW학'), mj('융합전공', 'c', false)]), [['제2전공', 21, 36, 15]], '코드 없는 옛 저장값은 이름으로');
+  assert.deepStrictEqual(areas(undefined), []);
+
+  // 다전공 필수: 2025학번부터, 외국인·편입 제외
+  const duty = (ctx, ms) => gr.multiMajorDuty(ctx, ms, gr.multiMajorAreas(ms, mg));
+  assert.deepStrictEqual(
+    [duty(ctxOf({}), []), duty(real('1'), undefined), duty(real('1'), []), duty(real('1'), [mk('2', '복수전공', 'a')]), duty(real('1'), [mk('3', '부전공', 'a')]), duty(real('1', { foreign: true }), []), duty(real('2'), [])],
+    [null, 'unknown', 'none', 'progress', 'met', null, null]);
+
+  // 편입 인정학점: 과목 목록에 없는 만큼 있을 때만 더함. 계열공통 기준은 전공으로
+  const tc = [{ compDiv: '교선', courseNm: 'a', credits: 40 }, { compDiv: '전선', courseNm: 'b', credits: 15 }, { compDiv: '일선', courseNm: 'c', credits: 10 }];
+  const adj = (total, ctx, credits = tc) => {
+    const gs = sum([sub('전선', 30), sub('교선', 10)], total);
+    const r = gr.adjustGraduation(HsctisScraperService.applyGradesToGraduation(base, gs), gs, rec({}), ctx, credits);
+    return [r.transfer?.state, r.grad.totalAcquiredCredits, r.grad.majorAcquiredCredits, r.grad.majorRequiredCredits, r.grad.commonRequiredCredits, r.grad.generalRequiredCredits];
+  };
+  assert.deepStrictEqual(adj(105, real('2')), ['added', 100, 45, 60, 0, 35], '교양 50 중 45까지만');
+  assert.deepStrictEqual(adj(40, real('2')), ['separate', 40, 30, 60, 0, 35], '총 취득학점에 없으면 더하지 않음');
+  assert.deepStrictEqual(adj(105, real('1')), [undefined, 40, 30, 24, 36, 35], '신입은 그대로');
+  assert.deepStrictEqual(adj(40, real('2', entry('입학', '학사편입학')), undefined).slice(0, 1).concat(adj(40, real('2', entry('입학', '학사편입학')), [])[5]), ['separate', 0]);
+  assert.deepStrictEqual(sr.parseTransferCredits({ datasets: { output1: [{ COPL_GBNM: '교필', COURSE_NM: '채플', PNT: '(0)' }, { COPL_GBNM: '교선', COURSE_NM: 'x', PNT: '30' }] } }), [{ compDiv: '교선', courseNm: 'x', credits: 30 }]);
   console.log('  -> Test 51-2 Special student cases PASSED');
 }
 

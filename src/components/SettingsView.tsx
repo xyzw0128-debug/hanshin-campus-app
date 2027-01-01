@@ -242,6 +242,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </div>
 
+      <SectionLabel>학적 특이사항</SectionLabel>
+      <div className={sectionClass}>
+        <ToggleRow
+          title="외국인 유학생"
+          description="면제 과목·교양 상한·한국어시험 기준을 졸업 진단에 반영해요"
+          checked={config.foreignStudent === true}
+          onChange={v => onUpdate({ foreignStudent: v })}
+        />
+        <ToggleRow
+          title="장애학생"
+          description="비교과 졸업인증 대상에서 빼요. 이 기기에만 저장해요"
+          checked={config.disabledStudent === true}
+          onChange={v => onUpdate({ disabledStudent: v })}
+        />
+      </div>
+
       <SectionLabel>동기화</SectionLabel>
       <div className={sectionClass}>
         <div className="min-h-[56px] px-4 py-2.5 flex items-center gap-3">
