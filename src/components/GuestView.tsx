@@ -64,7 +64,7 @@ const QUICK_LINKS: ReadonlyArray<{
 const LOGIN_SYSTEMS = {
   lms: {
     name: 'LMS',
-    items: ['수강 과목과 미확인 소식', '과제·퀴즈 마감과 점수', '온라인 강의 진도와 출석 인정', '과목 공지와 3줄 요약', '강의 자료실'],
+    items: ['수강 과목과 미확인 소식', '과제·퀴즈 마감과 점수', '온라인 강의 진도와 출석 인정', '과목 공지', '강의 자료실'],
   },
   hsctis: {
     name: '종합정보시스템',
